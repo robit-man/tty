@@ -1,0 +1,175 @@
+const routePattern = /^\/v1\/(host|terminal)\/([0-9a-f]{64})$/;
+const hex = /^[0-9a-f]{64}$/;
+const token = /^[A-Za-z0-9_-]{43}$/;
+const clientId = /^[0-9a-f]{32}$/;
+const protocol = 'tty.relay.v1';
+const maxFrame = 65_535;
+const maxClients = 8;
+const minutes = 60_000;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
+
+async function digest(text) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function same(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+const plain = (status, message) => new Response(message, { status, headers: { 'Cache-Control': 'no-store' } });
+const connected = ws => ws.readyState === WebSocket.OPEN;
+
+function close(ws, code = 1012) {
+  if (connected(ws)) ws.close(code);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/health' && request.method === 'GET') return plain(200, 'ok');
+    const route = routePattern.exec(url.pathname);
+    if (!route || url.search) return plain(404, 'Not found');
+    if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return plain(426, 'WebSocket required');
+    }
+    const [, role, address] = route;
+    const key = request.headers.get('CF-Connecting-IP') || 'local';
+    const limiter = role === 'host' ? env.RELAY_HOST_LIMIT : env.RELAY_JOIN_LIMIT;
+    if (limiter && !(await limiter.limit({ key })).success) return plain(429, 'Try again later');
+    const origin = request.headers.get('Origin');
+    if (role === 'host') {
+      const registration = request.headers.get('X-TTY-Registration') || '';
+      if (origin || !token.test(registration) || !same(address, await digest(registration))) {
+        return plain(403, 'Registration denied');
+      }
+      if (!hex.test(request.headers.get('X-TTY-Admission') || '')) return plain(403, 'Registration denied');
+    } else {
+      const origins = env.TTY_ORIGINS?.split(',') || [];
+      if (!origins.includes(origin)) return plain(403, 'Origin denied');
+      const protocols = (request.headers.get('Sec-WebSocket-Protocol') || '').split(',').map(text => text.trim());
+      if (protocols.length !== 2 || protocols[0] !== protocol || !hex.test(protocols[1])) {
+        return plain(403, 'Terminal link required');
+      }
+    }
+    return env.TTY_ROOMS.get(env.TTY_ROOMS.idFromName(address)).fetch(request);
+  },
+};
+
+export class TTYRoom {
+  constructor(state) {
+    this.state = state;
+  }
+
+  sockets(tag) {
+    return this.state.getWebSockets(tag).filter(connected);
+  }
+
+  host() {
+    return this.sockets('host')[0];
+  }
+
+  async fetch(request) {
+    const [, role] = routePattern.exec(new URL(request.url).pathname);
+    if (role === 'host') {
+      const admission = request.headers.get('X-TTY-Admission');
+      for (const ws of this.sockets('terminal')) close(ws);
+      for (const ws of this.sockets('host')) close(ws);
+      const pair = new WebSocketPair();
+      this.state.acceptWebSocket(pair[1], ['host']);
+      pair[1].serializeAttachment({ role, generation: crypto.randomUUID(), admission });
+      pair[1].send(JSON.stringify({ type: 'ready' }));
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+
+    const host = this.host();
+    if (!host) return plain(404, 'Machine is offline');
+    const hostState = host.deserializeAttachment();
+    const admission = request.headers.get('Sec-WebSocket-Protocol').split(',')[1].trim();
+    if (!same(hostState.admission, admission)) return plain(403, 'Terminal link required');
+    if (this.sockets('terminal').length >= maxClients) return plain(429, 'Machine is busy');
+
+    const id = crypto.randomUUID().replaceAll('-', '');
+    const pair = new WebSocketPair();
+    this.state.acceptWebSocket(pair[1], ['terminal', id]);
+    pair[1].serializeAttachment({ role, id, generation: hostState.generation, start: Date.now(), frames: 0, bytes: 0 });
+    host.send(JSON.stringify({ type: 'open', id }));
+    return new Response(null, { status: 101, webSocket: pair[0], headers: { 'Sec-WebSocket-Protocol': protocol } });
+  }
+
+  webSocketMessage(ws, data) {
+    const sender = ws.deserializeAttachment();
+    if (sender.role === 'host') {
+      if (typeof data === 'string') {
+        if (data.length > 100) return close(ws, 1008);
+        let message;
+        try { message = JSON.parse(data); } catch { return close(ws, 1008); }
+        if (message?.type !== 'close' || !clientId.test(message.id)) return close(ws, 1008);
+        return this.closeTerminal(message.id, sender.generation);
+      }
+      if (!(data instanceof ArrayBuffer) || data.byteLength <= 32 || data.byteLength > maxFrame + 32) {
+        return close(ws, 1009);
+      }
+      let id;
+      try { id = decoder.decode(data.slice(0, 32)); } catch { return close(ws, 1008); }
+      if (!clientId.test(id)) return close(ws, 1008);
+      const terminal = this.sockets(id)[0];
+      if (!terminal) return;
+      const peer = terminal.deserializeAttachment();
+      if (peer.generation !== sender.generation) return;
+      if (this.account(terminal, peer, data.byteLength - 32)) terminal.send(data.slice(32));
+      return;
+    }
+
+    if (!(data instanceof ArrayBuffer) || data.byteLength < 17 || data.byteLength > maxFrame) return close(ws, 1009);
+    const host = this.host();
+    if (!host || host.deserializeAttachment().generation !== sender.generation) return close(ws);
+    if (!this.account(ws, sender, data.byteLength)) return;
+    const frame = new Uint8Array(32 + data.byteLength);
+    frame.set(encoder.encode(sender.id));
+    frame.set(new Uint8Array(data), 32);
+    host.send(frame.buffer);
+  }
+
+  account(ws, peer, size) {
+    const now = Date.now();
+    if (now - peer.start >= minutes) Object.assign(peer, { start: now, frames: 0, bytes: 0 });
+    peer.frames++;
+    peer.bytes += size;
+    if (peer.frames > 6000 || peer.bytes > 16 * 1024 * 1024) { close(ws, 1008); return false; }
+    ws.serializeAttachment(peer);
+    return true;
+  }
+
+  closeTerminal(id, generation) {
+    const terminal = this.sockets(id)[0];
+    if (terminal?.deserializeAttachment().generation === generation) close(terminal);
+  }
+
+  disconnected(ws) {
+    const peer = ws.deserializeAttachment();
+    if (peer?.role === 'host') {
+      for (const terminal of this.sockets('terminal')) {
+        if (terminal.deserializeAttachment().generation === peer.generation) close(terminal);
+      }
+    } else if (peer?.role === 'terminal') {
+      const host = this.host();
+      if (host?.deserializeAttachment().generation === peer.generation) {
+        host.send(JSON.stringify({ type: 'close', id: peer.id }));
+      }
+    }
+  }
+
+  webSocketClose(ws) {
+    this.disconnected(ws);
+  }
+
+  webSocketError(ws) {
+    this.disconnected(ws);
+    close(ws, 1011);
+  }
+}

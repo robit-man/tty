@@ -1774,14 +1774,32 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   class TerminalSocket {
     constructor(host, secret) {
       if (!crypto.subtle) throw new Error('Open TTY on HTTPS to use encrypted terminals.');
-      this.wire = new WebSocket('wss://' + host + '/ws/v2');
-      this.wire.binaryType = 'arraybuffer';
       this.receiving = Promise.resolve();
       this.sending = Promise.resolve();
       this.readSequence = 0;
       this.writeSequence = 0;
       this.queued = 0;
-      this.wire.onopen = async () => {
+      if (host.startsWith('relay.')) {
+        crypto.subtle.digest('SHA-256', encoder.encode('tty-relay-admission-v1:' + secret))
+          .then(value => {
+            if (this.closing) return;
+            const admission = Array.from(new Uint8Array(value), byte => byte.toString(16).padStart(2, '0')).join('');
+            this.bind(new WebSocket('wss://tty-relay.pointblankllc.com/v1/terminal/' + host.slice(6),
+              ['tty.relay.v1', admission]), secret);
+          }).catch(() => {
+            if (this.closing) return;
+            this.closing = true;
+            this.onclose?.({secureError: 'Could not connect to the terminal relay.'});
+          });
+      } else {
+        this.bind(new WebSocket('wss://' + host + '/ws/v2'), secret);
+      }
+    }
+
+    bind(wire, secret) {
+      this.wire = wire;
+      wire.binaryType = 'arraybuffer';
+      wire.onopen = async () => {
         try {
           this.handshake = await initiate(secret);
           secret = '';
@@ -1822,7 +1840,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     }
 
     get readyState() {
-      if (this.closing || this.wire.readyState >= WebSocket.CLOSING) return WebSocket.CLOSING;
+      if (this.closing || this.wire?.readyState >= WebSocket.CLOSING) return WebSocket.CLOSING;
       return this.incoming ? WebSocket.OPEN : WebSocket.CONNECTING;
     }
 
@@ -1843,7 +1861,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     close(code = 1000) {
       if (this.closing) return;
       this.closing = true;
-      if (!this.outgoing) this.wire.close(code);
+      if (!this.outgoing) this.wire?.close(code);
       else this.sending.finally(() => this.wire.close(code));
     }
 
@@ -1896,6 +1914,9 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   const sshUser = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
   const tunnelHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const tunnelToken = /^v2\.[A-Za-z0-9_-]{43}$/;
+  const relayHost = /^relay\.[0-9a-f]{64}$/;
+  const relayToken = /^v3\.([0-9a-f]{64})\.([A-Za-z0-9_-]{43})$/;
+  const relayLinkOrigin = 'https://tty.pointblankllc.com';
   const recentKey = 'tty-recent-sessions';
   const recentLimit = 8;
   const sessions = [];
@@ -2829,13 +2850,20 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     try {
       const url = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw);
       if (!['https:', 'wss:'].includes(url.protocol) || url.port || url.username || url.password) return null;
-      if (!tunnelHost.test(url.hostname)) return null;
       const fragment = new URLSearchParams(url.hash.slice(1));
       const token = fragment.get('tty') || '';
-      return tunnelToken.test(token) ? {host: url.hostname, token: token.slice(3)} : null;
+      const relay = relayToken.exec(token);
+      if (relay && url.origin === relayLinkOrigin) return {host: 'relay.' + relay[1], token: relay[2]};
+      return tunnelHost.test(url.hostname) && tunnelToken.test(token)
+        ? {host: url.hostname, token: token.slice(3)} : null;
     } catch (_) {
       return null;
     }
+  }
+
+  function terminalLink(host, token) {
+    return relayHost.test(host) ? relayLinkOrigin + '/#tty=v3.' + host.slice(6) + '.' + token
+      : 'https://' + host + '/#tty=v2.' + token;
   }
 
   function readRecents() {
@@ -3539,7 +3567,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     try { panes = JSON.parse(localStorage.getItem(workspaceKey) || '[]'); } catch (_) {}
     if (!Array.isArray(panes)) return [];
     const restored = panes.filter(pane => pane && sshUser.test(pane.user) && qttyName.test(pane.qtty)
-      && typeof pane.host === 'string' && tunnelHost.test(pane.host)).slice(0, 12).map(pane => {
+      && typeof pane.host === 'string' && (tunnelHost.test(pane.host) || relayHost.test(pane.host))).slice(0, 12).map(pane => {
       const session = addSession(pane.user, pane.host, null);
       nextSession++;
       session.qtty = pane.qtty;
@@ -4584,7 +4612,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   function startConnect(destination, user) {
     const view = intake;
     const session = view.reuse || addSession(user, destination.host, view.placement);
-    const recentLink = 'https://' + destination.host + '/#tty=v2.' + destination.token;
+    const recentLink = terminalLink(destination.host, destination.token);
     view.pending = session;
     session.state = 'connecting';
     session.ended = false;
@@ -4611,7 +4639,10 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       return;
     }
     session.socket = socket;
-    session.timer = setTimeout(() => failed('Connection timed out. Check that the browser tunnel is running.'), 20000);
+    const timeoutMessage = relayHost.test(destination.host)
+      ? 'Connection timed out. Check that Relay terminal is running on the machine.'
+      : 'Connection timed out. Check that the browser tunnel is running.';
+    session.timer = setTimeout(() => failed(timeoutMessage), 20000);
     socket.onopen = () => {
       if (session.socket !== socket) return;
       fitTerminal();
@@ -4953,10 +4984,24 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     openSharing(null, statusButton, 'connect', inviteLink);
   }
 
+  function consumeRelayLink(restored = []) {
+    const destination = parseLink(location.href);
+    if (!destination || !relayHost.test(destination.host) || intake?.pending) return false;
+    if (!connectDialog.open) {
+      openConnect(restored.find(session => session.host === destination.host) || null, false);
+    }
+    if (!connectDialog.open) return false;
+    endpoint.value = terminalLink(destination.host, destination.token);
+    history.replaceState(history.state, '', location.pathname + location.search);
+    reportConnectError('');
+    renderForm();
+    return true;
+  }
+
   updateViewport();
-  addEventListener('hashchange', consumeInviteLink);
+  addEventListener('hashchange', () => consumeInviteLink() || consumeRelayLink());
   const restoredPanes = restoreWorkspace();
-  if (!consumeInviteLink()) openConnect(restoredPanes[0] || null, false);
+  if (!consumeInviteLink() && !consumeRelayLink(restoredPanes)) openConnect(restoredPanes[0] || null, false);
 })();
 </script>
 </body></html>

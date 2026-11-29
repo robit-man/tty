@@ -6,4 +6,24 @@ Start **Browser Terminal** in tray version 2.0 or later, then copy its full link
 
 TTY and the tray authenticate each other with the link secret using Noise NNpsk0. A fresh handshake encrypts every connection, including reconnects and forks. Cloudflare carries encrypted frames and sees connection metadata such as the hostname, timing, and sizes. Use a TTY page you trust. The tray decrypts the stream on the host and uses OpenSSH with host-key verification to reach the local SSH server.
 
+## Connect through TTY Relay
+
+Choose **Start Relay terminal** in the companion tray and copy the full link. Open the link on [TTY](https://tty.pointblankllc.com/), then sign in with your usual SSH username and authentication. The terminal reconnects to the same PTY after a browser network interruption. **Cycle Relay address** replaces the link and revokes the old one. A stopped host becomes reachable at the same address again when you start Relay terminal.
+
+The Debian/Ubuntu x64 preview is available as an [opt-in installer](https://tty.pointblankllc.com/downloads/tty-relay-linux-amd64.deb). The tray starts Relay mode only when selected.
+
+The app uses a dedicated rendezvous relay at `tty-relay.pointblankllc.com` for persistent machine links. Both peers connect outbound over HTTPS WebSocket on port 443. TTY uses the tray’s existing end-to-end Noise encryption and leaves SSH login to the host. The relay has a routing credential and carries encrypted frames. The link fragment contains a separate Noise secret. Sharing with trusted people grants them access to the SSH login prompt.
+
+The room address comes from a per-user random identity stored on the host. The relay uses a room per address and keeps registrations for online hosts. It stores live room membership and connection metadata. Usernames and terminal traffic stay inside the encrypted channel. The existing browser-to-browser share feature retains its own NATS transport.
+
+Run the hosted relay tests using `TTY_RELAY_TEST_URL=wss://tty-relay.pointblankllc.com` with the companion tray repo’s `tests/test_relay.py`. The relay Worker configuration is in [relay/wrangler.toml](relay/wrangler.toml).
+
 Serve `index.html` over HTTPS for a standalone TTY. The standalone page links directly to release downloads. To serve the installers from your own host alongside TTY, run `bash scripts/stage-site.sh site` with an authenticated GitHub CLI and publish the resulting directory. GitHub Pages uses this script and refreshes the installers daily.
+
+### Relay deployment and verification
+
+TTY Worker version `1ef5f23b-b0ad-409a-b2e8-e35ff4f05c23` serves the updated page and x64 Debian preview. The previous TTY Worker version is `18e9cea5-320b-41d9-b398-40b9cbf070f0`. The room relay runs on Worker version `d4d4afbb-7f6a-4860-8fb5-c447d26ef772`.
+
+Production Chromium and iPhone-emulated WebKit prefilled the machine link, authenticated to a controlled OpenSSH server over the relay, exchanged terminal input and output, and resumed the same PTY after a forced disconnect. They also recognized existing v2 links. Host tests verified stable restart, rotation, forged registration denial, origin checks, and link-credential checks.
+
+The Debian/Ubuntu x64 preview has SHA-256 `87c2f319e28b86d883da1b39b7bbce4eeae7ea7264b670d093ef13a182df9275`.

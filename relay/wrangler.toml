@@ -1,0 +1,27 @@
+name = "pointblank-tty-relay"
+main = "worker.mjs"
+compatibility_date = "2026-11-23"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "tty-relay.pointblankllc.com", custom_domain = true }]
+
+[vars]
+TTY_ORIGINS = "https://tty.pointblankllc.com,https://robit-man.github.io"
+
+[[durable_objects.bindings]]
+name = "TTY_ROOMS"
+class_name = "TTYRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TTYRoom"]
+
+[[ratelimits]]
+name = "RELAY_HOST_LIMIT"
+namespace_id = "4013728131"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "RELAY_JOIN_LIMIT"
+namespace_id = "4013728132"
+simple = { limit = 60, period = 60 }
