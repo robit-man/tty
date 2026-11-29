@@ -838,18 +838,37 @@ dialog::backdrop { background: transparent; }
 #share-status[data-error="true"] { color: var(--error); }
 #share-approval .modal-button { padding-inline: 4px; }
 #share-stop { color: var(--error); }
-.files-panel { inline-size: min(100%, 640px); min-block-size: 0; }
-.files-header, .files-controls { display: flex; align-items: center; gap: var(--gap); }
+.files-panel { inline-size: min(100%, 640px); min-block-size: 0; gap: 5px; }
+.files-header, .files-controls { display: flex; align-items: center; gap: 10px; }
 .files-header h1 { flex: 1; margin: 0; font-size: 1rem; }
+.files-panel button, .files-panel button:hover:not(:disabled) { padding: 0; border: 0; background: none; }
+.files-panel button:hover:not(:disabled) { text-decoration: underline; }
+.files-panel .modal-button { block-size: auto; min-block-size: 0; }
 #files-path, #files-status { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: .8125rem; }
 #files-list { overflow: auto; max-block-size: 55dvh; overscroll-behavior: contain; }
-.file-row { display: flex; align-items: center; min-block-size: 42px; border-block-end: 1px solid var(--edge); user-select: none; -webkit-touch-callout: none; }
-.file-expand { inline-size: 34px; flex: none; }
-.file-name { flex: 1; min-inline-size: 0; min-block-size: 40px; text-align: start; overflow-wrap: anywhere; }
-.file-name .control-icon { margin-inline-end: 7px; vertical-align: middle; }
-.file-size { color: var(--muted); margin-inline: 6px; white-space: nowrap; font-size: .75rem; }
-#files-menu { position: fixed; z-index: 3; display: grid; min-inline-size: 142px; padding: 4px; border: 1px solid var(--edge-strong); border-radius: var(--radius); background: var(--black); }
-#files-menu button { min-block-size: 42px; text-align: start; }
+.file-row {
+  display: flex;
+  align-items: center;
+  user-select: none;
+}
+.file-expand {
+  flex: none;
+  border: unset;
+  background: unset;
+  display: flex;
+  width: auto;
+}
+.file-name {
+  flex: 1;
+  min-inline-size: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+  background: unset;
+  border: unset;
+  display: flex;
+}
+.file-size { color: var(--muted); white-space: nowrap; font-size: .75rem; }
+#files-menu { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: 21px; }
 #files-detail-body { max-block-size: 56dvh; overflow: auto; overflow-wrap: anywhere; }
 #files-detail-body p { margin: 0 0 8px; }
 #files-detail-body pre { white-space: pre-wrap; margin: 0; }
@@ -4834,6 +4853,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     closeFileDetail();
     fileDetailRecord = {view, item};
     $('files-detail-title').textContent = item.name;
+    $('files-detail-upload').textContent = item.kind === 'folder' ? 'Upload' : 'Upload to folder';
     $('files-detail-body').replaceChildren(content);
     showDialog(fileDetail);
   }
@@ -4965,7 +4985,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     }
   }
 
-  function showFileMenu(event, view, item, row) {
+  function showFileMenu(view, item, row) {
     if (view.op || view.socket?.readyState !== WebSocket.OPEN) return;
     const folder = item.kind === 'folder';
     const actions = [];
@@ -4985,12 +5005,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       });
       return button;
     }));
+    row.after(filesMenu);
     filesMenu.hidden = false;
-    const bounds = row.getBoundingClientRect();
-    const {width, height} = filesMenu.getBoundingClientRect();
-    const y = event.clientY || bounds.bottom;
-    filesMenu.style.left = Math.max(8, Math.min(event.clientX || bounds.left, innerWidth - width - 8)) + 'px';
-    filesMenu.style.top = Math.max(8, Math.min(y, innerHeight - height - 8)) + 'px';
     if (!mobile.matches) filesMenu.querySelector('button').focus({preventScroll: true});
   }
 
@@ -5005,7 +5021,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
         const folder = item.kind === 'folder';
         const expanded = view.expanded.has(item.ref);
         row.className = 'file-row';
-        row.style.paddingInlineStart = depth * 15 + 'px';
+        row.style.marginInlineStart = depth * 14 + 'px';
         expand.className = 'file-expand';
         expand.type = 'button';
         expand.textContent = folder ? expanded ? '▾' : '▸' : '';
@@ -5021,7 +5037,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
         });
         name.className = 'file-name';
         name.type = 'button';
-        name.append(controlIcon(folder ? 'folder' : 'file'), item.name);
+        name.textContent = item.name;
         size.className = 'file-size';
         size.textContent = !folder && item.size != null ? formatBytes(item.size) : '';
         row.append(expand, name, size);
@@ -5033,7 +5049,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
           const {clientX: x, clientY: y} = event;
           press = {x, y, timer: setTimeout(() => {
             suppress = performance.now() + 900;
-            showFileMenu(event, view, item, row);
+            showFileMenu(view, item, row);
           }, 480)};
         });
         row.addEventListener('pointermove', event => {
@@ -5044,17 +5060,17 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
           event.preventDefault();
           cancel();
           suppress = performance.now() + 900;
-          showFileMenu(event, view, item, row);
+          showFileMenu(view, item, row);
         });
         name.addEventListener('keydown', event => {
           if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
           event.preventDefault();
-          showFileMenu(event, view, item, row);
+          showFileMenu(view, item, row);
         });
-        name.addEventListener('click', event => {
+        name.addEventListener('click', () => {
           if (performance.now() < suppress || view.op) return;
           if (folder) listFiles(view, item.ref);
-          else showFileMenu(event, view, item, row);
+          else showFileMenu(view, item, row);
         });
         return expanded ? [row, ...rows(item.ref, depth + 1)] : [row];
       });
