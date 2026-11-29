@@ -10,7 +10,7 @@ TTY and the tray authenticate each other with the link secret using Noise NNpsk0
 
 Choose **Start Relay terminal** in the companion tray and copy the full link. Open the link on [TTY](https://tty.pointblankllc.com/), then sign in with your usual SSH username and authentication. The terminal reconnects to the same PTY after a browser network interruption. **Cycle Relay address** replaces the link and revokes the old one. A stopped host becomes reachable at the same address again when you start Relay terminal.
 
-The Debian/Ubuntu x64 preview is available as an [opt-in installer](https://tty.pointblankllc.com/downloads/tty-relay-linux-amd64.deb). The tray starts Relay mode only when selected.
+Relay mode is included in tray v2.1.0 and later. [Download the tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest) for Linux, macOS, or Windows. The tray starts Relay mode when you select it.
 
 The app uses a dedicated rendezvous relay at `tty-relay.pointblankllc.com` for persistent machine links. Both peers connect outbound over HTTPS WebSocket on port 443. TTY uses the tray’s existing end-to-end Noise encryption and leaves SSH login to the host. The relay has a routing credential and carries encrypted frames. The link fragment contains a separate Noise secret. Sharing with trusted people grants them access to the SSH login prompt.
 
