@@ -838,6 +838,22 @@ dialog::backdrop { background: transparent; }
 #share-status[data-error="true"] { color: var(--error); }
 #share-approval .modal-button { padding-inline: 4px; }
 #share-stop { color: var(--error); }
+.files-panel { inline-size: min(100%, 640px); min-block-size: 0; }
+.files-header, .files-controls { display: flex; align-items: center; gap: var(--gap); }
+.files-header h1 { flex: 1; margin: 0; font-size: 1rem; }
+#files-path, #files-status { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: .8125rem; }
+#files-list { overflow: auto; max-block-size: 55dvh; overscroll-behavior: contain; }
+.file-row { display: flex; align-items: center; min-block-size: 42px; border-block-end: 1px solid var(--edge); user-select: none; -webkit-touch-callout: none; }
+.file-expand { inline-size: 34px; flex: none; }
+.file-name { flex: 1; min-inline-size: 0; min-block-size: 40px; text-align: start; overflow-wrap: anywhere; }
+.file-name .control-icon { margin-inline-end: 7px; vertical-align: middle; }
+.file-size { color: var(--muted); margin-inline: 6px; white-space: nowrap; font-size: .75rem; }
+#files-menu { position: fixed; z-index: 3; display: grid; min-inline-size: 142px; padding: 4px; border: 1px solid var(--edge-strong); border-radius: var(--radius); background: var(--black); }
+#files-menu button { min-block-size: 42px; text-align: start; }
+#files-detail-body { max-block-size: 56dvh; overflow: auto; overflow-wrap: anywhere; }
+#files-detail-body p { margin: 0 0 8px; }
+#files-detail-body pre { white-space: pre-wrap; margin: 0; }
+#files-detail-body img { display: block; max-inline-size: 100%; max-block-size: 50dvh; object-fit: contain; }
 </style>
 </head>
 <body>
@@ -849,6 +865,8 @@ dialog::backdrop { background: transparent; }
   <symbol id="icon-fork" viewBox="0 0 16 16"><circle cx="5" cy="3" r="1.6" /><circle cx="5" cy="13" r="1.6" /><circle cx="11" cy="4.5" r="1.6" /><path d="M5 4.6v6.8M11 6.1c0 3.4-6 2.4-6 5.3" /></symbol>
   <symbol id="icon-close" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8" /></symbol>
   <symbol id="icon-download" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M8 2.5v7m-2.5-2.5L8 9.5 10.5 7M3 10v3h10v-3" /></symbol>
+  <symbol id="icon-folder" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2 4h4l1.5 2H14v6.5H2z" /></symbol>
+  <symbol id="icon-file" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M4 2.5h5L12 6v7.5H4zM9 2.5V6h3" /></symbol>
   <symbol id="icon-pointer" viewBox="0 0 16 18"><path d="M2 1v14l3-3 3 5 3-2-3-5h5z" /></symbol>
 </svg>
 <div id="app">
@@ -966,6 +984,37 @@ dialog::backdrop { background: transparent; }
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-download" /></svg>
     </button>
   </form>
+</dialog>
+<dialog id="files-dialog" aria-labelledby="files-title">
+  <section class="modal-panel files-panel" tabindex="-1" autofocus>
+    <header class="files-header">
+      <h1 id="files-title">Files</h1>
+      <button id="files-close" class="icon-button" type="button" aria-label="Close file explorer"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-close" /></svg></button>
+    </header>
+    <div class="files-controls">
+      <button id="files-up" class="modal-button" type="button" disabled>Up</button>
+      <button id="files-upload" class="modal-button" type="button" disabled>Upload</button>
+      <button id="files-refresh" class="modal-button" type="button" disabled>Refresh</button>
+      <input id="files-picker" type="file" multiple hidden>
+    </div>
+    <p id="files-path"></p>
+    <div id="files-list" aria-label="Files and folders"></div>
+    <p id="files-status" role="status"></p>
+    <div id="files-menu" role="group" aria-label="File actions" hidden></div>
+  </section>
+</dialog>
+<dialog id="files-detail" aria-labelledby="files-detail-title">
+  <section class="modal-panel files-panel" tabindex="-1" autofocus>
+    <header class="files-header">
+      <h1 id="files-detail-title"></h1>
+      <button id="files-detail-close" class="icon-button" type="button" aria-label="Close file details"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-close" /></svg></button>
+    </header>
+    <div id="files-detail-body"></div>
+    <div class="files-controls">
+      <button id="files-detail-download" class="modal-button" type="button">Download</button>
+      <button id="files-detail-upload" class="modal-button" type="button">Upload</button>
+    </div>
+  </section>
 </dialog>
 <dialog id="install-dialog" aria-labelledby="install-heading" aria-describedby="install-detail">
   <section class="modal-panel" tabindex="-1" autofocus>
@@ -1835,7 +1884,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
           }
           const body = new Uint8Array(await crypto.subtle.decrypt(cipher(this.readSequence++), this.incoming, data));
           if (body[0] !== 0 && body[0] !== 1) throw new Error('Invalid Noise message type');
-          if (!this.closing) this.onmessage?.({data: body[0] === 0 ? decoder.decode(body.subarray(1)) : body.buffer.slice(1)});
+          if (!this.closing) await this.onmessage?.({data: body[0] === 0 ? decoder.decode(body.subarray(1)) : body.buffer.slice(1)});
         }).catch(() => {
           this.fail('Couldn’t verify the encrypted terminal connection. Copy a fresh link from the tray.');
         }).finally(() => { this.queued -= data.byteLength || data.length || 0; });
@@ -3010,6 +3059,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     for (const session of sessions) {
       session.shareButton.hidden = session.state !== 'online';
       session.forkButton.hidden = session.guest || !session.host || session.state === 'connecting';
+      session.fileButton.hidden = session.guest || session.state !== 'online' || !session.resume;
       session.shareButton.dataset.shared = String(Boolean(session.share || session.shares.size));
     }
     if (!connectionMenu.hidden) renderStats();
@@ -3429,6 +3479,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     const paneLabel = document.createElement('button');
     const paneActions = document.createElement('div');
     const shareButton = document.createElement('button');
+    const fileButton = document.createElement('button');
     const forkButton = document.createElement('button');
     const minimize = document.createElement('button');
     const paneClose = document.createElement('button');
@@ -3478,7 +3529,14 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     forkButton.setAttribute('aria-label', 'Fork terminal pane ' + id);
     forkButton.append(controlIcon('fork'));
     forkButton.hidden = true;
-    paneActions.append(shareButton, forkButton, minimize, paneClose);
+    fileButton.className = 'pane-share';
+    fileButton.type = 'button';
+    fileButton.title = 'Browse files';
+    fileButton.setAttribute('aria-label', 'Browse files for terminal pane ' + id);
+    fileButton.setAttribute('aria-haspopup', 'dialog');
+    fileButton.append(controlIcon('folder'));
+    fileButton.hidden = true;
+    paneActions.append(shareButton, fileButton, forkButton, minimize, paneClose);
     paneBar.append(paneLabel, paneActions);
     frame.className = 'terminal-with-padding';
     content.className = 'terminal-content';
@@ -3508,7 +3566,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     const fit = new FitAddon();
     const serializer = guest ? null : new window.TTYShareVendor.SerializeAddon();
     const session = {
-      id, row, tab, close, panel, paneLabel, term, fit, user, content, shareButton, forkButton, serializer, guest,
+      id, row, tab, close, panel, paneLabel, term, fit, user, content, shareButton, fileButton, forkButton, serializer, guest,
       state: 'offline', socket: null, timer: 0, lastSize: '', share: null, shares: new Set(), nextPeer: 1,
       cursorLayer, cursors: new Map(), cursorTimer: 0, localCursor: null, guestWrite: 0, stats: {rx: 0, tx: 0}
     };
@@ -3551,6 +3609,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     });
     minimize.addEventListener('click', () => minimizePane(session));
     shareButton.addEventListener('click', () => openSharing(session, shareButton));
+    fileButton.addEventListener('click', () => openFiles(session, fileButton));
     forkButton.addEventListener('click', () => forkTerminal(session));
     frame.addEventListener('pointerdown', () => setActive(session));
     frame.addEventListener('focusin', () => { if (active !== session) setActive(session); });
@@ -3575,6 +3634,15 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       if (!session.guestWrite) writeBytes(session, encoder.encode(session === active ? applyTypedModifiers(data) : data));
     });
     // qtty announces the session a pane shows, so the pane can return to it later.
+    if (!guest) term.parser.registerOscHandler(7, data => {
+      try {
+        const url = new URL(data);
+        if (url.protocol !== 'file:') return false;
+        const cwd = decodeURIComponent(url.pathname);
+        if (cwd.startsWith('/') && !cwd.includes('\0')) session.cwd = cwd;
+      } catch (_) {}
+      return true;
+    });
     if (!guest) term.parser.registerOscHandler(5379, data => {
       const [kind, name = ''] = data.split(';');
       if (kind !== 'qtty' || (name && !qttyName.test(name))) return true;
@@ -3746,6 +3814,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   const resumeInputLimit = 1 << 20;
 
   function startResume(session, host, key, message) {
+    session.fileAccess = message.files === true;
+    session.cwd = null;
     if (typeof message.session !== 'string' || typeof message.resume !== 'string') return;
     session.resume = {
       host, key, id: message.session, secret: message.resume, offset: 0,
@@ -4570,6 +4640,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   }
 
   function removeSession(session, next, previousLayout) {
+    if (filesView?.session === session) closeFiles();
     const index = sessions.indexOf(session);
     if (index < 0) return;
     endSocket(session);
@@ -4644,6 +4715,421 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
         if (!mobile.matches && !username.value.trim()) username.focus({preventScroll: true});
         return true;
       }
+    });
+  }
+
+  const filesDialog = $('files-dialog');
+  const fileDetail = $('files-detail');
+  const filesList = $('files-list');
+  const filesMenu = $('files-menu');
+  const filePicker = $('files-picker');
+  const fileWindow = 2 * 1024 * 1024;
+  let filesView = null;
+  let fileDetailRecord = null;
+  let previewUrl = '';
+
+  function fileStatus(text) {
+    $('files-status').textContent = text;
+  }
+
+  function updateFileControls(view) {
+    const available = view?.location && view.socket?.readyState === WebSocket.OPEN && !view.op;
+    $('files-up').disabled = !available || view.location.ref === view.location.parent;
+    $('files-upload').disabled = $('files-refresh').disabled = !available;
+    filesList.setAttribute('aria-busy', String(Boolean(view?.op)));
+  }
+
+  function closeFileDetail() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = '';
+    fileDetailRecord = null;
+    fileDetail.close();
+    $('files-detail-body').replaceChildren();
+  }
+
+  function closeFiles() {
+    const view = filesView;
+    if (!view) return;
+    filesView = null;
+    clearTimeout(view.timer);
+    filesMenu.hidden = true;
+    closeFileDetail();
+    view.op?.writer?.abort().catch(() => {});
+    view.socket?.close();
+    if (view.downloadUrl) URL.revokeObjectURL(view.downloadUrl);
+    filePicker.value = '';
+    hideDialog(filesDialog).then(() => view.trigger.focus({preventScroll: true}));
+  }
+
+  function sendFiles(view, value) {
+    view.socket.send(JSON.stringify(value));
+  }
+
+  function fileOperation(view, command, fields = {}) {
+    if (view !== filesView || view.op || view.socket?.readyState !== WebSocket.OPEN) return false;
+    filesMenu.hidden = true;
+    view.failed = false;
+    view.op = {type: command.type, entries: [], ...fields};
+    updateFileControls(view);
+    fileStatus({list: 'Loading…', info: 'Loading details…', preview: 'Loading preview…',
+      upload: 'Uploading…', download: 'Downloading…'}[command.type]);
+    sendFiles(view, command);
+    return true;
+  }
+
+  function listFiles(view, ref, branch = false) {
+    fileOperation(view, {type: 'list', ref}, {ref, branch});
+  }
+
+  function chooseFiles(view, folder) {
+    if (view !== filesView || view.op || !folder) return;
+    closeFileDetail();
+    filesMenu.hidden = true;
+    view.uploadFolder = folder;
+    filePicker.click();
+  }
+
+  function nextFileUpload(view) {
+    if (view !== filesView) return;
+    const file = view.uploads.shift();
+    if (file) {
+      fileOperation(view, {type: 'upload', ref: view.uploadFolder, name: file.name, size: file.size},
+        {file, offset: 0});
+    } else {
+      listFiles(view, view.location.ref);
+    }
+  }
+
+  async function sendFileWindow(view, op) {
+    const through = Math.min(op.file.size, op.offset + fileWindow);
+    while (op.offset < through && filesView === view && view.op === op && view.socket.readyState === WebSocket.OPEN) {
+      const data = await op.file.slice(op.offset, Math.min(through, op.offset + 64 * 1024)).arrayBuffer();
+      if (filesView !== view || view.op !== op) return;
+      view.socket.send(new Uint8Array(data));
+      op.offset += data.byteLength;
+    }
+    if (filesView === view && view.op === op) fileStatus('Uploading ' + formatBytes(op.offset) + ' / ' + formatBytes(op.file.size));
+  }
+
+  async function saveRemoteFile(view, item) {
+    if (view !== filesView || view.op) return;
+    closeFileDetail();
+    let writer = null;
+    const name = item.name + (item.kind === 'folder' ? '.zip' : '');
+    if (typeof window.showSaveFilePicker === 'function') {
+      try {
+        const file = await window.showSaveFilePicker({suggestedName: name});
+        writer = await file.createWritable();
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
+    if (!fileOperation(view, {type: 'download', ref: item.ref}, {record: item, writer})) {
+      await writer?.abort();
+    }
+  }
+
+  function showFileDetail(view, item, content) {
+    if (view !== filesView) return;
+    closeFileDetail();
+    fileDetailRecord = {view, item};
+    $('files-detail-title').textContent = item.name;
+    $('files-detail-body').replaceChildren(content);
+    showDialog(fileDetail);
+  }
+
+  function showFileInfo(view, item, reply) {
+    const content = document.createElement('div');
+    const modified = reply.entry.modified ? new Date(reply.entry.modified * 1000).toLocaleString() : 'Unknown';
+    const size = reply.entry.kind === 'folder' || reply.entry.size == null ? '' : formatBytes(reply.entry.size);
+    for (const [label, value] of [['Path', reply.path], ['Type', reply.entry.kind], ['Size', size], ['Modified', modified],
+      ['Permissions', reply.entry.mode == null ? '' : (reply.entry.mode & 0o7777).toString(8)]]) {
+      if (!value) continue;
+      const line = document.createElement('p');
+      const title = document.createElement('strong');
+      title.textContent = label + ' ';
+      line.append(title, value);
+      content.append(line);
+    }
+    showFileDetail(view, item, content);
+  }
+
+  function showFilePreview(view, item, op) {
+    const content = document.createElement('div');
+    const types = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+      avif: 'image/avif', bmp: 'image/bmp'};
+    const mime = types[item.name.split('.').pop().toLowerCase()];
+    const body = new Blob(op.chunks, {type: mime || 'application/octet-stream'});
+    if (mime && !op.truncated) {
+      const picture = document.createElement('img');
+      picture.alt = item.name;
+      content.append(picture);
+      showFileDetail(view, item, content);
+      previewUrl = URL.createObjectURL(body);
+      picture.src = previewUrl;
+    } else {
+      body.arrayBuffer().then(data => {
+        if (view !== filesView || view.op) return;
+        const bytes = new Uint8Array(data);
+        let text;
+        try { text = new TextDecoder('utf-8', {fatal: !op.truncated}).decode(bytes); } catch (_) {}
+        const preview = document.createElement('pre');
+        preview.textContent = text !== undefined && !bytes.includes(0) && !mime ? text : 'Preview unavailable. Download to open this file.';
+        if (op.truncated) {
+          const notice = document.createElement('p');
+          notice.textContent = 'Showing the first ' + formatBytes(op.received) + '.';
+          content.append(notice);
+        }
+        content.append(preview);
+        showFileDetail(view, item, content);
+      });
+    }
+  }
+
+  function saveReceivedFile(view, op) {
+    if (view.downloadUrl) URL.revokeObjectURL(view.downloadUrl);
+    view.downloadUrl = URL.createObjectURL(new Blob(op.chunks, {type: 'application/octet-stream'}));
+    const link = document.createElement('a');
+    link.href = view.downloadUrl;
+    link.download = op.name;
+    link.textContent = 'Save ' + op.name;
+    $('files-status').replaceChildren(link);
+    link.click();
+  }
+
+  async function fileReply(view, data) {
+    if (view !== filesView) return;
+    const op = view.op;
+    if (data instanceof ArrayBuffer) {
+      if (!op || !['download', 'preview'].includes(op.type) || op.size === undefined) return;
+      if (op.writer) await op.writer.write(data);
+      else op.chunks.push(data);
+      op.received += data.byteLength;
+      if (op.received >= op.threshold) {
+        sendFiles(view, {type: 'continue'});
+        op.threshold += fileWindow;
+      }
+      fileStatus(formatBytes(op.received) + ' / ' + formatBytes(op.size));
+      return;
+    }
+    const reply = JSON.parse(data);
+    if (reply.type === 'files-ready') {
+      clearTimeout(view.timer);
+      listFiles(view, reply.cwd);
+      return;
+    }
+    if (reply.type === 'error' || reply.type === 'file-error') {
+      clearTimeout(view.timer);
+      view.op?.writer?.abort().catch(() => {});
+      view.op = null;
+      view.failed = true;
+      view.uploads = [];
+      updateFileControls(view);
+      fileStatus(reply.message);
+      return;
+    }
+    if (!op) return;
+    if (reply.type === 'directory') op.location = reply;
+    else if (reply.type === 'entry') op.entries.push({...reply.entry, parent: op.location.ref});
+    else if (reply.type === 'info') op.info = reply;
+    else if (reply.type === 'preparing') fileStatus('Preparing ZIP…');
+    else if (reply.type === 'download') Object.assign(op, {name: reply.name, size: reply.size, truncated: reply.truncated,
+      received: 0, threshold: fileWindow, chunks: []});
+    else if (reply.type === 'upload-ready' || reply.type === 'upload-continue') await sendFileWindow(view, op);
+    else if (reply.type === 'done') {
+      view.op = null;
+      updateFileControls(view);
+      fileStatus('');
+      if (op.type === 'list') {
+        if (op.branch) {
+          view.tree.set(op.ref, op.entries);
+          view.expanded.add(op.ref);
+        } else {
+          view.location = op.location;
+          view.tree = new Map([[op.location.ref, op.entries]]);
+          view.expanded.clear();
+          $('files-path').textContent = op.location.path;
+        }
+        renderFiles(view);
+        updateFileControls(view);
+      } else if (op.type === 'upload') nextFileUpload(view);
+      else if (op.type === 'info') showFileInfo(view, op.record, op.info);
+      else if (op.received !== op.size) {
+        await op.writer?.abort();
+        fileStatus('The file changed during transfer. Try again.');
+      } else if (op.type === 'preview') showFilePreview(view, op.record, op);
+      else if (op.writer) {
+        await op.writer.close();
+        fileStatus('Saved ' + op.name);
+      } else saveReceivedFile(view, op);
+    }
+  }
+
+  function showFileMenu(event, view, item, row) {
+    if (view.op || view.socket?.readyState !== WebSocket.OPEN) return;
+    const folder = item.kind === 'folder';
+    const actions = [];
+    if (folder || item.kind === 'link') actions.push(['Open', () => listFiles(view, item.ref)]);
+    if (folder) actions.push(['Upload', () => chooseFiles(view, item.ref)]);
+    else actions.push(['Preview', () => fileOperation(view, {type: 'preview', ref: item.ref}, {record: item})]);
+    actions.push(['Download', () => saveRemoteFile(view, item)],
+      ['Info', () => fileOperation(view, {type: 'info', ref: item.ref}, {record: item})]);
+    filesMenu.replaceChildren(...actions.map(([text, action]) => {
+      const button = document.createElement('button');
+      button.className = 'modal-button';
+      button.type = 'button';
+      button.textContent = text;
+      button.addEventListener('click', () => {
+        filesMenu.hidden = true;
+        action();
+      });
+      return button;
+    }));
+    filesMenu.hidden = false;
+    const bounds = row.getBoundingClientRect();
+    const {width, height} = filesMenu.getBoundingClientRect();
+    const y = event.clientY || bounds.bottom;
+    filesMenu.style.left = Math.max(8, Math.min(event.clientX || bounds.left, innerWidth - width - 8)) + 'px';
+    filesMenu.style.top = Math.max(8, Math.min(y, innerHeight - height - 8)) + 'px';
+    if (!mobile.matches) filesMenu.querySelector('button').focus({preventScroll: true});
+  }
+
+  function renderFiles(view) {
+    function rows(ref, depth) {
+      return [...(view.tree.get(ref) || [])].sort((a, b) =>
+        Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.name.localeCompare(b.name)).flatMap(item => {
+        const row = document.createElement('div');
+        const expand = document.createElement('button');
+        const name = document.createElement('button');
+        const size = document.createElement('span');
+        const folder = item.kind === 'folder';
+        const expanded = view.expanded.has(item.ref);
+        row.className = 'file-row';
+        row.style.paddingInlineStart = depth * 15 + 'px';
+        expand.className = 'file-expand';
+        expand.type = 'button';
+        expand.textContent = folder ? expanded ? '▾' : '▸' : '';
+        expand.disabled = !folder;
+        expand.setAttribute('aria-label', (expanded ? 'Collapse ' : 'Expand ') + item.name);
+        if (folder) expand.setAttribute('aria-expanded', String(expanded));
+        expand.addEventListener('click', () => {
+          if (view.op) return;
+          if (expanded) view.expanded.delete(item.ref);
+          else if (view.tree.has(item.ref)) view.expanded.add(item.ref);
+          else return listFiles(view, item.ref, true);
+          renderFiles(view);
+        });
+        name.className = 'file-name';
+        name.type = 'button';
+        name.append(controlIcon(folder ? 'folder' : 'file'), item.name);
+        size.className = 'file-size';
+        size.textContent = !folder && item.size != null ? formatBytes(item.size) : '';
+        row.append(expand, name, size);
+        let press = null;
+        let suppress = 0;
+        const cancel = () => { if (press) clearTimeout(press.timer); press = null; };
+        row.addEventListener('pointerdown', event => {
+          if (event.pointerType === 'mouse' || event.target === expand) return;
+          const {clientX: x, clientY: y} = event;
+          press = {x, y, timer: setTimeout(() => {
+            suppress = performance.now() + 900;
+            showFileMenu(event, view, item, row);
+          }, 480)};
+        });
+        row.addEventListener('pointermove', event => {
+          if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
+        });
+        for (const event of ['pointerup', 'pointerleave', 'pointercancel']) row.addEventListener(event, cancel);
+        row.addEventListener('contextmenu', event => {
+          event.preventDefault();
+          cancel();
+          suppress = performance.now() + 900;
+          showFileMenu(event, view, item, row);
+        });
+        name.addEventListener('keydown', event => {
+          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+          event.preventDefault();
+          showFileMenu(event, view, item, row);
+        });
+        name.addEventListener('click', event => {
+          if (performance.now() < suppress || view.op) return;
+          if (folder) listFiles(view, item.ref);
+          else showFileMenu(event, view, item, row);
+        });
+        return expanded ? [row, ...rows(item.ref, depth + 1)] : [row];
+      });
+    }
+    filesList.replaceChildren(...rows(view.location.ref, 0));
+    if (!filesList.childElementCount) filesList.textContent = 'This folder is empty.';
+  }
+
+  function openFiles(session, trigger) {
+    if (filesView || session.state !== 'online' || !session.resume) return;
+    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), uploads: [], op: null};
+    filesView = view;
+    $('files-path').textContent = '';
+    filesList.replaceChildren();
+    updateFileControls(view);
+    showDialog(filesDialog);
+    if (!session.fileAccess) {
+      fileStatus('Update the tray to v2.5.0 or later, then reconnect to browse files.');
+      return;
+    }
+    fileStatus('Opening files…');
+    const {host, key, id, secret} = session.resume;
+    const socket = view.socket = new window.TTYTerminalSocket(host, key);
+    view.timer = setTimeout(() => {
+      if (filesView !== view) return;
+      view.failed = true;
+      fileStatus('File access timed out. Check that SSH and SFTP are available.');
+      socket.close();
+    }, 15000);
+    socket.onopen = () => sendFiles(view, {type: 'files', v: 1, session: id, resume: secret,
+      qtty: session.qtty, cwd: session.cwd});
+    socket.onmessage = ({data}) => fileReply(view, data).catch(() => {
+      view.failed = true;
+      fileStatus('The file action was interrupted.');
+      socket.close();
+    });
+    socket.onclose = ({secureError}) => {
+      if (filesView !== view) return;
+      clearTimeout(view.timer);
+      view.op?.writer?.abort().catch(() => {});
+      view.op = null;
+      updateFileControls(view);
+      if (!view.failed) fileStatus(secureError || 'The file connection closed. Open Files again to reconnect.');
+    };
+  }
+
+  function wireFileExplorer() {
+    dismissOnOutside(filesDialog, closeFiles);
+    dismissOnOutside(fileDetail, closeFileDetail);
+    $('files-close').addEventListener('click', closeFiles);
+    $('files-detail-close').addEventListener('click', closeFileDetail);
+    $('files-up').addEventListener('click', () => listFiles(filesView, filesView.location.parent));
+    $('files-refresh').addEventListener('click', () => listFiles(filesView, filesView.location.ref));
+    $('files-upload').addEventListener('click', () => chooseFiles(filesView, filesView.location.ref));
+    $('files-detail-download').addEventListener('click', () => {
+      if (fileDetailRecord) saveRemoteFile(fileDetailRecord.view, fileDetailRecord.item);
+    });
+    $('files-detail-upload').addEventListener('click', () => {
+      if (!fileDetailRecord) return;
+      const {view, item} = fileDetailRecord;
+      chooseFiles(view, item.kind === 'folder' ? item.ref : item.parent);
+    });
+    filePicker.addEventListener('change', () => {
+      if (!filesView || !filePicker.files.length) return;
+      filesView.uploads = [...filePicker.files];
+      filePicker.value = '';
+      nextFileUpload(filesView);
+    });
+    filesDialog.addEventListener('pointerdown', event => {
+      if (!filesMenu.contains(event.target)) filesMenu.hidden = true;
+    }, true);
+    filesDialog.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || filesMenu.hidden) return;
+      event.preventDefault();
+      filesMenu.hidden = true;
     });
   }
 
@@ -4996,6 +5482,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   smallerFont.addEventListener('click', () => changeFontSize(-1));
   largerFont.addEventListener('click', () => changeFontSize(1));
   wireSharing();
+  wireFileExplorer();
   $('keep-session').addEventListener('click', dismissClose);
   $('close-session').addEventListener('click', async () => {
     const session = closingSession;
@@ -5109,6 +5596,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     if (event.touches.length > 1) event.preventDefault();
   }, {passive: false});
   addEventListener('pagehide', () => {
+    closeFiles();
     stopCamera();
     stopConnectScan();
     clearSharePin();

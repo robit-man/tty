@@ -26,8 +26,14 @@ Serve `index.html` over HTTPS for a standalone TTY. The standalone page links di
 
 ### Relay deployment and verification
 
-TTY Worker version `1d858dbb-b38a-4085-b3a0-c4f4c5dcf417` prefills raw Relay keys for saved connections. The page can roll back to `616f8d3c-dde4-4c26-b888-b09dd38751f5`. Room relay version `507eecab-e239-4727-93b3-e8258e5df8e9` forwards terminal traffic without per-minute byte or frame quotas. The previous relay version is `20019e81-e692-4cdc-a424-824c6dc3a713`.
+TTY Worker version `c1f71d51-1c70-4cb2-845c-3335e6e7b3cc` adds the file explorer. The page can roll back to `1d858dbb-b38a-4085-b3a0-c4f4c5dcf417`, which prefills raw Relay keys for saved connections. Room relay version `507eecab-e239-4727-93b3-e8258e5df8e9` forwards terminal traffic without per-minute byte or frame quotas. The previous relay version is `20019e81-e692-4cdc-a424-824c6dc3a713`.
 
 Fresh production Chromium and iPhone-emulated WebKit profiles used a raw Relay key to authenticate to a controlled OpenSSH server and exchange terminal input and output. The same browsers connected with a full Relay link and recognized v2 Quick Tunnel links. Hosted relay tests verified stable restart, rotation, origin and admission checks, and rejection of another host claiming a previously registered lookup.
 
 The hosted relay transferred 64 MiB in each direction three times over one authenticated SSH connection. SHA-256 checks matched on every transfer. On that path downloads measured 38.8–39.4 Mbps and uploads measured 38.2–39.0 Mbps. The previous Worker closed the same download at 15.96 MiB. The Noise record format and connection admission still apply.
+
+## File explorer
+
+After signing in with tray v2.5.0 or later, select the terminal pane’s folder icon. The explorer opens in the qtty or shell-reported working directory, with the SSH home directory as the fallback. It uses the signed-in account’s OpenSSH SFTP access.
+
+Expand folders in the tree, open a folder as the base, and use **Up** to go to the parent. Right-click or long-press an item to open its actions. Files can be previewed or downloaded, and folders download as ZIP. Upload to the current folder or a selected folder from the device’s file picker. **Info** shows path, permissions, modification time, and file size where available, with download and upload actions. An upload leaves any existing file with the same name in place.
