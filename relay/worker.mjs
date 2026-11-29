@@ -28,11 +28,12 @@ function same(a, b) {
 const plain = (status, message) => new Response(message, { status, headers: { 'Cache-Control': 'no-store' } });
 const connected = ws => ws.readyState === WebSocket.OPEN;
 const lookupHeader = 'X-TTY-Lookup';
+const publicOrigin = 'https://tty.pointblankllc.com';
 
 function browserOrigin(request, env, url) {
   const origin = request.headers.get('Origin');
   if (origin === null) return null;
-  if (url.origin !== 'https://tty.pointblankllc.com') {
+  if (url.origin !== publicOrigin) {
     return (env.TTY_ORIGINS?.split(',') || []).includes(origin) ? origin : null;
   }
   // The public TTY API is bound to the official HTTPS host. Browser clients on
@@ -49,11 +50,13 @@ function close(ws, code = 1012) {
   if (connected(ws)) ws.close(code);
 }
 
-async function resolveKey(request, env, key, origin) {
-  if (!origin) return plain(403, 'Origin denied');
-  const headers = new Headers({
-    'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store', 'Vary': 'Origin',
-  });
+async function resolveKey(request, env, key, origin, hostedAPI) {
+  // A same-origin GET has no Origin header. It still requires the lookup hash.
+  if (!origin && (!hostedAPI || request.headers.has('Origin') || request.method !== 'GET')) {
+    return plain(403, 'Origin denied');
+  }
+  const headers = new Headers({'Cache-Control': 'no-store', 'Vary': 'Origin'});
+  if (origin) headers.set('Access-Control-Allow-Origin', origin);
   if (request.method === 'OPTIONS') {
     headers.set('Access-Control-Allow-Methods', 'GET');
     headers.set('Access-Control-Allow-Headers', lookupHeader);
@@ -78,7 +81,9 @@ export default {
     const allowedOrigin = browserOrigin(request, env, url);
     if (url.pathname === '/mcp' && !url.search) return handleMcp(request, env, ctx, key, allowedOrigin);
     if (url.pathname.startsWith('/v1/browser/')) return browserRendezvous(request, env, key, allowedOrigin);
-    if (url.pathname === '/v1/resolve' && !url.search) return resolveKey(request, env, key, allowedOrigin);
+    if (url.pathname === '/v1/resolve' && !url.search) {
+      return resolveKey(request, env, key, allowedOrigin, url.origin === publicOrigin);
+    }
     const route = routePattern.exec(url.pathname);
     if (!route || url.search) return plain(404, 'Not found');
     if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {

@@ -41,6 +41,21 @@ test('site forwards guest routes only and keeps request headers through the serv
   assert.equal(await get('/mcp').text(), 'https://tty.pointblankllc.com/mcp https://mirror.example');
 });
 
+test('same-origin relay lookup requires the lookup credential without an Origin header', async () => {
+  const env = {
+    TTY_KEYS: {
+      idFromName: id => id,
+      get: () => ({fetch: () => new Response('room')})
+    }
+  };
+  const resolve = (host, headers) => relay.fetch(new Request('https://' + host + '/v1/resolve', {headers}), env);
+  const proof = {'X-TTY-Lookup':'a'.repeat(64)};
+  assert.equal(await (await resolve('tty.pointblankllc.com', proof)).text(), 'room');
+  assert.equal((await resolve('tty.pointblankllc.com')).status, 400);
+  assert.equal((await resolve('tty.pointblankllc.com', {...proof,Origin:'null'})).status, 403);
+  assert.equal((await resolve('tty-relay.pointblankllc.com', proof)).status, 403);
+});
+
 test('agent enforces owner permissions and returns rendered terminal text', async () => {
   const state = {storage:{setAlarm:async()=>{},deleteAlarm:async()=>{}}};
   const guest = new TTYMcpGuest(state);

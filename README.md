@@ -26,7 +26,7 @@ Serve `index.html` over HTTPS for a standalone TTY. The standalone page links di
 
 ### Relay deployment and verification
 
-TTY Worker version `6bb12824-dddc-4454-a666-404cfb6f4b8b` serves MCP and the browser relay API through the existing site. Relay Worker version `d5d1546c-4388-4e64-be12-2c80453fd6da` supports HTTPS mirrors. To roll back this change, restore site version `f020d61c-934d-46fd-820a-7eda256ae5a2` and relay version `9a6d731f-ff17-458f-bc20-ad523b3e7b37`. Reverting the source commit also restores the previous GitHub Pages build.
+TTY Worker version `6bb12824-dddc-4454-a666-404cfb6f4b8b` serves MCP and the browser relay API through the existing site. Relay Worker version `e071303d-f1b7-4496-ab6c-005afb395f8b` supports HTTPS mirrors and credentialed same-origin lookup. To roll back this change, restore site version `f020d61c-934d-46fd-820a-7eda256ae5a2` and relay version `9a6d731f-ff17-458f-bc20-ad523b3e7b37`. Revert the portable discovery changes on main to restore the previous GitHub Pages build.
 
 Fresh production Chromium and iPhone-emulated WebKit profiles used a raw Relay key to authenticate to a controlled OpenSSH server and exchange terminal input and output. The same browsers connected with a full Relay link and recognized v2 Quick Tunnel links. Hosted relay tests verified stable restart, rotation, origin and admission checks, and rejection of another host claiming a previously registered lookup.
 
@@ -58,6 +58,6 @@ Choose which pane to share and send the invite. Give the requester the PIN separ
 
 ## Build and test
 
-Run `npm ci` and `npm test` from the checkout. After editing `shared/tty-share.mjs`, run `npm run build` to embed the transport in the standalone page. Deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` using your Cloudflare account. Copy `index.html` to `cloudflare/assets/` and deploy the existing TTY site Worker with `npx wrangler deploy --config cloudflare/wrangler.toml` to serve the page and forward its API paths to the relay via a service binding. Other HTTPS hosts only need `index.html`.
+Run `npm ci` and `npm test` from the checkout. After editing `shared/tty-share.mjs`, run `npm run build` to embed the transport in the standalone page. Deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` using your Cloudflare account. The root `wrangler.toml` configures the existing TTY site Worker and the service binding used by the API. Cloudflare Workers Builds deploys it from main, or run `npx wrangler deploy` from the root to deploy manually. Other HTTPS hosts only need `index.html`.
 
 For a hosted transport smoke test, run `TTY_MCP_TEST_URL=https://tty.pointblankllc.com/mcp node tests/mcp-live.mjs`. It creates its own temporary invite and exercises a standard MCP client, PIN rejection, owner approval, view permission, and revocation. Run `node tests/browser-mcp-live.mjs` with `TTY_PLAYWRIGHT`, `TTY_CHROMIUM` or `TTY_WEBKIT`, and `TTY_TEST_RELAY_LINK_FILE` for a controlled SSH fixture that prints `TTY_RELAY_SSH_READY` and echoes input with a `received:` prefix. Set `TTY_SITE_URL` to test a different HTTPS host.
