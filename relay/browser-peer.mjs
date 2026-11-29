@@ -6,14 +6,12 @@ const pathPattern = /^\/v1\/browser\/(host|request|poll|cancel)\/([0-9a-f]{64})$
 const peerProtocol = 'tty.browser.v1';
 const invitationLifetime = 120_000;
 const ttyOrigin = 'https://tty.pointblankllc.com';
-const mirrorOrigin = 'https://robit-man.github.io';
 const share = createTTYShare(null, new URL(ttyOrigin));
 
 export function ttyInvite(value) {
   try {
     const url = new URL(value);
-    if ((url.origin !== ttyOrigin && !(url.origin === mirrorOrigin && url.pathname === '/tty/'))
-        || url.username || url.password) return null;
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
     return share.parseInvite(url.href);
   } catch (_) {
     return null;
@@ -27,12 +25,11 @@ export async function peerAction(env, key, action, token, client) {
   });
 }
 
-export async function browserRendezvous(request, env, address) {
+export async function browserRendezvous(request, env, address, origin) {
   const route = pathPattern.exec(new URL(request.url).pathname);
   if (!route || new URL(request.url).search) return new Response(null, {status: 404});
   const [, action, key] = route;
-  const origin = request.headers.get('Origin');
-  if (!(env.TTY_ORIGINS?.split(',') || []).includes(origin)) return new Response(null, {status: 403});
+  if (!origin) return new Response(null, {status: 403});
   const cors = {'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store', 'Vary': 'Origin'};
   if (action === 'host') {
     const protocols = (request.headers.get('Sec-WebSocket-Protocol') || '').split(',').map(value => value.trim());

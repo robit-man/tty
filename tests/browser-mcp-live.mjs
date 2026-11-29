@@ -5,7 +5,8 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
-const origin = 'https://tty.pointblankllc.com/';
+const origin = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
+const insecureFixture = process.env.TTY_TEST_TLS === 'self-signed';
 const fixtureLink = (await readFile(process.env.TTY_TEST_RELAY_LINK_FILE, 'utf8')).trim();
 const raw = Buffer.from(new URL(fixtureLink).hash.split('.')[2], 'base64url').toString('hex');
 const staged = process.env.TTY_STAGE;
@@ -13,8 +14,6 @@ const mobile = Boolean(process.env.TTY_WEBKIT);
 const browser = mobile ? await webkit.launch({executablePath:process.env.TTY_WEBKIT})
   : await chromium.launch({executablePath:process.env.TTY_CHROMIUM,args:['--no-sandbox','--disable-quic']});
 const agent = new Client({name:'tty-browser-integration',version:'1.0.0'});
-const remote = 'https://tty-relay.pointblankllc.com/mcp';
-const transport = new StreamableHTTPClientTransport(new URL(remote), {requestInit:{headers:{'User-Agent':'TTY-MCP-Browser-Smoke/1'}}});
 
 async function action(name,args) {
   return (await agent.callTool({name,arguments:args})).structuredContent;
@@ -61,23 +60,34 @@ async function ownerPin(host) {
 }
 const contexts=[];
 try {
-  await agent.connect(transport);
-  const ownerContext=await browser.newContext(mobile ? devices['iPhone 15'] : {permissions:['clipboard-read','clipboard-write']});
+  const ownerContext=await browser.newContext({
+    ...(mobile ? devices['iPhone 15'] : {permissions:['clipboard-read','clipboard-write']}),
+    ignoreHTTPSErrors:insecureFixture
+  });
   contexts.push(ownerContext);
   if (mobile) await ownerContext.addInitScript(() => {
     let clipboard = '';
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{clipboard=value;},readText:async()=>clipboard}});
   });
   const host=await fresh(ownerContext);
+  const html=staged ? await readFile(staged,'utf8') : await (await host.request.get(origin)).text();
+  const manifest=JSON.parse(html.match(/<script id="tty-mcp-manifest"[^>]*>([\s\S]*?)<\/script>/)[1]);
+  const remote=manifest.url;
+  assert.equal(remote,'https://tty.pointblankllc.com/mcp');
+  assert(manifest.instructions.some(step=>step.includes('64-character browser relay key')));
+  assert(manifest.instructions.some(step=>step.includes('four-character PIN')));
+  await agent.connect(new StreamableHTTPClientTransport(new URL(remote),
+    {requestInit:{headers:{'User-Agent':'TTY-MCP-Browser-Smoke/1'}}}));
   await signIn(host);
+  assert((await host.evaluate(()=>window.TTYMCP.listTools())).some(tool=>tool.name==='tty_join'));
   await sharePane(host);
   const directPin=await ownerPin(host);
   await host.getByRole('button',{name:'Copy for agent',exact:true}).click();
   const clip=await host.evaluate(()=>navigator.clipboard.readText());
   assert(clip.includes(remote) && clip.includes('Ask me for the four-character PIN'));
   assert(!clip.includes('PIN '+directPin));
-  const direct=clip.match(/https:\/\/tty\.pointblankllc\.com\/#ttyshare=v2\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{87}/)?.[0];
-  assert(direct);
+  const direct=clip.match(/with invite (https:\/\/\S+?)\. Ask me/)?.[1];
+  assert.equal(new URL(direct).origin,new URL(origin).origin);
   const joined=await action('tty_join',{invite:direct,pin:directPin});
   assert.equal(joined.state,'pending');
   await host.getByText('PIN verified for an MCP client.',{exact:false}).waitFor();
@@ -103,7 +113,7 @@ try {
   await host.getByRole('button',{name:'Accept requests',exact:true}).click();
   await host.getByText('Ready for requests.',{exact:true}).waitFor();
 
-  const guestContext=await browser.newContext(mobile ? devices['iPhone 15'] : {});
+  const guestContext=await browser.newContext({...(mobile ? devices['iPhone 15'] : {}),ignoreHTTPSErrors:insecureFixture});
   contexts.push(guestContext);
   await guestContext.addInitScript(()=>{
     window.testMcpTools=[];
@@ -140,15 +150,23 @@ try {
     const item=await action('tty_poll_invite',{peerKey:key,requestToken:request.requestToken});
     return item.state==='ready'?item:false;
   },'MCP peer invite missing');
-  assert(response.invite.includes('#ttyshare='));
+  assert.equal(new URL(response.invite).origin,new URL(origin).origin);
   assert.equal(response.pin,undefined);
-  await action('tty_cancel_invite',{peerKey:key,requestToken:request.requestToken});
+  const relayGuest=await action('tty_join',{invite:response.invite,pin:await ownerPin(host)});
+  assert.equal(relayGuest.state,'pending');
+  await host.getByRole('button',{name:'Approve and share',exact:true}).click();
+  await waitFor(async ()=>(await action('tty_status',{session:relayGuest.session})).state==='approved','Key-based MCP approval missing');
+  const screen=await action('tty_read_screen',{session:relayGuest.session});
+  assert(screen.lines.includes('TTY_RELAY_SSH_READY'));
+  assert.match((await action('tty_send_input',{session:relayGuest.session,text:'read-only-fixture'})).error,/Write permission/);
+  await action('tty_disconnect',{session:relayGuest.session});
+  await host.locator('#share-peers').waitFor({state:'hidden'});
   if (!await host.locator('#browser-peer-settings').evaluate(el=>el.open)) await host.locator('#browser-peer-settings summary').click();
   await host.getByRole('button',{name:'Rotate key',exact:true}).click();
   await waitFor(async()=>((await host.locator('#browser-peer-key').textContent()).trim()!==key),'Browser key did not rotate');
   await host.getByText('Ready for requests.',{exact:true}).waitFor();
   assert.equal((await action('tty_request_invite',{peerKey:key})).state,'offline');
-  console.log('PASS browser peer key survived reload, MCP obtained a fresh PIN-free invite, and old key went offline after rotation');
+  console.log('PASS discovered MCP from HTML, joined live SSH by browser relay key and PIN, enforced View-only, and retired the rotated key');
 } finally {
   for (const context of contexts) await context.close();
   await agent.close();

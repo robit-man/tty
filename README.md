@@ -16,7 +16,7 @@ The terminal reconnects to the same PTY after a browser network interruption. Pr
 
 Relay mode is included in tray v2.1.0 and later. **Copy Relay key** requires v2.2.0 or later. [Download the tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest) for Linux, macOS, or Windows.
 
-The app uses a dedicated rendezvous relay at `tty-relay.pointblankllc.com` for persistent machine links. Both peers connect outbound over HTTPS WebSocket on port 443. TTY uses the tray’s existing end-to-end Noise encryption and leaves SSH login to the host. The relay has a routing credential and carries encrypted frames. The link fragment contains a separate Noise secret. Sharing with trusted people grants them access to the SSH login prompt.
+The tray uses the rendezvous relay at `tty-relay.pointblankllc.com` for persistent machine links. The browser connects through `tty.pointblankllc.com`, which forwards to the same relay. Both peers connect outbound over HTTPS WebSocket on port 443. TTY uses the tray’s existing end-to-end Noise encryption and leaves SSH login to the host. The relay has a routing credential and carries encrypted frames. The link fragment contains a separate Noise secret. Sharing with trusted people grants them access to the SSH login prompt.
 
 The room address comes from a per-user random identity stored on the host. At startup the tray registers a hash derived from the key with its room address. TTY sends the same hash over HTTPS and connects to the returned room over WebSocket. The directory binds the hash to its first authenticated host address across reconnects. The relay sees the lookup hash, live room membership, and connection metadata. Usernames, the Noise secret, and terminal traffic stay on the peers or inside the encrypted channel. The existing browser-to-browser share feature retains its own NATS transport.
 
@@ -26,7 +26,7 @@ Serve `index.html` over HTTPS for a standalone TTY. The standalone page links di
 
 ### Relay deployment and verification
 
-TTY Worker version `3597e7c6-f1bd-438f-a25d-f5068f530e90` adds browser peer requests and MCP discovery. The page can roll back to `a5b87879-f5ff-463a-9c20-90d8d5c349a0`. Relay Worker version `9a6d731f-ff17-458f-bc20-ad523b3e7b37` adds the peer and MCP services. Roll back Relay to `507eecab-e239-4727-93b3-e8258e5df8e9` for the previous room service.
+TTY Worker version `6bb12824-dddc-4454-a666-404cfb6f4b8b` serves MCP and the browser relay API through the existing site. Relay Worker version `d5d1546c-4388-4e64-be12-2c80453fd6da` supports HTTPS mirrors. To roll back this change, restore site version `f020d61c-934d-46fd-820a-7eda256ae5a2` and relay version `9a6d731f-ff17-458f-bc20-ad523b3e7b37`. Reverting the source commit also restores the previous GitHub Pages build.
 
 Fresh production Chromium and iPhone-emulated WebKit profiles used a raw Relay key to authenticate to a controlled OpenSSH server and exchange terminal input and output. The same browsers connected with a full Relay link and recognized v2 Quick Tunnel links. Hosted relay tests verified stable restart, rotation, origin and admission checks, and rejection of another host claiming a previously registered lookup.
 
@@ -42,7 +42,9 @@ In file Info, **Upload to folder** sends new files to the file’s enclosing fol
 
 ## Share with an agent over MCP
 
-Add `https://tty-relay.pointblankllc.com/mcp` to the client as a Streamable HTTP MCP server. Open the terminal pane’s sharing menu and choose **Copy for agent**. It copies the endpoint, the one-use invite URL, and instructions for the agent to ask you for the four-character PIN separately. The page source also includes a `tty-mcp-manifest` for clients that discover tools from a shared URL. WebMCP-capable browsers register the tools when opening the share dialog, and browser automation can access them through `window.TTYMCP`.
+Give an agent the URL for the standalone TTY page. The agent reads the `tty-mcp-manifest` JSON in that HTML and discovers the Streamable HTTP endpoint at `https://tty.pointblankllc.com/mcp`. The same HTML works on GitHub Pages and other HTTPS hosts. WebMCP-capable browsers register the tools when opening the share dialog, and agents that control the browser can call them through `window.TTYMCP`.
+
+The agent asks for the 64-character browser relay key from **Browser peer key** on your signed-in pane. Enable **Accept requests**, then choose the pane and send the invite when the agent requests it. Once the agent receives the invite, it asks for the four-character PIN. To give an agent a one-use invite directly, choose **Copy for agent** on the pane’s sharing menu.
 
 Call `tty_join` with the invite and PIN, then `tty_status` with the returned session handle while you confirm the request in TTY. The approval prompt labels the request as an MCP client. **View** allows `tty_read_screen`, and **Write** allows `tty_send_input`. Use the **End** button by the connected peer or call `tty_disconnect` to revoke the share. Hosted MCP guests close after five minutes without a tool call.
 
@@ -56,6 +58,6 @@ Choose which pane to share and send the invite. Give the requester the PIN separ
 
 ## Build and test
 
-Run `npm ci` and `npm test` from the checkout. After editing `shared/tty-share.mjs`, run `npm run build` to embed the transport in the standalone page. Deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` using your Cloudflare account.
+Run `npm ci` and `npm test` from the checkout. After editing `shared/tty-share.mjs`, run `npm run build` to embed the transport in the standalone page. Deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` using your Cloudflare account. Copy `index.html` to `cloudflare/assets/` and deploy the existing TTY site Worker with `npx wrangler deploy --config cloudflare/wrangler.toml` to serve the page and forward its API paths to the relay via a service binding. Other HTTPS hosts only need `index.html`.
 
-For a hosted transport smoke test, run `TTY_MCP_TEST_URL=https://tty-relay.pointblankllc.com/mcp node tests/mcp-live.mjs`. It creates its own temporary invite and exercises a standard MCP client, PIN rejection, owner approval, view permission, and revocation. Run `node tests/browser-mcp-live.mjs` with `TTY_PLAYWRIGHT`, `TTY_CHROMIUM` or `TTY_WEBKIT`, and `TTY_TEST_RELAY_LINK_FILE` for a controlled SSH fixture that prints `TTY_RELAY_SSH_READY` and echoes input with a `received:` prefix.
+For a hosted transport smoke test, run `TTY_MCP_TEST_URL=https://tty.pointblankllc.com/mcp node tests/mcp-live.mjs`. It creates its own temporary invite and exercises a standard MCP client, PIN rejection, owner approval, view permission, and revocation. Run `node tests/browser-mcp-live.mjs` with `TTY_PLAYWRIGHT`, `TTY_CHROMIUM` or `TTY_WEBKIT`, and `TTY_TEST_RELAY_LINK_FILE` for a controlled SSH fixture that prints `TTY_RELAY_SSH_READY` and echoes input with a `received:` prefix. Set `TTY_SITE_URL` to test a different HTTPS host.

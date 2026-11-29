@@ -1,0 +1,15 @@
+name = "tty"
+main = "worker.mjs"
+compatibility_date = "2026-11-23"
+workers_dev = true
+preview_urls = true
+routes = [{ pattern = "tty.pointblankllc.com", custom_domain = true }]
+
+[assets]
+directory = "./assets"
+binding = "ASSETS"
+run_worker_first = ["/mcp", "/v1/resolve", "/v1/browser/*", "/v1/terminal/*"]
+
+[[services]]
+binding = "TTY_RELAY"
+service = "pointblank-tty-relay"

@@ -29,13 +29,28 @@ const plain = (status, message) => new Response(message, { status, headers: { 'C
 const connected = ws => ws.readyState === WebSocket.OPEN;
 const lookupHeader = 'X-TTY-Lookup';
 
+function browserOrigin(request, env, url) {
+  const origin = request.headers.get('Origin');
+  if (origin === null) return null;
+  if (url.origin !== 'https://tty.pointblankllc.com') {
+    return (env.TTY_ORIGINS?.split(',') || []).includes(origin) ? origin : null;
+  }
+  // The public TTY API is bound to the official HTTPS host. Browser clients on
+  // other origins still need the same relay credentials or share approval.
+  try {
+    const source = new URL(origin);
+    return source.protocol === 'https:' && source.origin === origin ? origin : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function close(ws, code = 1012) {
   if (connected(ws)) ws.close(code);
 }
 
-async function resolveKey(request, env, key) {
-  const origin = request.headers.get('Origin');
-  if (!(env.TTY_ORIGINS?.split(',') || []).includes(origin)) return plain(403, 'Origin denied');
+async function resolveKey(request, env, key, origin) {
+  if (!origin) return plain(403, 'Origin denied');
   const headers = new Headers({
     'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store', 'Vary': 'Origin',
   });
@@ -60,9 +75,10 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/health' && request.method === 'GET') return plain(200, 'ok');
     const key = request.headers.get('CF-Connecting-IP') || 'local';
-    if (url.pathname === '/mcp' && !url.search) return handleMcp(request, env, ctx, key);
-    if (url.pathname.startsWith('/v1/browser/')) return browserRendezvous(request, env, key);
-    if (url.pathname === '/v1/resolve' && !url.search) return resolveKey(request, env, key);
+    const allowedOrigin = browserOrigin(request, env, url);
+    if (url.pathname === '/mcp' && !url.search) return handleMcp(request, env, ctx, key, allowedOrigin);
+    if (url.pathname.startsWith('/v1/browser/')) return browserRendezvous(request, env, key, allowedOrigin);
+    if (url.pathname === '/v1/resolve' && !url.search) return resolveKey(request, env, key, allowedOrigin);
     const route = routePattern.exec(url.pathname);
     if (!route || url.search) return plain(404, 'Not found');
     if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -86,8 +102,7 @@ export default {
         if (!claim.ok) return plain(403, 'Registration denied');
       }
     } else {
-      const origins = env.TTY_ORIGINS?.split(',') || [];
-      if (!origins.includes(origin)) return plain(403, 'Origin denied');
+      if (!allowedOrigin) return plain(403, 'Origin denied');
       const protocols = (request.headers.get('Sec-WebSocket-Protocol') || '').split(',').map(text => text.trim());
       if (protocols.length !== 2 || protocols[0] !== protocol || !hex.test(protocols[1])) {
         return plain(403, 'Terminal link required');
