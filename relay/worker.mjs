@@ -23,22 +23,46 @@ function same(a, b) {
 
 const plain = (status, message) => new Response(message, { status, headers: { 'Cache-Control': 'no-store' } });
 const connected = ws => ws.readyState === WebSocket.OPEN;
+const lookupHeader = 'X-TTY-Lookup';
 
 function close(ws, code = 1012) {
   if (connected(ws)) ws.close(code);
+}
+
+async function resolveKey(request, env, key) {
+  const origin = request.headers.get('Origin');
+  if (!(env.TTY_ORIGINS?.split(',') || []).includes(origin)) return plain(403, 'Origin denied');
+  const headers = new Headers({
+    'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store', 'Vary': 'Origin',
+  });
+  if (request.method === 'OPTIONS') {
+    headers.set('Access-Control-Allow-Methods', 'GET');
+    headers.set('Access-Control-Allow-Headers', lookupHeader);
+    return new Response(null, { status: 204, headers });
+  }
+  if (request.method !== 'GET') return new Response(null, { status: 405, headers });
+  const lookup = request.headers.get(lookupHeader) || '';
+  if (!hex.test(lookup)) return new Response(null, { status: 400, headers });
+  if (env.RELAY_JOIN_LIMIT && !(await env.RELAY_JOIN_LIMIT.limit({ key })).success) {
+    return new Response(null, { status: 429, headers });
+  }
+  const directory = env.TTY_KEYS.get(env.TTY_KEYS.idFromName(lookup));
+  const route = await directory.fetch('https://directory.internal/');
+  return new Response(route.body, { status: route.status, headers });
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/health' && request.method === 'GET') return plain(200, 'ok');
+    const key = request.headers.get('CF-Connecting-IP') || 'local';
+    if (url.pathname === '/v1/resolve' && !url.search) return resolveKey(request, env, key);
     const route = routePattern.exec(url.pathname);
     if (!route || url.search) return plain(404, 'Not found');
     if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return plain(426, 'WebSocket required');
     }
     const [, role, address] = route;
-    const key = request.headers.get('CF-Connecting-IP') || 'local';
     const limiter = role === 'host' ? env.RELAY_HOST_LIMIT : env.RELAY_JOIN_LIMIT;
     if (limiter && !(await limiter.limit({ key })).success) return plain(429, 'Try again later');
     const origin = request.headers.get('Origin');
@@ -48,6 +72,13 @@ export default {
         return plain(403, 'Registration denied');
       }
       if (!hex.test(request.headers.get('X-TTY-Admission') || '')) return plain(403, 'Registration denied');
+      const lookup = request.headers.get(lookupHeader);
+      if (lookup !== null) {
+        if (!hex.test(lookup)) return plain(403, 'Registration denied');
+        const directory = env.TTY_KEYS.get(env.TTY_KEYS.idFromName(lookup));
+        const claim = await directory.fetch('https://directory.internal/', { method: 'PUT', body: address });
+        if (!claim.ok) return plain(403, 'Registration denied');
+      }
     } else {
       const origins = env.TTY_ORIGINS?.split(',') || [];
       if (!origins.includes(origin)) return plain(403, 'Origin denied');
@@ -59,6 +90,30 @@ export default {
     return env.TTY_ROOMS.get(env.TTY_ROOMS.idFromName(address)).fetch(request);
   },
 };
+
+export class TTYKey {
+  constructor(state) {
+    this.storage = state.storage;
+  }
+
+  async fetch(request) {
+    if (request.method === 'GET') {
+      const address = await this.storage.get('address');
+      return address ? plain(200, address) : plain(404, 'Unknown Relay key');
+    }
+    if (request.method !== 'PUT') return plain(405, 'Method denied');
+    const address = await request.text();
+    if (!hex.test(address)) return plain(400, 'Invalid address');
+    // Keep the first owner even after disconnect so an invited client cannot take over discovery.
+    const owned = await this.storage.transaction(async storage => {
+      const owner = await storage.get('address');
+      if (owner) return same(owner, address);
+      await storage.put('address', address);
+      return true;
+    });
+    return plain(owned ? 200 : 409, owned ? 'Registered' : 'Already registered');
+  }
+}
 
 export class TTYRoom {
   constructor(state) {

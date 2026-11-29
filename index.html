@@ -943,12 +943,9 @@ dialog::backdrop { background: transparent; }
         <button id="clear-recents" type="button" hidden>Clear recents</button>
       </div>
     </div>
-    <input id="endpoint" class="field" type="text" placeholder="Terminal link or Relay address"
-        aria-label="Browser terminal link or Relay address" inputmode="url" autocomplete="off"
+    <input id="endpoint" class="field" type="text" placeholder="Terminal link or Relay key"
+        aria-label="Browser terminal link or Relay key" inputmode="url" autocomplete="off"
         autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" required>
-    <input id="relay-key" class="field" type="password" placeholder="Relay key or full tray link"
-        aria-label="Relay key or full tray link" autocomplete="off" autocorrect="off"
-        autocapitalize="off" spellcheck="false" enterkeyhint="next" maxlength="2048" hidden disabled>
     <input id="username" class="field" type="text" placeholder="SSH username"
         aria-label="SSH username" autocomplete="off" autocorrect="off"
         autocapitalize="off" spellcheck="false" enterkeyhint="go" maxlength="64" required>
@@ -1901,7 +1898,6 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   const installDialog = $('install-dialog');
   const form = $('connect-form');
   const endpoint = $('endpoint');
-  const relayKey = $('relay-key');
   const username = $('username');
   const connectButton = $('connect');
   const connectError = $('connect-error');
@@ -1919,8 +1915,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   const tunnelHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const tunnelToken = /^v2\.[A-Za-z0-9_-]{43}$/;
   const relayHost = /^relay\.[0-9a-f]{64}$/;
-  const relayAddress = /^[0-9a-f]{64}$/i;
-  const relaySecret = /^[A-Za-z0-9_-]{43}$/;
+  const relayKeyPattern = /^[0-9a-f]{64}$/i;
   const relayToken = /^v3\.([0-9a-f]{64})\.([A-Za-z0-9_-]{43})$/;
   const relayLinkOrigin = 'https://tty.pointblankllc.com';
   const recentKey = 'tty-recent-sessions';
@@ -1937,7 +1932,6 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   let touchCloseRow = null;
   let sidebarOpen = false;
   let intake = null;
-  let relayKeyHost = null;
   let connectAnchor = null;
   let recentSessions = [];
   let closingSession = null;
@@ -2870,16 +2864,26 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
 
   function connectionInput() {
     const value = endpoint.value.trim();
-    if (!relayAddress.test(value)) return {destination: parseLink(value), host: null};
-    const host = 'relay.' + value.toLowerCase();
+    if (!relayKeyPattern.test(value)) return {destination: parseLink(value)};
+    const key = value.toLowerCase();
+    const host = 'relay.' + key;
     const saved = readRecents().map(entry => parseLink(entry.link)).find(link => link?.host === host);
-    if (saved) return {destination: saved, host};
+    return saved ? {destination: saved} : {key};
+  }
 
-    const supplied = relayKeyHost === host ? relayKey.value.trim() : '';
-    const link = parseLink(supplied);
-    const error = link && link.host !== host ? 'This tray link belongs to a different address.' : '';
-    const token = link?.host === host ? link.token : relaySecret.test(supplied) ? supplied : null;
-    return {destination: token ? {host, token} : null, host, askForKey: true, error};
+  async function resolveRelayKey(key, signal) {
+    const bytes = key.match(/../g).map(pair => parseInt(pair, 16));
+    const token = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+    const digest = await crypto.subtle.digest('SHA-256', encoder.encode('tty-relay-lookup-v1:' + token));
+    const lookup = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const response = await fetch('https://tty-relay.pointblankllc.com/v1/resolve', {
+      headers: {'X-TTY-Lookup': lookup}, credentials: 'omit', cache: 'no-store', redirect: 'error', signal
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error('Relay lookup failed');
+    const address = await response.text();
+    if (!relayKeyPattern.test(address)) throw new Error('Invalid Relay address');
+    return {host: 'relay.' + address.toLowerCase(), token};
   }
 
   function terminalLink(host, token) {
@@ -4534,19 +4538,14 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   }
 
   function renderForm() {
-    const busy = Boolean(intake?.pending);
-    const {destination, host, askForKey, error} = connectionInput();
-    if (relayKeyHost !== host || !askForKey) relayKey.value = '';
-    relayKeyHost = host;
-    relayKey.hidden = !askForKey;
-    relayKey.disabled = busy || !askForKey;
+    const busy = Boolean(intake?.pending || intake?.resolving);
+    const {destination, key} = connectionInput();
     endpoint.disabled = username.disabled = busy;
     recentToggle.disabled = busy;
-    connectButton.disabled = busy || !destination || !sshUser.test(username.value.trim());
+    connectButton.disabled = busy || !(destination || key) || !sshUser.test(username.value.trim());
     connectButton.setAttribute('aria-busy', String(busy));
     $('spinner').hidden = !busy;
     $('connect-text').textContent = busy ? 'Connecting' : 'Connect';
-    return error;
   }
 
   function reportConnectError(message) {
@@ -4629,6 +4628,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
 
   async function dismissConnect(connected = false) {
     if (!intake) return;
+    intake.resolving?.abort();
     if (!connected) undoAttempt(intake);
     intake = null;
     toggleRecents(false);
@@ -4953,14 +4953,36 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   }, true);
   form.addEventListener('input', () => {
     const legacyLink = /#(?:tty|token)=[A-Za-z0-9_-]{32,128}$/.test(endpoint.value.trim());
-    const error = renderForm();
-    reportConnectError(legacyLink ? 'Update the tray and copy a fresh encrypted terminal link.' : error || '');
+    renderForm();
+    reportConnectError(legacyLink ? 'Update the tray and copy a fresh encrypted terminal link.' : '');
   });
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!intake || connectButton.disabled) return;
-    const {destination} = connectionInput();
+    let {destination, key} = connectionInput();
     const user = username.value.trim();
+    reportConnectError('');
+    if (key && sshUser.test(user)) {
+      const view = intake;
+      const lookup = new AbortController();
+      const timer = setTimeout(() => lookup.abort(), 10000);
+      view.resolving = lookup;
+      toggleRecents(false);
+      renderForm();
+      try {
+        destination = await resolveRelayKey(key, lookup.signal);
+        if (intake === view && view.resolving === lookup && !destination) {
+          reportConnectError('Relay key not found. Use Copy Relay key from the running tray.');
+        }
+      } catch (_) {
+        if (intake === view && view.resolving === lookup) reportConnectError('Couldn’t reach TTY Relay. Try connecting again.');
+      } finally {
+        clearTimeout(timer);
+      }
+      if (intake !== view || view.resolving !== lookup) return;
+      view.resolving = null;
+      renderForm();
+    }
     if (destination && sshUser.test(user)) startConnect(destination, user);
   });
 
@@ -4992,6 +5014,10 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     showStats(false);
     for (const session of sessions) endSocket(session);
     if (intake?.pending) undoAttempt(intake);
+    if (intake?.resolving) {
+      intake.resolving.abort();
+      intake.resolving = null;
+    }
     endpoint.value = '';
     renderForm();
     updateStatus();
@@ -5016,7 +5042,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
 
   function consumeRelayLink(restored = []) {
     const destination = parseLink(location.href);
-    if (!destination || !relayHost.test(destination.host) || intake?.pending) return false;
+    if (!destination || !relayHost.test(destination.host) || intake?.pending || intake?.resolving) return false;
     if (!connectDialog.open) {
       openConnect(restored.find(session => session.host === destination.host) || null, false);
     }

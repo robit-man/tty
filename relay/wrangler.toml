@@ -16,6 +16,14 @@ class_name = "TTYRoom"
 tag = "v1"
 new_sqlite_classes = ["TTYRoom"]
 
+[[durable_objects.bindings]]
+name = "TTY_KEYS"
+class_name = "TTYKey"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["TTYKey"]
+
 [[ratelimits]]
 name = "RELAY_HOST_LIMIT"
 namespace_id = "4013728131"
