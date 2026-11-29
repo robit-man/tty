@@ -12,7 +12,7 @@ Choose **Start Relay terminal** in the companion tray, then **Copy Relay key**. 
 
 To use a camera, choose **Show QR** in tray v2.3.0 or later, then **Scan QR** next to the connection field. TTY reads the raw Relay key from the QR, fills in the field, and turns the camera off. Select **Connect** when ready.
 
-The terminal reconnects to the same PTY after a browser network interruption. A stopped host becomes reachable with the same key when you start Relay terminal again. **Cycle Relay address** issues a new key and link. Treat the key and link like passwords and share them through a trusted channel. An older tray’s **Copy endpoint** returns the public address. TTY can reuse a saved credential for that address through Recents.
+The terminal reconnects to the same PTY after a browser network interruption. Pressing Enter to reconnect from a disconnected pane, or choosing a saved Relay session in Recents, fills in the raw Relay key. A stopped host becomes reachable with the same key when you start Relay terminal again. **Cycle Relay address** issues a new key and link. Treat the key and link like passwords and share them through a trusted channel. An older tray’s **Copy endpoint** returns the public address. TTY can reuse a saved credential for that address through Recents.
 
 Relay mode is included in tray v2.1.0 and later. **Copy Relay key** requires v2.2.0 or later. [Download the tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest) for Linux, macOS, or Windows.
 
@@ -26,6 +26,8 @@ Serve `index.html` over HTTPS for a standalone TTY. The standalone page links di
 
 ### Relay deployment and verification
 
-TTY Worker version `616f8d3c-dde4-4c26-b888-b09dd38751f5` adds camera scanning to the SSH connect form. The page can roll back to `f1a83d5c-b44d-42ca-a0cd-24861069e510`. The room relay runs on Worker version `20019e81-e692-4cdc-a424-824c6dc3a713`, which also accepts legacy tray registrations and full links.
+TTY Worker version `1d858dbb-b38a-4085-b3a0-c4f4c5dcf417` prefills raw Relay keys for saved connections. The page can roll back to `616f8d3c-dde4-4c26-b888-b09dd38751f5`. Room relay version `507eecab-e239-4727-93b3-e8258e5df8e9` forwards terminal traffic without per-minute byte or frame quotas. The previous relay version is `20019e81-e692-4cdc-a424-824c6dc3a713`.
 
 Fresh production Chromium and iPhone-emulated WebKit profiles used a raw Relay key to authenticate to a controlled OpenSSH server and exchange terminal input and output. The same browsers connected with a full Relay link and recognized v2 Quick Tunnel links. Hosted relay tests verified stable restart, rotation, origin and admission checks, and rejection of another host claiming a previously registered lookup.
+
+The hosted relay transferred 64 MiB in each direction three times over one authenticated SSH connection. SHA-256 checks matched on every transfer. On that path downloads measured 38.8–39.4 Mbps and uploads measured 38.2–39.0 Mbps. The previous Worker closed the same download at 15.96 MiB. The Noise record format and connection admission still apply.

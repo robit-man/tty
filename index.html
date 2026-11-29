@@ -2898,6 +2898,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     const value = endpoint.value.trim();
     if (!relayKeyPattern.test(value)) return {destination: parseLink(value)};
     const key = value.toLowerCase();
+    const savedRelay = intake?.savedRelay;
+    if (savedRelay?.key === key) return {destination: savedRelay.destination};
     const host = 'relay.' + key;
     const saved = readRecents().map(entry => parseLink(entry.link)).find(link => link?.host === host);
     return saved ? {destination: saved} : {key};
@@ -2948,8 +2950,22 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     storeRecents([{link, user}, ...remaining].slice(0, recentLimit));
   }
 
+  function fillRecentEndpoint(link) {
+    const destination = parseLink(link);
+    if (relayHost.test(destination.host)) {
+      const bytes = fromBase64(destination.token.replaceAll('-', '+').replaceAll('_', '/') + '=');
+      const key = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+      // Keep the selected room for reconnects, including trays that predate key discovery.
+      intake.savedRelay = {key, destination};
+      endpoint.value = key;
+    } else {
+      intake.savedRelay = null;
+      endpoint.value = link;
+    }
+  }
+
   function fillRecent(entry) {
-    endpoint.value = entry.link;
+    fillRecentEndpoint(entry.link);
     username.value = entry.user;
     reportConnectError('');
     toggleRecents(false);
@@ -3647,7 +3663,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     const from = parent.qtty || undefined;
     if (parent.state !== 'online' || !parent.resume) {
       openConnect(null, true, visiblePanes.has(parent) ? placement : null, from || null);
-      if (parent.host) prefillLink(parent);
+      if (parent.host) prefillRecent(parent);
       return;
     }
     const {host, key, id, secret} = parent.resume;
@@ -3718,10 +3734,10 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     };
   }
 
-  function prefillLink(session) {
+  function prefillRecent(session) {
     const saved = readRecents().find(entry => entry.user === session.user && parseLink(entry.link)?.host === session.host);
-    if (saved && !endpoint.value) {
-      endpoint.value = saved.link;
+    if (saved && intake && !endpoint.value) {
+      fillRecentEndpoint(saved.link);
       renderForm();
     }
   }
@@ -4621,6 +4637,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
           showConnectScanStatus('Use the QR shown by the tray.');
           return false;
         }
+        intake.savedRelay = null;
         endpoint.value = text;
         stopConnectScan(isKey ? 'Relay key scanned.' : 'Terminal link scanned.');
         renderForm();
@@ -4677,13 +4694,12 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   function openConnect(reuse = null, focus = true, placement = null, fork = null) {
     if (connectDialog.open || closeDialog.open || shareDialog.open || installDialog.open) return;
     showStats(false);
-    intake = {reuse, placement, previous: active, previousLayout: paneLayout, pending: null, fork};
+    intake = {reuse, placement, previous: active, previousLayout: paneLayout, pending: null, fork, savedRelay: null};
     connectAnchor = null;
     toggleRecents(false);
     endpoint.value = '';
     username.value = reuse?.user || active?.user || lastUser;
-    // Offer the saved link for this pane's tunnel; a cycled tunnel needs a new one.
-    if (reuse?.host) prefillLink(reuse);
+    if (reuse?.host) prefillRecent(reuse);
     reportConnectError('');
     renderForm();
     showDialog(connectDialog);
@@ -4966,7 +4982,10 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   addButton.addEventListener('pointerdown', event => beginDrag(event, null));
   $('add-sidebar-session').addEventListener('click', () => openConnect());
   connectScan.addEventListener('click', scanConnect);
-  endpoint.addEventListener('input', () => stopConnectScan());
+  endpoint.addEventListener('input', () => {
+    if (intake) intake.savedRelay = null;
+    stopConnectScan();
+  });
   recentToggle.addEventListener('click', () => toggleRecents(recentList.hidden));
   clearRecents.addEventListener('click', () => {
     storeRecents([]);
@@ -5101,6 +5120,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       intake.resolving.abort();
       intake.resolving = null;
     }
+    if (intake) intake.savedRelay = null;
     endpoint.value = '';
     renderForm();
     updateStatus();
@@ -5130,6 +5150,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       openConnect(restored.find(session => session.host === destination.host) || null, false);
     }
     if (!connectDialog.open) return false;
+    intake.savedRelay = null;
     endpoint.value = terminalLink(destination.host, destination.token);
     history.replaceState(history.state, '', location.pathname + location.search);
     reportConnectError('');

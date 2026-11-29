@@ -5,7 +5,6 @@ const clientId = /^[0-9a-f]{32}$/;
 const protocol = 'tty.relay.v1';
 const maxFrame = 65_535;
 const maxClients = 8;
-const minutes = 60_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -151,7 +150,7 @@ export class TTYRoom {
     const id = crypto.randomUUID().replaceAll('-', '');
     const pair = new WebSocketPair();
     this.state.acceptWebSocket(pair[1], ['terminal', id]);
-    pair[1].serializeAttachment({ role, id, generation: hostState.generation, start: Date.now(), frames: 0, bytes: 0 });
+    pair[1].serializeAttachment({ role, id, generation: hostState.generation });
     host.send(JSON.stringify({ type: 'open', id }));
     return new Response(null, { status: 101, webSocket: pair[0], headers: { 'Sec-WebSocket-Protocol': protocol } });
   }
@@ -176,28 +175,17 @@ export class TTYRoom {
       if (!terminal) return;
       const peer = terminal.deserializeAttachment();
       if (peer.generation !== sender.generation) return;
-      if (this.account(terminal, peer, data.byteLength - 32)) terminal.send(data.slice(32));
+      terminal.send(data.slice(32));
       return;
     }
 
     if (!(data instanceof ArrayBuffer) || data.byteLength < 17 || data.byteLength > maxFrame) return close(ws, 1009);
     const host = this.host();
     if (!host || host.deserializeAttachment().generation !== sender.generation) return close(ws);
-    if (!this.account(ws, sender, data.byteLength)) return;
     const frame = new Uint8Array(32 + data.byteLength);
     frame.set(encoder.encode(sender.id));
     frame.set(new Uint8Array(data), 32);
     host.send(frame.buffer);
-  }
-
-  account(ws, peer, size) {
-    const now = Date.now();
-    if (now - peer.start >= minutes) Object.assign(peer, { start: now, frames: 0, bytes: 0 });
-    peer.frames++;
-    peer.bytes += size;
-    if (peer.frames > 6000 || peer.bytes > 16 * 1024 * 1024) { close(ws, 1008); return false; }
-    ws.serializeAttachment(peer);
-    return true;
   }
 
   closeTerminal(id, generation) {
