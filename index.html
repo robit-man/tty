@@ -943,9 +943,12 @@ dialog::backdrop { background: transparent; }
         <button id="clear-recents" type="button" hidden>Clear recents</button>
       </div>
     </div>
-    <input id="endpoint" class="field" type="text" placeholder="Browser terminal link"
-        aria-label="Browser terminal link" inputmode="url" autocomplete="off"
+    <input id="endpoint" class="field" type="text" placeholder="Terminal link or Relay address"
+        aria-label="Browser terminal link or Relay address" inputmode="url" autocomplete="off"
         autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" required>
+    <input id="relay-key" class="field" type="password" placeholder="Relay key or full tray link"
+        aria-label="Relay key or full tray link" autocomplete="off" autocorrect="off"
+        autocapitalize="off" spellcheck="false" enterkeyhint="next" maxlength="2048" hidden disabled>
     <input id="username" class="field" type="text" placeholder="SSH username"
         aria-label="SSH username" autocomplete="off" autocorrect="off"
         autocapitalize="off" spellcheck="false" enterkeyhint="go" maxlength="64" required>
@@ -1898,6 +1901,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   const installDialog = $('install-dialog');
   const form = $('connect-form');
   const endpoint = $('endpoint');
+  const relayKey = $('relay-key');
   const username = $('username');
   const connectButton = $('connect');
   const connectError = $('connect-error');
@@ -1915,6 +1919,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   const tunnelHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const tunnelToken = /^v2\.[A-Za-z0-9_-]{43}$/;
   const relayHost = /^relay\.[0-9a-f]{64}$/;
+  const relayAddress = /^[0-9a-f]{64}$/i;
+  const relaySecret = /^[A-Za-z0-9_-]{43}$/;
   const relayToken = /^v3\.([0-9a-f]{64})\.([A-Za-z0-9_-]{43})$/;
   const relayLinkOrigin = 'https://tty.pointblankllc.com';
   const recentKey = 'tty-recent-sessions';
@@ -1931,6 +1937,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   let touchCloseRow = null;
   let sidebarOpen = false;
   let intake = null;
+  let relayKeyHost = null;
   let connectAnchor = null;
   let recentSessions = [];
   let closingSession = null;
@@ -2861,6 +2868,20 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     }
   }
 
+  function connectionInput() {
+    const value = endpoint.value.trim();
+    if (!relayAddress.test(value)) return {destination: parseLink(value), host: null};
+    const host = 'relay.' + value.toLowerCase();
+    const saved = readRecents().map(entry => parseLink(entry.link)).find(link => link?.host === host);
+    if (saved) return {destination: saved, host};
+
+    const supplied = relayKeyHost === host ? relayKey.value.trim() : '';
+    const link = parseLink(supplied);
+    const error = link && link.host !== host ? 'This tray link belongs to a different address.' : '';
+    const token = link?.host === host ? link.token : relaySecret.test(supplied) ? supplied : null;
+    return {destination: token ? {host, token} : null, host, askForKey: true, error};
+  }
+
   function terminalLink(host, token) {
     return relayHost.test(host) ? relayLinkOrigin + '/#tty=v3.' + host.slice(6) + '.' + token
       : 'https://' + host + '/#tty=v2.' + token;
@@ -2910,7 +2931,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       button.className = 'recent-item';
       name.textContent = entry.user;
       host.className = 'recent-host';
-      host.textContent = parseLink(entry.link).host;
+      const address = parseLink(entry.link).host;
+      host.textContent = relayHost.test(address) ? address.slice(6) : address;
       button.append(name, host);
       button.addEventListener('click', () => fillRecent(entry));
       return button;
@@ -4513,12 +4535,18 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
 
   function renderForm() {
     const busy = Boolean(intake?.pending);
+    const {destination, host, askForKey, error} = connectionInput();
+    if (relayKeyHost !== host || !askForKey) relayKey.value = '';
+    relayKeyHost = host;
+    relayKey.hidden = !askForKey;
+    relayKey.disabled = busy || !askForKey;
     endpoint.disabled = username.disabled = busy;
     recentToggle.disabled = busy;
-    connectButton.disabled = busy || !parseLink(endpoint.value) || !sshUser.test(username.value.trim());
+    connectButton.disabled = busy || !destination || !sshUser.test(username.value.trim());
     connectButton.setAttribute('aria-busy', String(busy));
     $('spinner').hidden = !busy;
     $('connect-text').textContent = busy ? 'Connecting' : 'Connect';
+    return error;
   }
 
   function reportConnectError(message) {
@@ -4605,6 +4633,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     intake = null;
     toggleRecents(false);
     endpoint.value = '';
+    renderForm();
     await hideDialog(connectDialog);
     if (connected && !mobile.matches) active?.term.focus();
   }
@@ -4861,6 +4890,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   clearRecents.addEventListener('click', () => {
     storeRecents([]);
     renderRecents();
+    renderForm();
     recentToggle.focus({preventScroll: true});
   });
   smallerFont.addEventListener('click', () => changeFontSize(-1));
@@ -4923,13 +4953,13 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   }, true);
   form.addEventListener('input', () => {
     const legacyLink = /#(?:tty|token)=[A-Za-z0-9_-]{32,128}$/.test(endpoint.value.trim());
-    reportConnectError(legacyLink ? 'Update the tray and copy a fresh encrypted terminal link.' : '');
-    renderForm();
+    const error = renderForm();
+    reportConnectError(legacyLink ? 'Update the tray and copy a fresh encrypted terminal link.' : error || '');
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (!intake || connectButton.disabled) return;
-    const destination = parseLink(endpoint.value);
+    const {destination} = connectionInput();
     const user = username.value.trim();
     if (destination && sshUser.test(user)) startConnect(destination, user);
   });
