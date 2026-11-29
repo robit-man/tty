@@ -10,6 +10,8 @@ TTY and the tray authenticate each other with the link secret using Noise NNpsk0
 
 Choose **Start Relay terminal** in the companion tray, then **Copy Relay key**. Paste the 64-character key by itself into the first field on [TTY](https://tty.pointblankllc.com/) and sign in with your usual SSH username and authentication. This works on a first visit with empty Recents. **Copy browser terminal link** also remains available for opening TTY directly.
 
+To use a camera, choose **Show QR** in tray v2.3.0 or later, then **Scan QR** next to the connection field. TTY reads the raw Relay key from the QR, fills in the field, and turns the camera off. Select **Connect** when ready.
+
 The terminal reconnects to the same PTY after a browser network interruption. A stopped host becomes reachable with the same key when you start Relay terminal again. **Cycle Relay address** issues a new key and link. Treat the key and link like passwords and share them through a trusted channel. An older tray’s **Copy endpoint** returns the public address. TTY can reuse a saved credential for that address through Recents.
 
 Relay mode is included in tray v2.1.0 and later. **Copy Relay key** requires v2.2.0 or later. [Download the tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest) for Linux, macOS, or Windows.
@@ -24,6 +26,6 @@ Serve `index.html` over HTTPS for a standalone TTY. The standalone page links di
 
 ### Relay deployment and verification
 
-TTY Worker version `bcbc3af0-79f1-4365-9e00-5a72f20d10ca` serves raw Relay key discovery. The page can roll back to `33416760-5347-42d4-af33-6c1c730395b3`. The room relay runs on Worker version `20019e81-e692-4cdc-a424-824c6dc3a713`, which also accepts legacy tray registrations and full links.
+TTY Worker version `616f8d3c-dde4-4c26-b888-b09dd38751f5` adds camera scanning to the SSH connect form. The page can roll back to `f1a83d5c-b44d-42ca-a0cd-24861069e510`. The room relay runs on Worker version `20019e81-e692-4cdc-a424-824c6dc3a713`, which also accepts legacy tray registrations and full links.
 
 Fresh production Chromium and iPhone-emulated WebKit profiles used a raw Relay key to authenticate to a controlled OpenSSH server and exchange terminal input and output. The same browsers connected with a full Relay link and recognized v2 Quick Tunnel links. Hosted relay tests verified stable restart, rotation, origin and admission checks, and rejection of another host claiming a previously registered lookup.

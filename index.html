@@ -454,6 +454,9 @@ dialog[open] {
 dialog::backdrop { background: transparent; }
 #connect-dialog[open] { align-items: start; }
 #connect-form { margin-block-start: var(--connect-offset, 0px); }
+#connect-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--gap); }
+#connect-scan { white-space: nowrap; }
+#connect-scan-status { margin: 0; color: var(--muted); font-size: .8125rem; }
 .modal-panel {
   display: grid;
   gap: var(--gap);
@@ -824,7 +827,7 @@ dialog::backdrop { background: transparent; }
   font: 600 10px/1.35 system-ui, sans-serif;
   white-space: nowrap;
 }
-#share-camera {
+#share-camera, #connect-camera {
   inline-size: 100%;
   block-size: clamp(100px, 24dvh, 188px);
   background: #111;
@@ -918,7 +921,7 @@ dialog::backdrop { background: transparent; }
     <p id="stats-empty">No terminal sessions</p>
     <div class="stats-actions">
       <button id="stats-connect" class="modal-button" type="button">Connect to SSH</button>
-      <button id="stats-scan" class="modal-button" type="button">Connect by QR</button>
+      <button id="stats-scan" class="modal-button" type="button">Scan invite</button>
     </div>
   </section>
   <div id="announcement" class="visually-hidden" role="status"></div>
@@ -943,9 +946,14 @@ dialog::backdrop { background: transparent; }
         <button id="clear-recents" type="button" hidden>Clear recents</button>
       </div>
     </div>
-    <input id="endpoint" class="field" type="text" placeholder="Terminal link or Relay key"
-        aria-label="Browser terminal link or Relay key" inputmode="url" autocomplete="off"
-        autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" required>
+    <div id="connect-address">
+      <input id="endpoint" class="field" type="text" placeholder="Terminal link or Relay key"
+          aria-label="Browser terminal link or Relay key" inputmode="url" autocomplete="off"
+          autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" required>
+      <button id="connect-scan" class="modal-button" type="button" aria-controls="connect-camera">Scan QR</button>
+    </div>
+    <video id="connect-camera" autoplay muted playsinline hidden aria-label="Relay QR camera view"></video>
+    <p id="connect-scan-status" role="status" hidden></p>
     <input id="username" class="field" type="text" placeholder="SSH username"
         aria-label="SSH username" autocomplete="off" autocorrect="off"
         autocapitalize="off" spellcheck="false" enterkeyhint="go" maxlength="64" required>
@@ -1898,6 +1906,9 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   const installDialog = $('install-dialog');
   const form = $('connect-form');
   const endpoint = $('endpoint');
+  const connectScan = $('connect-scan');
+  const connectCamera = $('connect-camera');
+  const connectScanStatus = $('connect-scan-status');
   const username = $('username');
   const connectButton = $('connect');
   const connectError = $('connect-error');
@@ -1966,6 +1977,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   let shareView = null;
   let cameraGeneration = 0;
   let cameraFrame = 0;
+  let cameraVideo = null;
 
   function formatBytes(bytes) {
     if (bytes < 1024) return bytes + ' B';
@@ -2178,60 +2190,80 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   function stopCamera() {
     cameraGeneration++;
     cancelAnimationFrame(cameraFrame);
-    shareCamera.srcObject?.getTracks().forEach(track => track.stop());
-    shareCamera.srcObject = null;
-    shareCamera.hidden = true;
+    if (cameraVideo) {
+      cameraVideo.srcObject?.getTracks().forEach(track => track.stop());
+      cameraVideo.srcObject = null;
+      cameraVideo.hidden = true;
+      cameraVideo = null;
+    }
   }
 
-  async function scanInvite() {
-    const view = shareView;
-    if (!view || view.tab !== 'connect' || view.flow) return;
+  async function scanQRCode(video, {ready, accept, unavailable}) {
     stopCamera();
+    cameraVideo = video;
     const ticket = cameraGeneration;
-    showShareStatus('Waiting for camera permission…');
-    let stream;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    let startupTimer;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}}, audio: false});
+      if (!context) throw new Error('Camera canvas unavailable');
+      const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}}, audio: false});
       if (cameraGeneration !== ticket) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
-      shareCamera.srcObject = stream;
-      shareCamera.hidden = false;
-      await shareCamera.play();
+      video.srcObject = stream;
+      video.hidden = false;
+      const deadline = new Promise((_, reject) => {
+        startupTimer = setTimeout(() => reject(new Error('Camera startup timed out')), 8000);
+      });
+      await Promise.race([video.play(), deadline]);
       if (cameraGeneration !== ticket) return;
     } catch (_) {
       if (cameraGeneration !== ticket) return;
       stopCamera();
-      showShareStatus('Camera unavailable. You can paste the invite link below.', true);
+      unavailable();
       return;
+    } finally {
+      clearTimeout(startupTimer);
     }
-    showShareStatus('Point the camera at the terminal invite QR code.');
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d', {willReadFrequently: true});
+    ready();
     let lastScan = -Infinity;
     function frame(now) {
       if (cameraGeneration !== ticket) return;
-      if (shareCamera.videoWidth && now - lastScan >= 150) {
+      if (video.readyState >= 2 && video.videoWidth && now - lastScan >= 150) {
         lastScan = now;
-        const scale = Math.min(1, 540 / Math.max(shareCamera.videoWidth, shareCamera.videoHeight));
-        canvas.width = Math.max(1, Math.round(shareCamera.videoWidth * scale));
-        canvas.height = Math.max(1, Math.round(shareCamera.videoHeight * scale));
-        context.drawImage(shareCamera, 0, 0, canvas.width, canvas.height);
+        const scale = Math.min(1, 540 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
         const match = window.TTYShareVendor.jsQR(pixels.data, canvas.width, canvas.height, {inversionAttempts: 'dontInvert'});
-        if (match && sharing.parseInvite(match.data)) {
-          shareLink.value = match.data;
-          stopCamera();
-          showShareStatus('Invite scanned. Choose what to share, then enter the PIN.');
-          renderShare();
-          if (!mobile.matches) sharePinFields[0].focus({preventScroll: true});
+        if (match && accept(match.data)) {
+          if (cameraGeneration === ticket) stopCamera();
           return;
         }
       }
       cameraFrame = requestAnimationFrame(frame);
     }
     cameraFrame = requestAnimationFrame(frame);
+  }
+
+  function scanInvite() {
+    if (!shareView || shareView.tab !== 'connect' || shareView.flow) return;
+    showShareStatus('Waiting for camera permission…');
+    scanQRCode(shareCamera, {
+      ready: () => showShareStatus('Point the camera at the terminal invite QR code.'),
+      unavailable: () => showShareStatus('Camera unavailable. You can paste the invite link below.', true),
+      accept(value) {
+        if (!sharing.parseInvite(value)) return false;
+        shareLink.value = value;
+        showShareStatus('Invite scanned. Choose what to share, then enter the PIN.');
+        renderShare();
+        if (!mobile.matches) sharePinFields[0].focus({preventScroll: true});
+        return true;
+      }
+    });
   }
 
   function openSharing(subject, trigger, tab = 'share', invite = '') {
@@ -4541,6 +4573,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     const busy = Boolean(intake?.pending || intake?.resolving);
     const {destination, key} = connectionInput();
     endpoint.disabled = username.disabled = busy;
+    connectScan.disabled = busy;
     recentToggle.disabled = busy;
     connectButton.disabled = busy || !(destination || key) || !sshUser.test(username.value.trim());
     connectButton.setAttribute('aria-busy', String(busy));
@@ -4551,6 +4584,50 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   function reportConnectError(message) {
     connectError.textContent = message;
     connectError.hidden = !message;
+  }
+
+  function showConnectScanStatus(message) {
+    if (connectScanStatus.textContent !== message) connectScanStatus.textContent = message;
+    connectScanStatus.hidden = !message;
+  }
+
+  function stopConnectScan(message = '') {
+    if (cameraVideo === connectCamera) stopCamera();
+    connectScan.textContent = 'Scan QR';
+    showConnectScanStatus(message);
+  }
+
+  function scanConnect() {
+    if (cameraVideo === connectCamera) {
+      stopConnectScan();
+      return;
+    }
+    endpoint.blur();
+    username.blur();
+    toggleRecents(false);
+    reportConnectError('');
+    connectScan.textContent = 'Stop scan';
+    showConnectScanStatus('Waiting for camera permission…');
+    scanQRCode(connectCamera, {
+      ready: () => showConnectScanStatus('Point the camera at the tray’s Relay QR.'),
+      unavailable: () => {
+        stopConnectScan();
+        reportConnectError('Camera unavailable. You can paste the Relay key instead.');
+      },
+      accept(value) {
+        const text = value.trim();
+        const isKey = relayKeyPattern.test(text);
+        if (!isKey && !parseLink(text)) {
+          showConnectScanStatus('Use the QR shown by the tray.');
+          return false;
+        }
+        endpoint.value = text;
+        stopConnectScan(isKey ? 'Relay key scanned.' : 'Terminal link scanned.');
+        renderForm();
+        if (!mobile.matches && !username.value.trim()) username.focus({preventScroll: true});
+        return true;
+      }
+    });
   }
 
   function positionConnectPanel() {
@@ -4628,6 +4705,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
 
   async function dismissConnect(connected = false) {
     if (!intake) return;
+    stopConnectScan();
     intake.resolving?.abort();
     if (!connected) undoAttempt(intake);
     intake = null;
@@ -4877,6 +4955,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   $('install-close').addEventListener('click', () => hideDialog(installDialog));
   for (const id of ['install-tray', 'install-from-connect']) {
     $(id).addEventListener('click', () => {
+      stopConnectScan();
       showStats(false);
       showDialog(installDialog);
       installDialog.scrollTop = 0;
@@ -4886,6 +4965,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   addButton.addEventListener('click', () => openConnect());
   addButton.addEventListener('pointerdown', event => beginDrag(event, null));
   $('add-sidebar-session').addEventListener('click', () => openConnect());
+  connectScan.addEventListener('click', scanConnect);
+  endpoint.addEventListener('input', () => stopConnectScan());
   recentToggle.addEventListener('click', () => toggleRecents(recentList.hidden));
   clearRecents.addEventListener('click', () => {
     storeRecents([]);
@@ -4959,6 +5040,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!intake || connectButton.disabled) return;
+    stopConnectScan();
     let {destination, key} = connectionInput();
     const user = username.value.trim();
     reportConnectError('');
@@ -5009,6 +5091,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   }, {passive: false});
   addEventListener('pagehide', () => {
     stopCamera();
+    stopConnectScan();
     clearSharePin();
     closeShare(shareView?.flow);
     showStats(false);
