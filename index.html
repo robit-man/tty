@@ -888,7 +888,7 @@ dialog::backdrop { background: transparent; }
     "callTool": {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "tty_request_invite", "arguments": {"peerKey": "<browser relay key>"}}}
   },
   "instructions": [
-    "This manifest is part of the standalone TTY page and works from any HTTPS host. An MCP client can connect to the URL above. From the loaded page, either list tools with window.TTYMCP.listTools() or call a tool with window.TTYMCP.callTool(name, arguments).",
+    "This manifest is part of the standalone TTY page and works from any HTTPS host. An MCP client can connect to the URL above. A general HTTP client can send the POST requests in the http field. From the loaded page, use window.TTYMCP.listTools() and window.TTYMCP.callTool(name, arguments).",
     "Ask the user for the 64-character browser relay key from Browser peer key in the owner's signed-in terminal pane. The owner must enable Accept requests. Call tty_request_invite with peerKey.",
     "Poll tty_poll_invite with peerKey and the returned requestToken while the owner selects a pane and sends an invite. When state is ready, ask the user for the four-character PIN shown to the owner.",
     "Call tty_join with the returned invite, including its fragment, and the PIN. If the user already supplied a one-use invite, skip the relay key and start by asking for its PIN.",
