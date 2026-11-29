@@ -874,6 +874,9 @@ dialog::backdrop { background: transparent; }
 #files-detail-body pre { white-space: pre-wrap; margin: 0; }
 #files-detail-body img { display: block; max-inline-size: 100%; max-block-size: 50dvh; object-fit: contain; }
 </style>
+<script id="tty-mcp-manifest" type="application/json">
+{"transport":"streamable-http","url":"https://tty-relay.pointblankllc.com/mcp","browserApi":"window.TTYMCP","instructions":"Give tty_join the complete TTY invite URL, including its fragment. Ask the user for the four-character PIN from the owner separately. Wait for owner approval and honor View and Write permissions. Use tty_request_invite with a 64-character browser peer key."}
+</script>
 </head>
 <body>
 <svg class="icon-definitions" width="0" height="0" aria-hidden="true" focusable="false">
@@ -908,6 +911,9 @@ dialog::backdrop { background: transparent; }
     <button id="session-status" class="icon-button" type="button" aria-label="Disconnected. Open connection statistics"
         aria-controls="connection-menu" aria-expanded="false" title="Disconnected">
       <span class="status-dot" aria-hidden="true"></span>
+    </button>
+    <button id="peer-review" class="icon-button" type="button" aria-label="Review browser peer request" title="Browser peer request" hidden>
+      <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-share" /></svg>
     </button>
   </div>
   <main id="workspace" aria-label="Terminal workspace">
@@ -998,11 +1004,23 @@ dialog::backdrop { background: transparent; }
     <button id="connect" class="modal-button primary" type="submit" disabled>
       <span id="connect-label"><span id="spinner" class="spinner" aria-hidden="true" hidden></span><span id="connect-text">Connect</span></span>
     </button>
+    <button id="join-from-connect" class="modal-button" type="button">Join share</button>
     <button id="install-from-connect" class="icon-button" type="button" aria-haspopup="dialog"
         aria-controls="install-dialog" aria-label="Install Cloudflare Quick Tunnel Tray" title="Install Cloudflare Quick Tunnel Tray">
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-download" /></svg>
     </button>
   </form>
+</dialog>
+<dialog id="browser-peer-request" aria-labelledby="browser-peer-request-title">
+  <section class="modal-panel" tabindex="-1" autofocus>
+    <strong id="browser-peer-request-title">Browser peer request</strong>
+    <p id="browser-peer-request-text" class="share-hint"></p>
+    <select id="browser-peer-terminal" class="field" aria-label="Terminal to invite"></select>
+    <div class="share-controls">
+      <button id="browser-peer-decline" class="modal-button" type="button">Decline</button>
+      <button id="browser-peer-send" class="modal-button primary" type="button">Send invite</button>
+    </div>
+  </section>
 </dialog>
 <dialog id="files-dialog" aria-labelledby="files-title">
   <section class="modal-panel files-panel" tabindex="-1" autofocus>
@@ -1090,6 +1108,7 @@ dialog::backdrop { background: transparent; }
         </div>
         <div class="share-controls">
           <button id="share-copy" class="modal-button" type="button">Copy invite</button>
+          <button id="share-copy-agent" class="modal-button" type="button">Copy for agent</button>
           <button id="share-cancel" class="modal-button" type="button">Cancel invite</button>
         </div>
         <p id="share-expiry" class="share-hint"></p>
@@ -1106,12 +1125,22 @@ dialog::backdrop { background: transparent; }
         </div>
       </div>
       <div id="share-peers" aria-label="Connected peers" hidden></div>
+      <details id="browser-peer-settings">
+        <summary>Browser peer key</summary>
+        <p id="browser-peer-state" class="share-hint"></p>
+        <output id="browser-peer-key" class="share-hint" aria-label="Browser peer key" style="overflow-wrap:anywhere"></output>
+        <div class="share-controls">
+          <button id="browser-peer-copy" class="modal-button" type="button" disabled>Copy key</button>
+          <button id="browser-peer-toggle" class="modal-button" type="button">Accept requests</button>
+          <button id="browser-peer-cycle" class="modal-button" type="button">Rotate key</button>
+        </div>
+      </details>
     </div>
     <div id="share-connect-panel" class="share-pane" role="tabpanel" aria-labelledby="share-connect-tab" hidden>
       <button id="share-scan" class="modal-button" type="button">Scan with camera</button>
       <video id="share-camera" autoplay muted playsinline hidden aria-label="Invite QR camera view"></video>
       <form id="share-join">
-        <input id="share-link" class="field" type="text" aria-label="Terminal invite link" placeholder="Or paste an invite link"
+        <input id="share-link" class="field" type="text" aria-label="Terminal invite link or browser peer key" placeholder="Invite link or browser peer key"
             inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048">
         <select id="share-mode" class="field" aria-label="What to share">
           <option value="request">Request their terminal</option>
@@ -1122,7 +1151,7 @@ dialog::backdrop { background: transparent; }
           <button class="modal-button" data-permission="view" type="button" aria-pressed="true">View</button>
           <button class="modal-button" data-permission="write" type="button" aria-pressed="false">Write</button>
         </div>
-        <fieldset class="share-pin-entry">
+        <fieldset id="share-pin-entry" class="share-pin-entry">
           <legend class="share-hint">4-character PIN</legend>
           <div class="share-pin-cells">
             <input class="field share-pin-cell" type="text" aria-label="PIN character 1 of 4"
@@ -1434,9 +1463,7 @@ ${o.stack}`),i.reject(a)):i.resolve(B))}});return c.requestSubject=e,this.protoc
 </script>
 <script id="tty-share-transport">
 (() => {
-  'use strict';
-
-  const {connect} = window.TTYShareVendor;
+function createTTYShare(connect, location) {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', {fatal: true});
   const relay = 'wss://demo.nats.io:8443';
@@ -1681,7 +1708,7 @@ ${o.stack}`),i.reject(a)):i.resolve(B))}});return c.requestSubject=e,this.protoc
         const body = await candidate.decrypt(frame.subarray(109));
         if (closed) return;
         if (body?.[0] !== kind.join) return;
-        const {mode, proof, permissions} = unpack(body.subarray(1));
+        const {mode, proof, permissions, client} = unpack(body.subarray(1));
         if (!['request', 'give'].includes(mode) || typeof proof !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(proof)) return;
         if (mode === 'give' ? !hasPermissions(permissions) : permissions !== null) return;
         seen.add(attempt);
@@ -1704,7 +1731,7 @@ ${o.stack}`),i.reject(a)):i.resolve(B))}});return c.requestSubject=e,this.protoc
           pair.send(kind.allow);
           pair.startHeartbeat();
           return true;
-        });
+        }, client === 'mcp' ? 'mcp' : 'browser');
       } finally {
         if (!closed && !pair && seen.size >= 3) close('Too many attempts. Create a new invite.');
       }
@@ -1727,7 +1754,7 @@ ${o.stack}`),i.reject(a)):i.resolve(B))}});return c.requestSubject=e,this.protoc
     return {pin, url: url.href, close, expires};
   }
 
-  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose}) {
+  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose, client = 'browser'}) {
     const keyPair = await generateKey();
     const attempt = randomId();
     const guestKey = await publicKey(keyPair);
@@ -1755,14 +1782,16 @@ ${o.stack}`),i.reject(a)):i.resolve(B))}});return c.requestSubject=e,this.protoc
     try {
       pair.listen();
       await nc.flush();
-      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof))}));
+      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof)), client}));
     } catch (_) {
       pair.close('The sharing relay disconnected.', false);
     }
     return pair;
   }
 
-  window.TTYShare = {kind, pack, unpack, parseInvite, pinAlphabet, pinPattern, hasPermissions, createInvite, joinInvite};
+  return {kind, pack, unpack, parseInvite, pinAlphabet, pinPattern, hasPermissions, createInvite, joinInvite};
+}
+window.TTYShare = createTTYShare(window.TTYShareVendor.connect, location);
 })();
 </script>
 <script>var fe={exports:{}},pe;function be(){return pe||(pe=1,(function(ce,Se){(function(ie,Y){ce.exports=Y()})(globalThis,(()=>(()=>{var ie={4567:function(O,r,a){var l=this&&this.__decorate||function(e,t,o,f){var u,p=arguments.length,c=p<3?t:f===null?f=Object.getOwnPropertyDescriptor(t,o):f;if(typeof Reflect=="object"&&typeof Reflect.decorate=="function")c=Reflect.decorate(e,t,o,f);else for(var m=e.length-1;m>=0;m--)(u=e[m])&&(c=(p<3?u(c):p>3?u(t,o,c):u(t,o))||c);return p>3&&c&&Object.defineProperty(t,o,c),c},_=this&&this.__param||function(e,t){return function(o,f){t(o,f,e)}};Object.defineProperty(r,"__esModule",{value:!0}),r.AccessibilityManager=void 0;const n=a(9042),d=a(9924),v=a(844),g=a(4725),h=a(2585),i=a(3656);let s=r.AccessibilityManager=class extends v.Disposable{constructor(e,t,o,f){super(),this._terminal=e,this._coreBrowserService=o,this._renderService=f,this._rowColumns=new WeakMap,this._liveRegionLineCount=0,this._charsToConsume=[],this._charsToAnnounce="",this._accessibilityContainer=this._coreBrowserService.mainDocument.createElement("div"),this._accessibilityContainer.classList.add("xterm-accessibility"),this._rowContainer=this._coreBrowserService.mainDocument.createElement("div"),this._rowContainer.setAttribute("role","list"),this._rowContainer.classList.add("xterm-accessibility-tree"),this._rowElements=[];for(let u=0;u<this._terminal.rows;u++)this._rowElements[u]=this._createAccessibilityTreeNode(),this._rowContainer.appendChild(this._rowElements[u]);if(this._topBoundaryFocusListener=u=>this._handleBoundaryFocus(u,0),this._bottomBoundaryFocusListener=u=>this._handleBoundaryFocus(u,1),this._rowElements[0].addEventListener("focus",this._topBoundaryFocusListener),this._rowElements[this._rowElements.length-1].addEventListener("focus",this._bottomBoundaryFocusListener),this._refreshRowsDimensions(),this._accessibilityContainer.appendChild(this._rowContainer),this._liveRegion=this._coreBrowserService.mainDocument.createElement("div"),this._liveRegion.classList.add("live-region"),this._liveRegion.setAttribute("aria-live","assertive"),this._accessibilityContainer.appendChild(this._liveRegion),this._liveRegionDebouncer=this.register(new d.TimeBasedDebouncer(this._renderRows.bind(this))),!this._terminal.element)throw new Error("Cannot enable accessibility before Terminal.open");this._terminal.element.insertAdjacentElement("afterbegin",this._accessibilityContainer),this.register(this._terminal.onResize((u=>this._handleResize(u.rows)))),this.register(this._terminal.onRender((u=>this._refreshRows(u.start,u.end)))),this.register(this._terminal.onScroll((()=>this._refreshRows()))),this.register(this._terminal.onA11yChar((u=>this._handleChar(u)))),this.register(this._terminal.onLineFeed((()=>this._handleChar(`
@@ -2047,6 +2076,330 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   let cameraFrame = 0;
   let cameraVideo = null;
 
+  const peerAPI = 'https://tty-relay.pointblankllc.com';
+  let webMcpRegistration;
+
+  async function browserMcpRequest(method, params) {
+    const response = await fetch(peerAPI + '/mcp', {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
+      headers: {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream',
+        'MCP-Protocol-Version': '2025-11-25'},
+      body: JSON.stringify({jsonrpc: '2.0', id: crypto.randomUUID(), method, params})
+    });
+    const envelope = await response.json();
+    if (!response.ok || envelope.error) throw new Error(envelope.error?.message || 'The TTY MCP endpoint is unavailable.');
+    return envelope.result;
+  }
+
+  window.TTYMCP = Object.freeze({
+    version: 1,
+    async listTools() { return (await browserMcpRequest('tools/list')).tools; },
+    callTool(name, args = {}) { return browserMcpRequest('tools/call', {name, arguments: args}); }
+  });
+
+  function enableWebMcp() {
+    if (!navigator.modelContext?.registerTool || webMcpRegistration) return;
+    webMcpRegistration = window.TTYMCP.listTools().then(tools => {
+      for (const {name, description, inputSchema, annotations} of tools) {
+        navigator.modelContext.registerTool({name, description, inputSchema,
+          annotations: {readOnlyHint: annotations.readOnlyHint},
+          execute: args => window.TTYMCP.callTool(name, args)});
+      }
+    }).catch(() => { webMcpRegistration = null; });
+  }
+  const peerProtocol = 'tty.browser.v1';
+  const peerStorage = 'tty-browser-peer-registration';
+  const peerPreference = 'tty-browser-peer-available';
+  const peerDialog = $('browser-peer-request');
+  const peerTerminal = $('browser-peer-terminal');
+  let peerIdentity = null;
+  let peerSocket = null;
+  let peerConnecting = false;
+  let peerRetry = 0;
+  let peerGeneration = 0;
+  let peerBusyTab = false;
+  let peerUp = false;
+  let peerIncoming = null;
+  let peerExpiry = 0;
+  let peerEnabled = false;
+  try { peerEnabled = localStorage.getItem(peerPreference) === 'true'; } catch (_) {}
+
+  function peerHex(bytes) {
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  function loadPeerIdentity(rotate = false) {
+    if (!peerIdentity || rotate) {
+      peerIdentity = (async () => {
+        let registration;
+        if (!rotate) {
+          try { registration = localStorage.getItem(peerStorage); } catch (_) {}
+        }
+        if (!/^[0-9a-f]{64}$/.test(registration || '')) {
+          registration = peerHex(crypto.getRandomValues(new Uint8Array(32)));
+          try { localStorage.setItem(peerStorage, registration); } catch (_) {}
+        }
+        const hash = await crypto.subtle.digest('SHA-256', encoder.encode(registration));
+        return {registration, key: peerHex(new Uint8Array(hash))};
+      })();
+    }
+    return peerIdentity;
+  }
+
+  function eligiblePeerSessions() {
+    return sessions.filter(canOffer);
+  }
+
+  function updatePeerPanel() {
+    $('browser-peer-toggle').textContent = peerEnabled ? 'Stop accepting requests' : 'Accept requests';
+    $('browser-peer-toggle').setAttribute('aria-pressed', String(peerEnabled));
+    $('browser-peer-state').textContent = !peerEnabled ? 'Requests are off.' : peerUp ? 'Ready for requests.'
+      : peerBusyTab ? 'Available in another tab.' : !eligiblePeerSessions().length
+        ? 'Open a signed-in terminal to accept requests.' : 'Connecting…';
+    $('peer-review').hidden = !peerIncoming;
+  }
+
+  function closePeerPrompt() {
+    if (peerDialog.open) peerDialog.close();
+  }
+
+  function clearPeerPrompt(id) {
+    if (!peerIncoming || (id && peerIncoming.id !== id)) return;
+    peerIncoming = null;
+    clearTimeout(peerExpiry);
+    closePeerPrompt();
+    updatePeerPanel();
+  }
+
+  function stopPeerSocket() {
+    peerGeneration++;
+    clearTimeout(peerRetry);
+    peerRetry = 0;
+    peerUp = peerConnecting = false;
+    const old = peerSocket;
+    peerSocket = null;
+    old?.close();
+    clearPeerPrompt();
+  }
+
+  function peerReadyToPrompt() {
+    return !connectDialog.open && !closeDialog.open && !filesDialog.open && !installDialog.open;
+  }
+
+  function openPeerPrompt() {
+    if (!peerIncoming || !peerReadyToPrompt()) return;
+    const available = eligiblePeerSessions();
+    if (!available.length) return;
+    peerTerminal.replaceChildren(...available.map(session => new Option(session.tab.textContent, session.id)));
+    peerTerminal.value = String((available.includes(active) ? active : available[0]).id);
+    const who = peerIncoming.client === 'mcp' ? 'An MCP client' : 'A browser';
+    $('browser-peer-request-text').textContent = who +
+      ' requested an invite. Choose a terminal, then send its PIN separately.';
+    showDialog(peerDialog);
+  }
+
+  function receivePeerSignal(socket, data) {
+    if (socket !== peerSocket || typeof data !== 'string' || data.length > 2500) return;
+    let message;
+    try { message = JSON.parse(data); } catch (_) { return; }
+    if (!message || typeof message !== 'object') return;
+    if (message.type === 'available') {
+      peerUp = true;
+      updatePeerPanel();
+    } else if (message.type === 'request' && /^[0-9a-f]{32}$/.test(message.id || '') && message.expires > Date.now()) {
+      peerIncoming = message;
+      clearTimeout(peerExpiry);
+      peerExpiry = setTimeout(() => clearPeerPrompt(message.id), message.expires - Date.now());
+      updatePeerPanel();
+      openPeerPrompt();
+    } else if (message.type === 'cancel') {
+      clearPeerPrompt(message.id);
+      if (shareView?.flow?.peerIdPending === message.id) closeShare(shareView.flow, 'The peer cancelled the request.');
+    } else if (message.type === 'answer-status' && !message.delivered
+        && shareView?.flow?.peerIdPending === message.id) {
+      closeShare(shareView.flow, 'The peer request expired before the invite could be delivered.');
+    }
+  }
+
+  function updateBrowserPeer() {
+    if (!peerEnabled || !eligiblePeerSessions().length) {
+      if (peerSocket || peerConnecting || peerRetry) stopPeerSocket();
+      peerBusyTab = false;
+      updatePeerPanel();
+      return;
+    }
+    if (peerSocket || peerConnecting || peerRetry || peerBusyTab) {
+      updatePeerPanel();
+      return;
+    }
+    peerConnecting = true;
+    const ticket = peerGeneration;
+    function retry() {
+      if (ticket !== peerGeneration || !peerEnabled) return;
+      peerRetry = setTimeout(() => {
+        peerRetry = 0;
+        updateBrowserPeer();
+      }, 2500);
+    }
+    loadPeerIdentity().then(({key, registration}) => {
+      if (ticket !== peerGeneration) return;
+      peerConnecting = false;
+      const socket = new WebSocket(peerAPI.replace('https:', 'wss:') + '/v1/browser/host/' + key,
+        [peerProtocol, registration]);
+      peerSocket = socket;
+      socket.onmessage = event => receivePeerSignal(socket, event.data);
+      socket.onclose = event => {
+        if (socket !== peerSocket) return;
+        peerSocket = null;
+        peerUp = false;
+        peerBusyTab = event.code === 4009;
+        if (!peerBusyTab) retry();
+        updatePeerPanel();
+      };
+    }).catch(() => {
+      if (ticket !== peerGeneration) return;
+      peerConnecting = false;
+      retry();
+      updatePeerPanel();
+    });
+    updatePeerPanel();
+  }
+
+  async function refreshPeerKey() {
+    const {key} = await loadPeerIdentity();
+    $('browser-peer-key').textContent = key;
+    $('browser-peer-copy').disabled = false;
+    updatePeerPanel();
+  }
+
+  function answerBrowserPeer(message, invite = null) {
+    if (peerSocket?.readyState !== WebSocket.OPEN) return false;
+    try {
+      peerSocket.send(JSON.stringify({type: 'answer', id: message.id, invite}));
+      return true;
+    } catch (_) { return false; }
+  }
+
+  async function createBrowserPeerInvite() {
+    const request = peerIncoming;
+    const session = eligiblePeerSessions().find(item => String(item.id) === peerTerminal.value);
+    if (!request || !session || !peerReadyToPrompt() || peerSocket?.readyState !== WebSocket.OPEN) return;
+    closePeerPrompt();
+    if (shareDialog.open) await dismissSharing(false);
+    if (peerIncoming !== request || request.expires <= Date.now() || !peerReadyToPrompt()) return;
+    clearPeerPrompt(request.id);
+    openSharing(session, $('peer-review'), 'share', '', false);
+    startInvite({
+      peerIdPending: request.id,
+      onCreated(invite) {
+        showShareStatus(answerBrowserPeer(request, invite.url) ? 'Invite sent. Give the peer this PIN separately.'
+          : 'Peer relay disconnected. Copy this invite and send it separately.');
+      },
+      onFailed() { answerBrowserPeer(request); }
+    });
+  }
+
+  function peerRequest(key, action, token, signal) {
+    return fetch(peerAPI + '/v1/browser/' + action + '/' + key, {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+      headers: token ? {'X-TTY-Request': token} : {}
+    }).then(response => response.json());
+  }
+
+  async function requestBrowserPeer(view, key) {
+    if (view.peerRequest) return;
+    const control = new AbortController();
+    view.peerRequest = control;
+    clearSharePin();
+    stopCamera();
+    showShareStatus('Waiting for the browser to send an invite…');
+    renderShare();
+    let pending;
+    let completed = false;
+    try {
+      pending = await peerRequest(key, 'request', null, control.signal);
+      let reply = pending;
+      while (reply.state === 'pending' && !control.signal.aborted && Date.now() < pending.expires) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (!control.signal.aborted) reply = await peerRequest(key, 'poll', pending.token, control.signal);
+      }
+      if (shareView !== view || control.signal.aborted) return;
+      if (reply.state === 'ready' && sharing.parseInvite(reply.invite)) {
+        completed = true;
+        shareLink.value = reply.invite;
+        shareMode.value = 'request';
+        showShareStatus('Invite received. Ask the owner for the PIN separately.');
+        if (!mobile.matches) requestAnimationFrame(() => sharePinFields[0].focus({preventScroll: true}));
+      } else {
+        const message = {offline: 'That browser is offline.', busy: 'That browser already has a pending request.',
+          declined: 'The owner declined the request.', 'rate-limited': 'Too many requests. Try again later.'}[reply.state];
+        showShareStatus(message || 'The browser peer request expired.', true);
+      }
+    } catch (_) {
+      if (shareView === view && !control.signal.aborted) showShareStatus('Couldn’t reach the browser peer relay.', true);
+    } finally {
+      if (!completed && pending?.token) peerRequest(key, 'cancel', pending.token).catch(() => {});
+      if (view.peerRequest === control) view.peerRequest = null;
+      if (shareView === view) renderShare();
+    }
+  }
+
+  function wireBrowserPeer() {
+    $('browser-peer-settings').addEventListener('toggle', () => {
+      if ($('browser-peer-settings').open) refreshPeerKey().catch(() => {});
+    });
+    $('browser-peer-toggle').addEventListener('click', () => {
+      peerEnabled = !peerEnabled;
+      try { localStorage.setItem(peerPreference, String(peerEnabled)); } catch (_) {}
+      peerBusyTab = false;
+      updateBrowserPeer();
+      refreshPeerKey().catch(() => {});
+    });
+    $('browser-peer-copy').addEventListener('click', async () => {
+      try {
+        const {key} = await loadPeerIdentity();
+        await navigator.clipboard.writeText(key);
+        showShareStatus('Browser peer key copied.');
+      } catch (_) { showShareStatus('Select the browser key to copy it.', true); }
+    });
+    $('browser-peer-cycle').addEventListener('click', async () => {
+      stopPeerSocket();
+      peerBusyTab = false;
+      $('browser-peer-copy').disabled = true;
+      await loadPeerIdentity(true);
+      await refreshPeerKey();
+      updateBrowserPeer();
+      showShareStatus('New browser peer key ready.');
+    });
+    $('peer-review').addEventListener('click', openPeerPrompt);
+    $('browser-peer-send').addEventListener('click', createBrowserPeerInvite);
+    $('browser-peer-decline').addEventListener('click', () => {
+      if (peerIncoming) answerBrowserPeer(peerIncoming);
+      clearPeerPrompt();
+    });
+    dismissOnOutside(peerDialog, closePeerPrompt);
+    addEventListener('storage', event => {
+      if (event.key === peerStorage) {
+        stopPeerSocket();
+        peerIdentity = null;
+        peerBusyTab = false;
+        if ($('browser-peer-settings').open) refreshPeerKey().catch(() => {});
+        updateBrowserPeer();
+      } else if (event.key === peerPreference) {
+        peerEnabled = event.newValue === 'true';
+        peerBusyTab = false;
+        updateBrowserPeer();
+      }
+    });
+    addEventListener('focus', () => {
+      if (!peerBusyTab) return;
+      peerBusyTab = false;
+      updateBrowserPeer();
+    });
+    addEventListener('pageshow', updateBrowserPeer);
+    addEventListener('online', updateBrowserPeer);
+  }
+
   function formatBytes(bytes) {
     if (bytes < 1024) return bytes + ' B';
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KiB';
@@ -2177,7 +2530,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       const revoke = document.createElement('button');
       row.className = 'share-peer';
       label.className = 'share-hint';
-      label.textContent = 'Peer ' + flow.peerId + ' · ' + permissionLabel(flow.permissions);
+      label.textContent = (flow.client === 'mcp' ? 'MCP peer ' : 'Peer ') + flow.peerId + ' · ' + permissionLabel(flow.permissions);
       revoke.className = 'modal-button share-revoke';
       revoke.type = 'button';
       revoke.textContent = 'End';
@@ -2225,19 +2578,23 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     $('share-invite-hint').textContent = $('share-generate').disabled ? 'This terminal has reached its six-peer limit.'
       : canOffer(subject) ? 'Share a terminal you’ve signed in to. Choose what the peer can do when you approve.'
         : 'Create an invite to receive a terminal from another device.';
-    const joining = pending && flow.side === 'guest';
+    const peerKey = relayKeyPattern.test(shareLink.value.trim());
+    const joining = (pending && flow.side === 'guest') || Boolean(shareView.peerRequest);
     const offering = shareMode.value === 'give';
-    $('share-verify').disabled = Boolean(joining) || !sharing.parseInvite(shareLink.value)
+    $('share-verify').disabled = Boolean(joining) || (!peerKey && (!sharing.parseInvite(shareLink.value)
       || !sharing.pinPattern.test(sharePinValue()) || (offering && (!canOffer(getShareSource())
-        || !sharing.hasPermissions(shareView.offerPermissions)));
-    $('share-verify').textContent = joining ? 'Waiting for approval…'
+        || !sharing.hasPermissions(shareView.offerPermissions)))));
+    $('share-verify').textContent = shareView.peerRequest ? 'Waiting for invite…' : joining ? 'Waiting for approval…'
+      : peerKey ? 'Request invite'
       : shareMode.value === 'give' ? 'Verify PIN and offer terminal' : 'Verify PIN';
     for (const control of [shareLink, shareMode, shareSource, ...sharePinFields, $('share-scan')]) {
       control.disabled = Boolean(joining);
     }
-    shareSource.hidden = shareMode.value !== 'give';
+    $('share-pin-entry').hidden = peerKey;
+    shareMode.hidden = peerKey;
+    shareSource.hidden = peerKey || shareMode.value !== 'give';
     const offer = $('share-offer-permissions');
-    offer.hidden = !offering;
+    offer.hidden = peerKey || !offering;
     if (offering) renderPermissions(offer, shareView.offerPermissions, Boolean(joining));
   }
 
@@ -2334,9 +2691,10 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     });
   }
 
-  function openSharing(subject, trigger, tab = 'share', invite = '') {
+  function openSharing(subject, trigger, tab = 'share', invite = '', autoStart = true) {
     if (shareDialog.open || connectDialog.open || closeDialog.open) return;
     showStats(false);
+    enableWebMcp();
     const flow = subject?.share || null;
     shareView = {subject, trigger, tab, flow, offerPermissions: defaultPermissions()};
     shareLink.value = invite;
@@ -2350,8 +2708,9 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     if (invite) {
       showShareStatus('Enter the PIN from the person who created the invite.');
       if (!mobile.matches) sharePinFields[0].focus({preventScroll: true});
-    } else if (tab === 'connect') scanInvite();
-    else if (!flow && !subject?.shares.size && canOffer(subject)) startInvite();
+    } else if (autoStart && tab === 'connect') scanInvite();
+    else if (autoStart && !flow && !subject?.shares.size && canOffer(subject)) startInvite();
+    updatePeerPanel();
   }
 
   function selectShareTab(tab, camera = false) {
@@ -2359,6 +2718,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     const flow = shareView.flow;
     if (flow?.approved) return;
     if (shareView.tab !== tab) {
+      shareView.peerRequest?.abort();
       shareView.flow = null;
       closeShare(flow);
       stopCamera();
@@ -2374,7 +2734,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
 
   async function dismissSharing(restoreFocus = true) {
     if (!shareView) return;
-    const {flow, trigger} = shareView;
+    const {flow, trigger, peerRequest} = shareView;
+    peerRequest?.abort();
     shareView = null;
     if (!flow?.approved) closeShare(flow);
     stopCamera();
@@ -2442,21 +2803,23 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     return canvas.toDataURL('image/png');
   }
 
-  async function startInvite() {
+  async function startInvite(options = {}) {
     if (!shareView || shareView.flow) return;
-    const flow = {side: 'host', subject: canOffer(shareView.subject) ? shareView.subject : null};
+    const flow = {side: 'host', subject: canOffer(shareView.subject) ? shareView.subject : null,
+      peerIdPending: options.peerIdPending};
     shareView.flow = flow;
     showShareStatus('Creating a one-time invite…');
     renderShare();
     try {
       const invite = await sharing.createInvite({
-        onRequest: (mode, permissions, pair, allow) => {
+        onRequest: (mode, permissions, pair, allow, client) => {
           if (flow.ended || shareView?.flow !== flow) {
             pair.close('The invite was cancelled.');
             return;
           }
           flow.pair = pair;
           flow.mode = mode;
+          flow.client = client;
           flow.permissions = permissions || defaultPermissions();
           flow.allow = allow;
           if (mode === 'request' && !canOffer(flow.subject)) {
@@ -2464,7 +2827,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
             return;
           }
           $('share-approval-detail').textContent = mode === 'request'
-            ? 'PIN verified. Choose what this peer can do in session ' + flow.subject.id + '.'
+            ? (client === 'mcp' ? 'PIN verified for an MCP client. ' : 'PIN verified. ') +
+              'Choose what this peer can do in session ' + flow.subject.id + '.'
             : 'PIN verified. This peer is offering ' + permissionLabel(permissions).toLowerCase() + ' access.';
           $('share-approve').textContent = mode === 'request' ? 'Approve and share' : 'Accept terminal';
           showShareStatus();
@@ -2491,14 +2855,18 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       countdown();
       flow.countdown = setInterval(countdown, 1000);
       renderShare();
+      options.onCreated?.(invite);
     } catch (_) {
       closeShare(flow, 'Couldn’t create an invite. Check your network and try again.');
+      options.onFailed?.();
     }
   }
 
   async function requestShare(event) {
     event.preventDefault();
     if ($('share-verify').disabled || !shareView || shareView.flow) return;
+    const key = shareLink.value.trim().toLowerCase();
+    if (relayKeyPattern.test(key)) return requestBrowserPeer(shareView, key);
     const invite = sharing.parseInvite(shareLink.value);
     const pin = sharePinValue();
     const offering = shareMode.value === 'give';
@@ -2929,6 +3297,17 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
         if (shareView?.flow?.invite === invite) showShareStatus('Copy failed. Scan the QR code instead.', true);
       }
     });
+    $('share-copy-agent').addEventListener('click', async () => {
+      const invite = shareView?.flow?.invite;
+      if (!invite) return;
+      try {
+        await navigator.clipboard.writeText('Use the TTY MCP server at ' + peerAPI + '/mcp with invite ' + invite.url +
+          '. Ask me for the four-character PIN separately before calling tty_join. Then wait for my approval.');
+        if (shareView?.flow?.invite === invite) showShareStatus('Agent instructions copied. Send the PIN separately.');
+      } catch (_) {
+        showShareStatus('Copy failed. Use the invite link and MCP endpoint.', true);
+      }
+    });
     $('share-join').addEventListener('submit', requestShare);
     $('share-join').addEventListener('input', updateShareForm);
     wireSharePin();
@@ -3082,6 +3461,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
       session.shareButton.dataset.shared = String(Boolean(session.share || session.shares.size));
     }
     if (!connectionMenu.hidden) renderStats();
+    updateBrowserPeer();
   }
 
   function live(message) {
@@ -5471,6 +5851,10 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   dismissOnOutside(closeDialog, dismissClose);
   dismissOnOutside(installDialog, () => hideDialog(installDialog));
   $('install-close').addEventListener('click', () => hideDialog(installDialog));
+  $('join-from-connect').addEventListener('click', async () => {
+    await dismissConnect();
+    openSharing(null, statusButton, 'connect', '', false);
+  });
   for (const id of ['install-tray', 'install-from-connect']) {
     $(id).addEventListener('click', () => {
       stopConnectScan();
@@ -5498,6 +5882,7 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
   smallerFont.addEventListener('click', () => changeFontSize(-1));
   largerFont.addEventListener('click', () => changeFontSize(1));
   wireSharing();
+  wireBrowserPeer();
   wireFileExplorer();
   $('keep-session').addEventListener('click', dismissClose);
   $('close-session').addEventListener('click', async () => {
@@ -5612,6 +5997,8 @@ WARNING: This link could potentially be dangerous`)){const s=window.open();if(s)
     if (event.touches.length > 1) event.preventDefault();
   }, {passive: false});
   addEventListener('pagehide', () => {
+    shareView?.peerRequest?.abort();
+    stopPeerSocket();
     closeFiles();
     stopCamera();
     stopConnectScan();

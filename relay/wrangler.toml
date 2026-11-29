@@ -1,6 +1,7 @@
 name = "pointblank-tty-relay"
 main = "worker.mjs"
 compatibility_date = "2026-11-23"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 preview_urls = false
 routes = [{ pattern = "tty-relay.pointblankllc.com", custom_domain = true }]
@@ -23,6 +24,18 @@ class_name = "TTYKey"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["TTYKey"]
+
+[[durable_objects.bindings]]
+name = "TTY_BROWSER_PEERS"
+class_name = "TTYBrowserPeer"
+
+[[durable_objects.bindings]]
+name = "TTY_MCP_GUESTS"
+class_name = "TTYMcpGuest"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["TTYBrowserPeer", "TTYMcpGuest"]
 
 [[ratelimits]]
 name = "RELAY_HOST_LIMIT"

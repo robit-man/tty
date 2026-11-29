@@ -3,6 +3,7 @@ set -euo pipefail
 
 site=$1
 repo=robit-man/cloudflared-quick-tunnel-tray
+node scripts/embed-share.mjs --check
 mkdir -p "$site/downloads"
 cp index.html "$site/index.html"
 

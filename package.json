@@ -1,0 +1,15 @@
+{
+  "name": "pointblank-tty",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/embed-share.mjs",
+    "test": "node scripts/embed-share.mjs --check && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@nats-io/nats-core": "3.5.0",
+    "@xterm/headless": "5.5.0"
+  }
+}

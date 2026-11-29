@@ -1,3 +1,8 @@
+import { browserRendezvous } from './browser-peer.mjs';
+import { handleMcp } from './mcp.mjs';
+export { TTYBrowserPeer } from './browser-peer.mjs';
+export { TTYMcpGuest } from './mcp.mjs';
+
 const routePattern = /^\/v1\/(host|terminal)\/([0-9a-f]{64})$/;
 const hex = /^[0-9a-f]{64}$/;
 const token = /^[A-Za-z0-9_-]{43}$/;
@@ -51,10 +56,12 @@ async function resolveKey(request, env, key) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === '/health' && request.method === 'GET') return plain(200, 'ok');
     const key = request.headers.get('CF-Connecting-IP') || 'local';
+    if (url.pathname === '/mcp' && !url.search) return handleMcp(request, env, ctx, key);
+    if (url.pathname.startsWith('/v1/browser/')) return browserRendezvous(request, env, key);
     if (url.pathname === '/v1/resolve' && !url.search) return resolveKey(request, env, key);
     const route = routePattern.exec(url.pathname);
     if (!route || url.search) return plain(404, 'Not found');
