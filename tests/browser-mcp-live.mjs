@@ -4,13 +4,14 @@ import {pathToFileURL} from 'node:url';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const {chromium} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const origin = 'https://tty.pointblankllc.com/';
 const fixtureLink = (await readFile(process.env.TTY_TEST_RELAY_LINK_FILE, 'utf8')).trim();
 const raw = Buffer.from(new URL(fixtureLink).hash.split('.')[2], 'base64url').toString('hex');
 const staged = process.env.TTY_STAGE;
-const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM,
-  args:['--no-sandbox','--disable-quic']});
+const mobile = Boolean(process.env.TTY_WEBKIT);
+const browser = mobile ? await webkit.launch({executablePath:process.env.TTY_WEBKIT})
+  : await chromium.launch({executablePath:process.env.TTY_CHROMIUM,args:['--no-sandbox','--disable-quic']});
 const agent = new Client({name:'tty-browser-integration',version:'1.0.0'});
 const remote = 'https://tty-relay.pointblankllc.com/mcp';
 const transport = new StreamableHTTPClientTransport(new URL(remote), {requestInit:{headers:{'User-Agent':'TTY-MCP-Browser-Smoke/1'}}});
@@ -61,8 +62,12 @@ async function ownerPin(host) {
 const contexts=[];
 try {
   await agent.connect(transport);
-  const ownerContext=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
+  const ownerContext=await browser.newContext(mobile ? devices['iPhone 15'] : {permissions:['clipboard-read','clipboard-write']});
   contexts.push(ownerContext);
+  if (mobile) await ownerContext.addInitScript(() => {
+    let clipboard = '';
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{clipboard=value;},readText:async()=>clipboard}});
+  });
   const host=await fresh(ownerContext);
   await signIn(host);
   await sharePane(host);
@@ -98,7 +103,7 @@ try {
   await host.getByRole('button',{name:'Accept requests',exact:true}).click();
   await host.getByText('Ready for requests.',{exact:true}).waitFor();
 
-  const guestContext=await browser.newContext();
+  const guestContext=await browser.newContext(mobile ? devices['iPhone 15'] : {});
   contexts.push(guestContext);
   await guestContext.addInitScript(()=>{
     window.testMcpTools=[];
@@ -118,15 +123,16 @@ try {
   await host.getByRole('button',{name:'Approve and share',exact:true}).click();
   await guest.locator('.xterm-rows').getByText('TTY_RELAY_SSH_READY',{exact:true}).waitFor();
   assert(await guest.locator('.xterm-helper-textarea').isEditable()===false);
-  await guest.close();
+  await host.getByRole('button',{name:/End sharing with peer/}).click();
   await host.locator('#share-peers').waitFor({state:'hidden'});
+  await guest.close();
   console.log('PASS two browser profiles connected by peer key, received invite, entered PIN, and obtained View-only SSH');
 
   await signIn(host);
   await sharePane(host);
   await host.locator('#browser-peer-settings summary').click();
   await host.getByText('Ready for requests.',{exact:true}).waitFor();
-  assert.equal((await host.locator('#browser-peer-key').textContent()).trim(),key);
+  await waitFor(async()=>((await host.locator('#browser-peer-key').textContent()).trim()===key),'Browser peer key did not survive reload');
   const request=await action('tty_request_invite',{peerKey:key});
   assert.equal(request.state,'pending');
   await host.locator('#browser-peer-request').getByRole('button',{name:'Send invite'}).click();
