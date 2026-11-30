@@ -4,21 +4,20 @@ import {createTTYDesktop} from '../shared/tty-desktop.mjs';
 
 test('Desktop keeps its dimensions and input mode through compression and transport changes', async (t) => {
   class Element {
-    options = [];
+    children = [];
     style = {};
     dataset = {};
     handlers = new Map();
-    value = '';
-    append(option) { this.options.push(option); this.value ||= option.value; }
+    attributes = new Map();
+    append(element) { this.children.push(element); }
     prepend() {}
     remove() {}
-    replaceChildren() { this.options = []; this.value = ''; }
     getContext() { return {drawImage() {}, clearRect() {}}; }
     getBoundingClientRect() { return {left:0, top:0, width:240, height:120}; }
     addEventListener(type, handler) { this.handlers.set(type, handler); }
     emit(type, event = {}) { this.handlers.get(type)({preventDefault(){}, ...event}); }
     setPointerCapture() {}
-    setAttribute() {}
+    setAttribute(name, value) { this.attributes.set(name, value); }
     focus() {}
     blur() {}
   }
@@ -34,12 +33,13 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     pixels() { return this.onmessage({data: new Uint8Array([1]).buffer}); }
   }
   const template = {content:{cloneNode:() => ({querySelector(selector) {
-    if (!elements.has(selector)) elements.set(selector, new Element());
+    if (!elements.has(selector)) elements.set(selector, Object.assign(new Element(), {hidden:selector === '.desktop-source-menu'}));
     return elements.get(selector);
   }})}};
   globalThis.document = {
     getElementById: () => template,
-    createElement: () => new Element()
+    createElement: () => new Element(),
+    addEventListener() {}
   };
   globalThis.window = {Guacamole:{Keyboard: class {}}, addEventListener() {}};
   globalThis.ResizeObserver = class { observe() {} disconnect() {} };
@@ -52,7 +52,9 @@ test('Desktop keeps its dimensions and input mode through compression and transp
   const desktop = createTTYDesktop(Socket);
   const session = {state:'online', resume:{host:'relay.fixture', key:'fixture'}, desktopAccess:true, socket:new Socket(),
     id:1, frame:new Element(), panel:new Element(), body:new Element(), paneActions:new Element(), desktopButton:new Element()};
-  const ready = {type:'desktop-ready', sources:[{id:'desktop', title:'Full desktop'}], control:true};
+  const ready = {type:'desktop-ready', backend:'x11', sources:[
+    {id:'desktop', title:'Full desktop'}, {id:'blue', title:'Blue application'}
+  ], control:true};
   const offer = {type:'desktop-offer', host:'fixture.trycloudflare.com', key:'A'.repeat(43)};
   const frame = {type:'desktop-frame', bytes:1};
   const label = () => elements.get('.desktop-status').textContent;
@@ -88,6 +90,20 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     const nextRequest = relay.sent.at(-1);
     assert.equal(nextRequest.width, initialRequest.width);
     assert(nextRequest.quality < initialRequest.quality);
+
+    const trigger = elements.get('.desktop-source');
+    const menu = elements.get('.desktop-source-menu');
+    trigger.emit('click');
+    assert.equal(trigger.attributes.get('aria-expanded'), 'true');
+    const blue = menu.children[1];
+    await relay.message({type:'desktop-sources', sources:[
+      ...ready.sources, {id:'orange', title:'Orange application'}
+    ]});
+    assert.equal(menu.hidden, false);
+    assert.equal(menu.children[1], blue);
+    blue.emit('click');
+    assert.equal(menu.hidden, true);
+    assert.deepEqual(relay.sent.at(-1), {type:'desktop-select', source:'blue'});
 
     desktop.onSignal(session, offer);
     const incomplete = sockets.at(-1);

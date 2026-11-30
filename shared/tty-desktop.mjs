@@ -31,6 +31,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const canvas = $('screen');
   const context = canvas.getContext('2d', {alpha:false});
   const sources = $('source'), mode = $('mode'), control = $('control'), right = $('right'), keyboard = $('keyboard');
+  const sourceLabel = $('source-label'), sourceMenu = $('source-menu');
   const field = $('typing'), notice = $('notice'), status = $('status'), retry = $('retry'), setup = $('setup');
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
@@ -38,8 +39,13 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const maxFrame = 4 * 1024 * 1024;
   const view = {peer:null, candidate:null, attempts:0, control:false, wantsControl:true};
   const listeners = new AbortController();
-  const observer = new ResizeObserver(() => layout());
+  const observer = new ResizeObserver(() => {
+    layout();
+    positionSourceMenu();
+  });
   const fingers = new Map();
+  const sourceItems = new Map();
+  let selectedSource = '';
   let rightClick = false, buttons = 0, closed = false, cover = false;
   let panX = .5, panY = .5;
   const clamp = value => Math.max(0, Math.min(1, value));
@@ -104,29 +110,74 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   }
 
   function selectSource(peer) {
-    if (!peer?.ready || !sources.value) return;
+    if (!peer?.ready || !selectedSource) return;
     if (peer.guacamole) return;
     canvas.hidden = true;
     clearTimeout(peer.timer);
     peer.painted = false;
     if (view.peer === peer) allowInput();
-    peer.source = sources.value;
+    peer.source = selectedSource;
     send(peer, {type:'desktop-select', source:peer.source});
   }
 
-  function sourceOptions(peer, list) {
-    const saved = sources.value;
-    sources.replaceChildren();
-    for (const entry of list || []) {
-      if (typeof entry.id !== 'string' || typeof entry.title !== 'string') continue;
-      const option = document.createElement('option');
-      option.value = entry.id;
-      option.textContent = entry.title;
-      sources.append(option);
-    }
-    if ([...sources.options].some(option => option.value === saved)) sources.value = saved;
+  function sourceList(list) {
+    return Array.isArray(list) ? list.filter(entry =>
+      typeof entry?.id === 'string' && typeof entry.title === 'string') : [];
+  }
+
+  function positionSourceMenu() {
+    if (sourceMenu.hidden) return;
+    const bounds = surface.getBoundingClientRect();
+    const anchor = sources.getBoundingClientRect().left - bounds.left;
+    sourceMenu.style.left = Math.max(4, Math.min(anchor, bounds.width - sourceMenu.offsetWidth - 4)) + 'px';
+  }
+
+  function closeSourceMenu() {
+    sourceMenu.hidden = true;
+    sources.setAttribute('aria-expanded', 'false');
+  }
+
+  function updateSourceMenu(peer) {
+    const current = peer.sources.find(entry => entry.id === selectedSource) ?? peer.sources[0];
+    selectedSource = current?.id ?? '';
+    sourceLabel.textContent = current?.title ?? 'Desktop';
+    sources.title = 'Change desktop source · ' + sourceLabel.textContent;
+    sources.setAttribute('aria-label', sources.title);
     sources.disabled = !peer.ready;
-    sources.hidden = sources.options.length < 2 && peer.backend !== 'x11';
+    sources.hidden = !current || (peer.sources.length < 2 && peer.backend !== 'x11');
+    if (sources.hidden) closeSourceMenu();
+    if (sourceMenu.hidden) return;
+
+    // Keep existing buttons under the pointer when the host refreshes the list.
+    for (const [id, item] of sourceItems) {
+      if (!peer.sources.some(source => source.id === id)) {
+        item.remove();
+        sourceItems.delete(id);
+      }
+    }
+    for (const source of peer.sources) {
+      let item = sourceItems.get(source.id);
+      if (!item) {
+        item = document.createElement('button');
+        item.type = 'button';
+        item.addEventListener('click', () => {
+          const active = view.peer;
+          if (!active?.ready) return;
+          closeSourceMenu();
+          if (selectedSource !== source.id) {
+            selectedSource = source.id;
+            updateSourceMenu(active);
+            selectSource(active);
+          }
+          focus();
+        });
+        sourceItems.set(source.id, item);
+        sourceMenu.append(item);
+      }
+      if (item.textContent !== source.title) item.textContent = source.title;
+      item.setAttribute('aria-pressed', String(source.id === selectedSource));
+    }
+    positionSourceMenu();
   }
 
   function requestFrame(peer, wait = 25) {
@@ -160,9 +211,9 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function present(peer, picture, width, height) {
     if (view.candidate === peer) {
-      if (!peer.guacamole && sources.value && peer.source !== sources.value &&
-          peer.sources.some(entry => entry.id === sources.value)) {
-        peer.source = sources.value;
+      if (!peer.guacamole && selectedSource && peer.source !== selectedSource &&
+          peer.sources.some(entry => entry.id === selectedSource)) {
+        peer.source = selectedSource;
         send(peer, {type:'desktop-select', source:peer.source});
         return;
       }
@@ -173,7 +224,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       closePeer(view.peer);
       view.peer = peer;
       view.candidate = null;
-      sourceOptions(peer, peer.sources);
+      updateSourceMenu(peer);
       control.disabled = !peer.canControl;
     }
     if (view.peer !== peer) return;
@@ -267,6 +318,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     view.peer = null;
     view.control = false;
     viewport.style.cursor = '';
+    closeSourceMenu();
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
     if (!peer.problem && peer.direct && session.socket?.readyState === WebSocket.OPEN) {
       status.textContent = 'Returning to TTY Relay…';
@@ -293,19 +345,19 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       peer.ready = true;
       peer.hostCursor = reply.cursor === true;
       peer.backend = reply.backend;
-      peer.sources = Array.isArray(reply.sources) ? reply.sources : [];
+      peer.sources = sourceList(reply.sources);
       peer.canControl = reply.control === true;
       const candidate = view.candidate === peer;
       if (!candidate) {
         setup.hidden = true;
-        sourceOptions(peer, peer.sources);
+        updateSourceMenu(peer);
         control.disabled = !peer.canControl;
         control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
         status.textContent = 'Loading desktop…';
       }
       if (peer.backend === 'rdp' || peer.backend === 'vnc') openGuacamole(peer);
       else if (candidate) {
-        peer.source = peer.sources.find(entry => entry.id === sources.value)?.id || peer.sources[0]?.id;
+        peer.source = peer.sources.find(entry => entry.id === selectedSource)?.id || peer.sources[0]?.id;
         if (!peer.source) { channelLost(peer); return; }
         send(peer, {type:'desktop-select', source:peer.source});
         peer.deadline = setTimeout(() => channelLost(peer), 8000);
@@ -315,9 +367,10 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
         send({socket:session.socket}, {type:'desktop-upgrade'});
       }
     } else if (reply.type === 'desktop-sources' && view.peer === peer) {
-      const previous = sources.value;
-      sourceOptions(peer, reply.sources);
-      if (previous !== sources.value) selectSource(peer);
+      const previous = selectedSource;
+      peer.sources = sourceList(reply.sources);
+      updateSourceMenu(peer);
+      if (previous !== selectedSource) selectSource(peer);
     } else if (reply.type === 'desktop-selected') {
       if (reply.source === peer.source) requestFrame(peer, 0);
     } else if (reply.type === 'desktop-frame') {
@@ -533,13 +586,51 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     }
   });
 
-  sources.addEventListener('change', () => {
-    selectSource(view.peer);
-    focus();
+  sourceMenu.id = 'desktop-source-menu-' + session.id;
+  sources.setAttribute('aria-controls', sourceMenu.id);
+  sources.addEventListener('click', () => {
+    const peer = view.peer;
+    if (!peer?.ready) return;
+    if (!sourceMenu.hidden) {
+      closeSourceMenu();
+      return;
+    }
+    sourceMenu.hidden = false;
+    sources.setAttribute('aria-expanded', 'true');
+    updateSourceMenu(peer);
+    sourceItems.get(selectedSource)?.focus({preventScroll:true});
+    if (!peer.guacamole) send(peer, {type:'desktop-list'});
   });
-  sources.addEventListener('focus', () => {
-    if (view.peer?.ready && !view.peer.guacamole) send(view.peer, {type:'desktop-list'});
+  actions.addEventListener('scroll', positionSourceMenu);
+  sourceMenu.addEventListener('keydown', event => {
+    const directions = {ArrowDown:1, ArrowUp:-1, Home:0, End:0};
+    if (!Object.hasOwn(directions, event.key)) return;
+    const items = [...sourceMenu.children];
+    const step = directions[event.key];
+    const next = step ? (items.indexOf(event.target) + step + items.length) % items.length
+      : event.key === 'Home' ? 0 : items.length - 1;
+    event.preventDefault();
+    items[next]?.focus();
   });
+  document.addEventListener('pointerdown', event => {
+    if (sourceMenu.hidden || sources.contains(event.target) || sourceMenu.contains(event.target)) return;
+    closeSourceMenu();
+    if (viewport.contains(event.target)) {
+      // The press dismissing the menu belongs to TTY, even over the desktop.
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, {capture:true, signal:listeners.signal});
+  document.addEventListener('focusin', event => {
+    if (!sourceMenu.hidden && !sources.contains(event.target) && !sourceMenu.contains(event.target)) closeSourceMenu();
+  }, {signal:listeners.signal});
+  document.addEventListener('keydown', event => {
+    if (sourceMenu.hidden || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeSourceMenu();
+    sources.focus({preventScroll:true});
+  }, {capture:true, signal:listeners.signal});
   mode.addEventListener('click', () => {
     cover = !cover;
     panX = panY = .5;

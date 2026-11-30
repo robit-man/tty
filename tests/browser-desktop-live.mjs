@@ -66,8 +66,19 @@ try {
   const overlap = await canvas.evaluate(el => [...el.getContext('2d').getImageData(360, 225, 1, 1).data]);
   assert(overlap[0] > 200 && overlap[2] < 70, 'The desktop fixture did not have overlapping windows: ' + overlap);
   const sources = panel.locator('.desktop-source');
-  assert(await sources.getByRole('option', {name:'Orange application', exact:true}).count());
-  await sources.selectOption({label:'Blue application'});
+  const menu = panel.getByRole('group', {name:'Desktop or application window'});
+  const clickSource = button => mobile ? button.tap() : button.click();
+  await clickSource(sources);
+  await menu.getByRole('button', {name:'Orange application', exact:true}).waitFor();
+  await page.waitForTimeout(250);
+  assert(await menu.isVisible(), 'The source menu closed after releasing the trigger');
+  await clickSource(menu.getByRole('button', {name:'Blue application', exact:true}));
+  await menu.waitFor({state:'hidden'});
+  assert.match(await sources.textContent(), /Blue application/);
+  await clickSource(sources);
+  await menu.getByRole('button', {name:'Blue application', pressed:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
   await page.waitForFunction(() => document.querySelector('.desktop-screen').width === 450 &&
     !document.querySelector('.desktop-screen').hidden);
   assert.deepEqual(await viewport.boundingBox(), before);
