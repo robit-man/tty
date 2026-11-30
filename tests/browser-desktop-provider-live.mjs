@@ -52,7 +52,9 @@ try {
   }, [target, backend], {timeout:60000}).catch(async error => {
     throw new Error('Desktop provider did not paint: ' + await status.textContent(), {cause:error});
   });
-  const pixel = await canvas.evaluate(el => [...el.getContext('2d').getImageData(90, 84, 1, 1).data]);
+  const point = await canvas.evaluate((el, wayland) => wayland ?
+    {x:Math.round(el.width * .4), y:Math.round(el.height * .6)} : {x:90, y:84}, backend === 'WAYLAND');
+  const pixel = await canvas.evaluate((el, {x, y}) => [...el.getContext('2d').getImageData(x, y, 1, 1).data], point);
   assert(pixel[2] > 200 && pixel[0] < 70, 'The provider did not render the blue app: ' + pixel);
   if (process.env.TTY_TEST_IDLE === '1') {
     await page.waitForTimeout(22000);
@@ -61,22 +63,27 @@ try {
   if (process.env.TTY_TEST_INTERRUPTED_UPGRADE === '1') assert(interrupted, 'No candidate arrived to interrupt');
   const filename = process.env.TTY_DESKTOP_EVENTS;
   const contents = () => readFile(filename, 'utf8').catch(() => '');
-  const position = await canvas.evaluate(el => ({
-    x:Math.round(90 * el.getBoundingClientRect().width / el.width),
-    y:Math.round(84 * el.getBoundingClientRect().height / el.height)
-  }));
+  const position = await canvas.evaluate((el, {x, y}) => ({
+    x:Math.round(x * el.getBoundingClientRect().width / el.width),
+    y:Math.round(y * el.getBoundingClientRect().height / el.height)
+  }), point);
   let offset = (await contents()).length;
   if (mobile) await canvas.tap({position});
   else await canvas.click({position});
   await page.waitForTimeout(200);
   assert.equal((await contents()).slice(offset), '');
   await control.click();
+  if (mobile) await canvas.tap({position});
+  else await canvas.click({position});
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await contents()).slice(offset).includes('blue button 1')) break;
+    await page.waitForTimeout(100);
+  }
+  assert.match((await contents()).slice(offset), /blue button 1/);
   if (mobile) {
-    await canvas.tap({position});
     await page.locator('#desktop-keyboard').click();
     await page.keyboard.insertText('m');
   } else {
-    await canvas.click({position});
     await page.keyboard.press('KeyM');
   }
   for (let attempt = 0; attempt < 50; attempt++) {

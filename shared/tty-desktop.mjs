@@ -86,6 +86,7 @@ export function createTTYDesktop(TerminalSocket) {
     }
     if ([...sources.options].some(option => option.value === saved)) sources.value = saved;
     sources.disabled = !peer.ready;
+    sources.hidden = sources.options.length < 2 && peer.backend !== 'x11';
   }
 
   function requestFrame(peer, wait = 25) {
@@ -218,11 +219,13 @@ export function createTTYDesktop(TerminalSocket) {
     if (view.peer !== peer) return;
     view.peer = null;
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
-    if (peer.direct && view.session.socket?.readyState === WebSocket.OPEN) {
+    if (!peer.problem && peer.direct && view.session.socket?.readyState === WebSocket.OPEN) {
       status.textContent = 'Returning to TTY Relay…';
       fallback();
-    } else if (!peer.problem) {
-      status.textContent = 'Desktop connection closed.';
+    } else {
+      canvas.hidden = true;
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      if (!peer.problem) status.textContent = 'Desktop connection closed.';
     }
   }
 
@@ -286,7 +289,7 @@ export function createTTYDesktop(TerminalSocket) {
       peer.problem = true;
       if (view.peer === peer) {
         status.textContent = reply.message;
-        setup.hidden = !/sharing is off|enroll|guacd/.test(reply.message || '');
+        setup.hidden = !/enroll|guacd/.test(reply.message || '');
       }
       channelLost(peer);
     } else if (reply.type === 'desktop-input-error') {
