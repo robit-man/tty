@@ -84,8 +84,11 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     elements.get('.desktop-mode').emit('click');
     viewport.emit('pointerdown', {clientX:60, clientY:90, button:2, buttons:2});
     assert.equal(screen.style.width, '240px');
-    assert.equal(screen.style.transform, 'translate(0px, -90px)');
-    assert.deepEqual(relay.sent.at(-1), {type:'desktop-pointer', x:.25, y:.75, buttons:2, wheel:0});
+    assert.equal(screen.style.transform, 'translate(0px, -120px)');
+    assert.deepEqual(relay.sent.at(-1), {type:'desktop-pointer', x:.25, y:.875, buttons:2, wheel:0});
+    viewport.emit('pointerdown', {clientX:60, clientY:30, button:0, buttons:1});
+    assert.equal(screen.style.transform, 'translate(0px, 0px)');
+    assert.deepEqual(relay.sent.at(-1), {type:'desktop-pointer', x:.25, y:.125, buttons:1, wheel:0});
     await new Promise(resolve => setTimeout(resolve, 25));
     const nextRequest = relay.sent.at(-1);
     assert.equal(nextRequest.width, initialRequest.width);
@@ -129,7 +132,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     await recovered.message(frame);
     await recovered.pixels();
     assert.match(label(), /^TTY Relay/);
-    assert.equal(screen.style.transform, 'translate(0px, -90px)');
+    assert.equal(screen.style.transform, 'translate(0px, 0px)');
     assert.deepEqual(recovered.sent.at(-1), {type:'desktop-control', enabled:true});
   } finally {
     desktop.disconnect(session);

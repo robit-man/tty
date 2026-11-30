@@ -19817,7 +19817,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     const localX = event.clientX - bounds.left, localY = event.clientY - bounds.top;
     if (cover) {
       panX = clamp(localX / bounds.width);
-      panY = clamp(localY / bounds.height);
+      // Leave a quarter of the pane at either end for reaching desktop bars.
+      panY = clamp((localY / bounds.height - .25) * 2);
     }
     const picture = layout(bounds);
     if (!view.control) return false;
