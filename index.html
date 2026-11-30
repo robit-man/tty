@@ -19345,7 +19345,8 @@ function createTTYDesktop(TerminalSocket) {
     canvas.hidden = true;
     clearTimeout(peer.timer);
     peer.painted = false;
-    send(peer, {type:'desktop-select', source:sources.value});
+    peer.source = sources.value;
+    send(peer, {type:'desktop-select', source:peer.source});
   }
 
   function sourceOptions(peer, list) {
@@ -19365,7 +19366,7 @@ function createTTYDesktop(TerminalSocket) {
   function requestFrame(peer, wait = 25) {
     clearTimeout(peer.timer);
     peer.timer = setTimeout(() => {
-      if (view?.peer !== peer || peer.socket.readyState !== WebSocket.OPEN) return;
+      if ((view?.peer !== peer && view?.candidate !== peer) || peer.socket.readyState !== WebSocket.OPEN) return;
       const [width, quality] = profiles[peer.level];
       peer.requested = performance.now();
       send(peer, {type:'desktop-frame', width, quality});
@@ -19392,6 +19393,36 @@ function createTTYDesktop(TerminalSocket) {
     requestFrame(peer, peer.painted && !actual ? 55 : 15);
   }
 
+  function present(peer, picture, width, height) {
+    if (view?.candidate === peer) {
+      if (!peer.guacamole && sources.value && peer.source !== sources.value &&
+          peer.sources.some(entry => entry.id === sources.value)) {
+        peer.source = sources.value;
+        send(peer, {type:'desktop-select', source:peer.source});
+        return;
+      }
+      // A successful handshake can still end before the desktop sends pixels.
+      // Keep the authenticated Relay viewer until the candidate paints.
+      allowInput(false);
+      closePeer(view.peer);
+      view.peer = peer;
+      view.candidate = null;
+      sourceOptions(peer, peer.sources);
+      control.disabled = !peer.canControl;
+      allowInput(false);
+    }
+    if (view?.peer !== peer) return;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    context.drawImage(picture, 0, 0);
+    peer.painted = true;
+    canvas.hidden = false;
+    const backend = peer.backend ? ' · ' + peer.backend.toUpperCase() : '';
+    status.textContent = (peer.direct ? 'Cloudflare Tunnel' : 'TTY Relay') + backend + ' · ' + width + ' × ' + height;
+  }
+
   async function pixels(peer, data) {
     if (!peer.frame || data.byteLength > peer.frame.length - peer.offset) {
       channelLost(peer);
@@ -19406,16 +19437,8 @@ function createTTYDesktop(TerminalSocket) {
       const image = new Image();
       image.src = url;
       await image.decode();
-      if (view?.peer !== peer) return;
-      if (canvas.width !== image.naturalWidth || canvas.height !== image.naturalHeight) {
-        canvas.width = image.naturalWidth;
-        canvas.height = image.naturalHeight;
-      }
-      context.drawImage(image, 0, 0);
-      peer.painted = true;
-      canvas.hidden = false;
-      status.textContent = (peer.direct ? 'Cloudflare Tunnel' : 'TTY Relay') + ' · ' + canvas.width + ' × ' + canvas.height;
-      frameFinished(peer, true);
+      present(peer, image, image.naturalWidth, image.naturalHeight);
+      if (view?.peer === peer) frameFinished(peer, true);
     } catch (_) {
       channelLost(peer);
     } finally {
@@ -19441,18 +19464,11 @@ function createTTYDesktop(TerminalSocket) {
       paint = requestAnimationFrame(() => {
         paint = 0;
         display.flush(() => {
-          if (view?.peer !== peer || display.getWidth() < 1 || display.getHeight() < 1) return;
+          if ((view?.peer !== peer && view?.candidate !== peer) ||
+              display.getWidth() < 1 || display.getHeight() < 1) return;
           clearTimeout(peer.deadline);
           const picture = display.flatten();
-          if (canvas.width !== picture.width || canvas.height !== picture.height) {
-            canvas.width = picture.width;
-            canvas.height = picture.height;
-          }
-          context.drawImage(picture, 0, 0);
-          peer.painted = true;
-          canvas.hidden = false;
-          status.textContent = (peer.direct ? 'Cloudflare Tunnel' : 'TTY Relay') + ' · ' +
-            peer.backend.toUpperCase() + ' · ' + picture.width + ' × ' + picture.height;
+          present(peer, picture, picture.width, picture.height);
         });
       });
     };
@@ -19496,21 +19512,26 @@ function createTTYDesktop(TerminalSocket) {
     try { reply = JSON.parse(data); } catch (_) { channelLost(peer); return; }
     if (reply.type === 'desktop-ready') {
       clearTimeout(peer.deadline);
-      if (view.candidate === peer) {
-        allowInput(false);
-        closePeer(view.peer);
-        view.peer = peer;
-        view.candidate = null;
-      }
       peer.ready = true;
       peer.hostCursor = reply.cursor === true;
       peer.backend = reply.backend;
-      sourceOptions(peer, reply.sources);
-      control.disabled = reply.control !== true;
-      allowInput(false);
-      status.textContent = 'Loading desktop…';
+      peer.sources = Array.isArray(reply.sources) ? reply.sources : [];
+      peer.canControl = reply.control === true;
+      const candidate = view.candidate === peer;
+      if (!candidate) {
+        setup.hidden = true;
+        sourceOptions(peer, peer.sources);
+        control.disabled = !peer.canControl;
+        allowInput(false);
+        status.textContent = 'Loading desktop…';
+      }
       if (peer.backend === 'rdp' || peer.backend === 'vnc') openGuacamole(peer);
-      else selectSource(peer);
+      else if (candidate) {
+        peer.source = peer.sources.find(entry => entry.id === sources.value)?.id || peer.sources[0]?.id;
+        if (!peer.source) { channelLost(peer); return; }
+        send(peer, {type:'desktop-select', source:peer.source});
+        peer.deadline = setTimeout(() => channelLost(peer), 8000);
+      } else selectSource(peer);
       if (!peer.direct && !view.requestedUpgrade && view.session.resume.host.startsWith('relay.')) {
         view.requestedUpgrade = true;
         send({socket:view.session.socket}, {type:'desktop-upgrade'});
@@ -19520,7 +19541,7 @@ function createTTYDesktop(TerminalSocket) {
       sourceOptions(peer, reply.sources);
       if (previous !== sources.value) selectSource(peer);
     } else if (reply.type === 'desktop-selected') {
-      if (reply.source === sources.value) requestFrame(peer, 0);
+      if (reply.source === peer.source) requestFrame(peer, 0);
     } else if (reply.type === 'desktop-frame') {
       if (!Number.isSafeInteger(reply.bytes) || reply.bytes < 1 || reply.bytes > maxFrame || peer.frame) {
         channelLost(peer);
@@ -19532,6 +19553,7 @@ function createTTYDesktop(TerminalSocket) {
       frameFinished(peer, false);
     } else if (reply.type === 'desktop-unavailable') {
       clearTimeout(peer.deadline);
+      if (view.candidate === peer) { channelLost(peer); return; }
       canvas.hidden = true;
       status.textContent = reply.message;
       requestFrame(peer, 400);

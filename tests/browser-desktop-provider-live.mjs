@@ -20,7 +20,22 @@ try {
     await page.route(site, route => route.fulfill({path:process.env.TTY_STAGE, contentType:'text/html'}));
   }
   const target = process.env.TTY_TEST_DIRECT === '1' ? 'Cloudflare Tunnel' : 'TTY Relay';
-  if (target === 'TTY Relay') await page.routeWebSocket('wss://*.trycloudflare.com/ws/desktop', socket => socket.close());
+  let interrupted = false;
+  if (process.env.TTY_TEST_INTERRUPTED_UPGRADE === '1') {
+    await page.routeWebSocket('wss://*.trycloudflare.com/ws/desktop', socket => {
+      const server = socket.connectToServer();
+      let records = 0;
+      server.onMessage(data => {
+        if (++records <= 2) socket.send(data);
+        if (records === 2) {
+          interrupted = true;
+          setTimeout(() => socket.close(), 400);
+        }
+      });
+    });
+  } else if (target === 'TTY Relay') {
+    await page.routeWebSocket('wss://*.trycloudflare.com/ws/desktop', socket => socket.close());
+  }
   page.on('pageerror', error => console.error('Browser error:', error.message));
   await page.goto(site);
   await page.locator('#endpoint').fill(key);
@@ -39,6 +54,11 @@ try {
   });
   const pixel = await canvas.evaluate(el => [...el.getContext('2d').getImageData(90, 84, 1, 1).data]);
   assert(pixel[2] > 200 && pixel[0] < 70, 'The provider did not render the blue app: ' + pixel);
+  if (process.env.TTY_TEST_IDLE === '1') {
+    await page.waitForTimeout(22000);
+    assert((await status.textContent()).startsWith(target), 'The desktop dropped while idle');
+  }
+  if (process.env.TTY_TEST_INTERRUPTED_UPGRADE === '1') assert(interrupted, 'No candidate arrived to interrupt');
   const filename = process.env.TTY_DESKTOP_EVENTS;
   const contents = () => readFile(filename, 'utf8').catch(() => '');
   const position = await canvas.evaluate(el => ({
