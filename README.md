@@ -34,9 +34,11 @@ The hosted relay transferred 64 MiB in each direction three times over one authe
 
 ## Remote desktop
 
-Use tray v2.7.1 for X11, RDP, and VNC host enrollment. Sign in to SSH in TTY, then use the monitor icon in the terminal header. X11 offers individual window selection. RDP and VNC show the session provided by the host, including an explicitly enrolled RemoteApp on supported RDP servers. Turn on **Control** for mouse and keyboard input. On a phone, tap or drag directly on the window, use two fingers to scroll, and open **Keyboard** for text entry. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop)
+Sign in to SSH in TTY and use the monitor icon to switch that pane between the terminal and its desktop. **Fit** shows the whole screen. **Cover** fills the pane and pans over the desktop as the pointer moves. Mouse and keyboard input are enabled when the desktop opens. Use **Control** to switch to View mode. On touch screens, use the pane bar for a right-click tap or to open the on-screen keyboard.
 
-The desktop uses the terminal’s authenticated relay connection to negotiate a temporary Cloudflare Quick Tunnel when the host can start one. TTY keeps using the relay when the upgrade is unavailable and can return to it if the faster path drops. The desktop channel is encrypted end to end on either path. X11 frame resolution and JPEG quality adapt to delivery speed. The standalone page bundles the Apache Guacamole 1.6.0 client for RDP and VNC. [Apache Guacamole](https://guacamole.apache.org/)
+Tray v2.7.2 discovers local GNOME Wayland and X11 desktops. X11 also offers individual windows. RDP and VNC show the session provided by the host, including an enrolled RemoteApp on supported RDP servers. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop)
+
+The desktop uses the terminal’s authenticated relay connection to negotiate a temporary Cloudflare Quick Tunnel when the host can start one. TTY can return to the relay if the faster path drops. The desktop channel is encrypted end to end on either path. Native Linux streaming adapts JPEG quality to delivery speed with a fixed request size. The pane keeps its size when the remote desktop or selected window changes resolution. RDP and VNC use the bundled Apache Guacamole 1.6.0 client. [Apache Guacamole](https://guacamole.apache.org/)
 
 ## File explorer
 

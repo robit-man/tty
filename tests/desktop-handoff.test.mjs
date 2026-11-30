@@ -2,38 +2,47 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createTTYDesktop} from '../shared/tty-desktop.mjs';
 
-test('Relay keeps rendering until the candidate delivers its first desktop frame', async () => {
+test('Desktop keeps its dimensions and input mode through compression and transport changes', async (t) => {
   class Element {
     options = [];
-    style = {setProperty() {}};
+    style = {};
+    dataset = {};
+    handlers = new Map();
     value = '';
     append(option) { this.options.push(option); this.value ||= option.value; }
+    prepend() {}
+    remove() {}
     replaceChildren() { this.options = []; this.value = ''; }
-    getContext() { return {drawImage() {}}; }
-    addEventListener() {}
+    getContext() { return {drawImage() {}, clearRect() {}}; }
+    getBoundingClientRect() { return {left:0, top:0, width:240, height:120}; }
+    addEventListener(type, handler) { this.handlers.set(type, handler); }
+    emit(type, event = {}) { this.handlers.get(type)({preventDefault(){}, ...event}); }
+    setPointerCapture() {}
     setAttribute() {}
-    showModal() { this.open = true; }
-    close() { this.open = false; }
+    focus() {}
     blur() {}
   }
   const elements = new Map();
   const sockets = [];
   class Socket {
     readyState = 1;
+    sent = [];
     constructor() { sockets.push(this); }
-    send() {}
+    send(value) { this.sent.push(JSON.parse(value)); }
     close() { this.closed = true; }
     message(value) { return this.onmessage({data: JSON.stringify(value)}); }
     pixels() { return this.onmessage({data: new Uint8Array([1]).buffer}); }
   }
+  const template = {content:{cloneNode:() => ({querySelector(selector) {
+    if (!elements.has(selector)) elements.set(selector, new Element());
+    return elements.get(selector);
+  }})}};
   globalThis.document = {
-    getElementById(id) {
-      if (!elements.has(id)) elements.set(id, new Element());
-      return elements.get(id);
-    },
+    getElementById: () => template,
     createElement: () => new Element()
   };
   globalThis.window = {Guacamole:{Keyboard: class {}}, addEventListener() {}};
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
   globalThis.Image = class {
     naturalWidth = 10;
     naturalHeight = 10;
@@ -41,19 +50,44 @@ test('Relay keeps rendering until the candidate delivers its first desktop frame
   };
 
   const desktop = createTTYDesktop(Socket);
-  const session = {state:'online', resume:{host:'relay.fixture', key:'fixture'}, desktopAccess:true, socket:new Socket()};
+  const session = {state:'online', resume:{host:'relay.fixture', key:'fixture'}, desktopAccess:true, socket:new Socket(),
+    id:1, frame:new Element(), panel:new Element(), body:new Element(), paneActions:new Element(), desktopButton:new Element()};
   const ready = {type:'desktop-ready', sources:[{id:'desktop', title:'Full desktop'}], control:true};
   const offer = {type:'desktop-offer', host:'fixture.trycloudflare.com', key:'A'.repeat(43)};
   const frame = {type:'desktop-frame', bytes:1};
-  const label = () => elements.get('desktop-status').textContent;
+  const label = () => elements.get('.desktop-status').textContent;
+  const realPerformance = globalThis.performance;
+  let clock = 0;
+  globalThis.performance = {now:() => clock};
+  t.after(() => { globalThis.performance = realPerformance; });
 
   try {
     desktop.open(session);
     const relay = sockets.at(-1);
     await relay.message(ready);
+    await relay.message({type:'desktop-selected', source:'desktop'});
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const initialRequest = relay.sent.at(-1);
+    assert.equal(initialRequest.type, 'desktop-frame');
+    clock = 1000;
     await relay.message(frame);
     await relay.pixels();
     assert.match(label(), /^TTY Relay/);
+    assert.equal(session.frame.inert, true);
+    assert.deepEqual(relay.sent.at(-1), {type:'desktop-control', enabled:true});
+    const viewport = elements.get('.desktop-viewport');
+    const screen = elements.get('.desktop-screen');
+    assert.equal(screen.style.width, '120px');
+    assert.equal(screen.style.transform, 'translate(60px, 0px)');
+    elements.get('.desktop-mode').emit('click');
+    viewport.emit('pointerdown', {clientX:60, clientY:90, button:2, buttons:2});
+    assert.equal(screen.style.width, '240px');
+    assert.equal(screen.style.transform, 'translate(0px, -90px)');
+    assert.deepEqual(relay.sent.at(-1), {type:'desktop-pointer', x:.25, y:.75, buttons:2, wheel:0});
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const nextRequest = relay.sent.at(-1);
+    assert.equal(nextRequest.width, initialRequest.width);
+    assert(nextRequest.quality < initialRequest.quality);
 
     desktop.onSignal(session, offer);
     const incomplete = sockets.at(-1);
@@ -71,7 +105,18 @@ test('Relay keeps rendering until the candidate delivers its first desktop frame
     await complete.pixels();
     assert.equal(relay.closed, true);
     assert.match(label(), /^Cloudflare Tunnel/);
+    assert.deepEqual(complete.sent.at(-1), {type:'desktop-control', enabled:true});
+
+    complete.onclose();
+    const recovered = sockets.at(-1);
+    await recovered.message(ready);
+    await recovered.message(frame);
+    await recovered.pixels();
+    assert.match(label(), /^TTY Relay/);
+    assert.equal(screen.style.transform, 'translate(0px, -90px)');
+    assert.deepEqual(recovered.sent.at(-1), {type:'desktop-control', enabled:true});
   } finally {
     desktop.disconnect(session);
   }
+  assert.equal(session.frame.inert, false);
 });

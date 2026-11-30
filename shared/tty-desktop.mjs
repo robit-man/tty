@@ -1,22 +1,60 @@
 export function createTTYDesktop(TerminalSocket) {
-  const $ = id => document.getElementById(id);
-  const dialog = $('desktop-dialog');
-  const canvas = $('desktop-screen');
+  const template = document.getElementById('desktop-template');
+  const panes = new WeakMap();
+  return {
+    open(session) {
+      const current = panes.get(session);
+      if (current) {
+        current.close();
+        return false;
+      }
+      if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
+      panes.set(session, mountDesktop(TerminalSocket, template, session, () => panes.delete(session)));
+      return true;
+    },
+    onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
+    disconnect(session) { panes.get(session)?.close(); },
+    focus(session) {
+      const pane = panes.get(session);
+      pane?.focus();
+      return Boolean(pane);
+    },
+    isTyping(session) { return panes.get(session)?.isTyping() ?? false; },
+    sendKey(session, code, modifiers) { panes.get(session)?.sendKey(code, modifiers); }
+  };
+}
+
+function mountDesktop(TerminalSocket, template, session, unmount) {
+  const fragment = template.content.cloneNode(true);
+  const $ = name => fragment.querySelector('.desktop-' + name);
+  const actions = $('actions'), surface = $('surface'), viewport = $('viewport');
+  const canvas = $('screen');
   const context = canvas.getContext('2d', {alpha:false});
-  const sources = $('desktop-source');
-  const control = $('desktop-control');
-  const right = $('desktop-right');
-  const keyboard = $('desktop-keyboard');
-  const field = $('desktop-keyboard-field');
-  const status = $('desktop-status');
-  const setup = $('desktop-setup');
-  const profiles = [[640, 42], [960, 55], [1280, 65], [1920, 76], [2560, 86]];
+  const sources = $('source'), mode = $('mode'), control = $('control'), right = $('right'), keyboard = $('keyboard');
+  const field = $('typing'), notice = $('notice'), status = $('status'), retry = $('retry'), setup = $('setup');
+  const frameWidth = 1920;
+  const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const maxFrame = 4 * 1024 * 1024;
-  let view = null;
+  const view = {peer:null, candidate:null, attempts:0, control:false, wantsControl:true};
+  const listeners = new AbortController();
+  const observer = new ResizeObserver(() => layout());
   const fingers = new Map();
-  let rightClick = false;
-  let buttons = 0;
+  let rightClick = false, buttons = 0, closed = false, cover = false;
+  let panX = .5, panY = .5;
+  const clamp = value => Math.max(0, Math.min(1, value));
+
+  function layout(bounds = viewport.getBoundingClientRect()) {
+    const width = bounds.width, height = bounds.height;
+    if (canvas.hidden || !width || !height) return null;
+    const scale = (cover ? Math.max : Math.min)(width / canvas.width, height / canvas.height);
+    const w = canvas.width * scale, h = canvas.height * scale;
+    const x = (width - w) * (cover ? panX : .5), y = (height - h) * (cover ? panY : .5);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.style.transform = `translate(${x}px, ${y}px)`;
+    return {x, y, w, h};
+  }
 
   function send(peer, message) {
     if (peer?.socket?.readyState === WebSocket.OPEN) peer.socket.send(JSON.stringify(message));
@@ -32,36 +70,37 @@ export function createTTYDesktop(TerminalSocket) {
   }
 
   function close() {
-    if (view) {
-      send({socket:view.session.socket}, {type:'desktop-upgrade-cancel'});
-      closePeer(view.peer);
-      closePeer(view.candidate);
-      clearTimeout(view.retryTimer);
-    }
-    view = null;
-    fingers.clear();
-    buttons = 0;
-    rightClick = false;
-    right.setAttribute('aria-pressed', 'false');
-    field.value = '';
-    canvas.width = canvas.height = 1;
-    canvas.hidden = true;
-    if (dialog.open) dialog.close();
+    closed = true;
+    releaseInput();
+    send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
+    closePeer(view.peer);
+    closePeer(view.candidate);
+    view.peer = view.candidate = null;
+    clearTimeout(view.retryTimer);
+    listeners.abort();
+    observer.disconnect();
+    actions.remove();
+    surface.remove();
+    delete session.panel.dataset.desktop;
+    session.frame.inert = false;
+    session.desktopButton.setAttribute('aria-pressed', 'false');
+    session.desktopButton.setAttribute('aria-label', 'Open desktop for terminal pane ' + session.id);
+    session.desktopButton.title = 'Open remote desktop';
+    unmount();
   }
 
-  function allowInput(enabled) {
-    if (!view?.peer) return;
+  function allowInput() {
+    const enabled = Boolean(view.wantsControl && view.peer?.canControl && view.peer.painted);
+    if (view.control && !enabled) releaseInput();
+    if (view.control === enabled) return;
     view.control = enabled;
-    canvas.style.cursor = enabled && view.peer.hostCursor ? 'none' : '';
-    buttons = 0;
-    rightClick = false;
-    fingers.clear();
+    viewport.style.cursor = enabled && view.peer.hostCursor ? 'none' : '';
     send(view.peer, {type:'desktop-control', enabled});
-    control.setAttribute('aria-pressed', String(enabled));
-    control.textContent = enabled ? 'Control on' : 'Control';
     right.disabled = keyboard.disabled = !enabled;
-    right.setAttribute('aria-pressed', 'false');
-    if (!enabled) field.blur();
+    if (!enabled) {
+      field.value = '';
+      field.blur();
+    }
   }
 
   function selectSource(peer) {
@@ -70,6 +109,7 @@ export function createTTYDesktop(TerminalSocket) {
     canvas.hidden = true;
     clearTimeout(peer.timer);
     peer.painted = false;
+    if (view.peer === peer) allowInput();
     peer.source = sources.value;
     send(peer, {type:'desktop-select', source:peer.source});
   }
@@ -92,10 +132,9 @@ export function createTTYDesktop(TerminalSocket) {
   function requestFrame(peer, wait = 25) {
     clearTimeout(peer.timer);
     peer.timer = setTimeout(() => {
-      if ((view?.peer !== peer && view?.candidate !== peer) || peer.socket.readyState !== WebSocket.OPEN) return;
-      const [width, quality] = profiles[peer.level];
+      if ((view.peer !== peer && view.candidate !== peer) || peer.socket.readyState !== WebSocket.OPEN) return;
       peer.requested = performance.now();
-      send(peer, {type:'desktop-frame', width, quality});
+      send(peer, {type:'desktop-frame', width:frameWidth, quality:qualities[peer.level]});
       clearTimeout(peer.deadline);
       peer.deadline = setTimeout(() => channelLost(peer), 8000);
     }, document.hidden ? Math.max(wait, 750) : wait);
@@ -109,7 +148,7 @@ export function createTTYDesktop(TerminalSocket) {
       if (peer.avg > 250 && peer.level > 0) {
         peer.level--;
         peer.fast = 0;
-      } else if (peer.avg < 120 && peer.level < profiles.length - 1 && ++peer.fast >= 4) {
+      } else if (peer.avg < 120 && peer.level < qualities.length - 1 && ++peer.fast >= 4) {
         peer.level++;
         peer.fast = 0;
       } else if (peer.avg >= 120) {
@@ -120,7 +159,7 @@ export function createTTYDesktop(TerminalSocket) {
   }
 
   function present(peer, picture, width, height) {
-    if (view?.candidate === peer) {
+    if (view.candidate === peer) {
       if (!peer.guacamole && sources.value && peer.source !== sources.value &&
           peer.sources.some(entry => entry.id === sources.value)) {
         peer.source = sources.value;
@@ -129,24 +168,34 @@ export function createTTYDesktop(TerminalSocket) {
       }
       // A successful handshake can still end before the desktop sends pixels.
       // Keep the authenticated Relay viewer until the candidate paints.
-      allowInput(false);
+      releaseInput();
+      view.control = false;
       closePeer(view.peer);
       view.peer = peer;
       view.candidate = null;
       sourceOptions(peer, peer.sources);
       control.disabled = !peer.canControl;
-      allowInput(false);
     }
-    if (view?.peer !== peer) return;
+    if (view.peer !== peer) return;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
     }
+    const needsLayout = canvas.hidden || canvas.style.width === '' || peer.width !== width || peer.height !== height;
+    peer.width = width;
+    peer.height = height;
     context.drawImage(picture, 0, 0);
     peer.painted = true;
     canvas.hidden = false;
+    if (needsLayout) layout();
+    allowInput();
+    notice.hidden = true;
     const backend = peer.backend ? ' · ' + peer.backend.toUpperCase() : '';
-    status.textContent = (peer.direct ? 'Cloudflare Tunnel' : 'TTY Relay') + backend + ' · ' + width + ' × ' + height;
+    const detail = (peer.direct ? 'Cloudflare Tunnel' : 'TTY Relay') + backend + ' · ' + width + ' × ' + height;
+    if (status.textContent !== detail) {
+      status.textContent = detail;
+      session.desktopButton.title = 'Return to terminal · ' + detail;
+    }
   }
 
   async function pixels(peer, data) {
@@ -164,7 +213,7 @@ export function createTTYDesktop(TerminalSocket) {
       image.src = url;
       await image.decode();
       present(peer, image, image.naturalWidth, image.naturalHeight);
-      if (view?.peer === peer) frameFinished(peer, true);
+      if (view.peer === peer) frameFinished(peer, true);
     } catch (_) {
       channelLost(peer);
     } finally {
@@ -190,7 +239,7 @@ export function createTTYDesktop(TerminalSocket) {
       paint = requestAnimationFrame(() => {
         paint = 0;
         display.flush(() => {
-          if ((view?.peer !== peer && view?.candidate !== peer) ||
+          if ((view.peer !== peer && view.candidate !== peer) ||
               display.getWidth() < 1 || display.getHeight() < 1) return;
           clearTimeout(peer.deadline);
           const picture = display.flatten();
@@ -204,33 +253,34 @@ export function createTTYDesktop(TerminalSocket) {
   }
 
   function channelLost(peer) {
-    if (!view) return;
+    if (closed) return;
+    if (view.peer === peer) releaseInput();
     closePeer(peer);
     if (view.candidate === peer) {
       view.candidate = null;
-      const current = view;
-      if (!peer.ready && current.attempts < 9 && current.offer) {
-        current.retryTimer = setTimeout(() => {
-          if (view === current) direct(current.offer);
-        }, 900);
+      if (!peer.ready && view.attempts < 9 && view.offer) {
+        view.retryTimer = setTimeout(() => direct(view.offer), 900);
       }
       return;
     }
     if (view.peer !== peer) return;
     view.peer = null;
+    view.control = false;
+    viewport.style.cursor = '';
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
-    if (!peer.problem && peer.direct && view.session.socket?.readyState === WebSocket.OPEN) {
+    if (!peer.problem && peer.direct && session.socket?.readyState === WebSocket.OPEN) {
       status.textContent = 'Returning to TTY Relay…';
       fallback();
     } else {
       canvas.hidden = true;
       context.clearRect(0, 0, canvas.width, canvas.height);
       if (!peer.problem) status.textContent = 'Desktop connection closed.';
+      notice.hidden = retry.hidden = false;
     }
   }
 
   async function receive(peer, data) {
-    if (view?.peer !== peer && view?.candidate !== peer) return;
+    if (view.peer !== peer && view.candidate !== peer) return;
     if (data instanceof ArrayBuffer) {
       if (peer.readGuacamole) peer.readGuacamole(data);
       else await pixels(peer, data);
@@ -250,7 +300,7 @@ export function createTTYDesktop(TerminalSocket) {
         setup.hidden = true;
         sourceOptions(peer, peer.sources);
         control.disabled = !peer.canControl;
-        allowInput(false);
+        control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
         status.textContent = 'Loading desktop…';
       }
       if (peer.backend === 'rdp' || peer.backend === 'vnc') openGuacamole(peer);
@@ -260,11 +310,11 @@ export function createTTYDesktop(TerminalSocket) {
         send(peer, {type:'desktop-select', source:peer.source});
         peer.deadline = setTimeout(() => channelLost(peer), 8000);
       } else selectSource(peer);
-      if (!peer.direct && !view.requestedUpgrade && view.session.resume.host.startsWith('relay.')) {
+      if (!peer.direct && !view.requestedUpgrade && session.resume.host.startsWith('relay.')) {
         view.requestedUpgrade = true;
-        send({socket:view.session.socket}, {type:'desktop-upgrade'});
+        send({socket:session.socket}, {type:'desktop-upgrade'});
       }
-    } else if (reply.type === 'desktop-sources') {
+    } else if (reply.type === 'desktop-sources' && view.peer === peer) {
       const previous = sources.value;
       sourceOptions(peer, reply.sources);
       if (previous !== sources.value) selectSource(peer);
@@ -283,6 +333,9 @@ export function createTTYDesktop(TerminalSocket) {
       clearTimeout(peer.deadline);
       if (view.candidate === peer) { channelLost(peer); return; }
       canvas.hidden = true;
+      peer.painted = false;
+      allowInput();
+      notice.hidden = false;
       status.textContent = reply.message;
       requestFrame(peer, 400);
     } else if (reply.type === 'desktop-error' || reply.type === 'error') {
@@ -299,7 +352,7 @@ export function createTTYDesktop(TerminalSocket) {
 
   function connect(host, key, direct = false) {
     const socket = new TerminalSocket(host, key, direct);
-    const peer = {socket, direct, ready:false, level:direct ? 3 : 2, avg:130, fast:0};
+    const peer = {socket, direct, ready:false, level:direct ? 4 : 3, avg:130, fast:0};
     socket.onmessage = ({data}) => receive(peer, data);
     socket.onclose = () => channelLost(peer);
     peer.deadline = setTimeout(() => channelLost(peer), direct ? 5500 : 17000);
@@ -311,7 +364,7 @@ export function createTTYDesktop(TerminalSocket) {
   }
 
   function fallback() {
-    const resume = view.session.resume;
+    const resume = session.resume;
     const peer = view.peer = connect(resume.host, resume.key);
     const ready = peer.socket.onopen;
     peer.socket.onopen = () => {
@@ -321,45 +374,35 @@ export function createTTYDesktop(TerminalSocket) {
   }
 
   function direct(offer) {
-    if (!view || view.candidate || view.peer?.direct) return;
+    if (closed || view.candidate || view.peer?.direct) return;
     view.attempts++;
     view.candidate = connect(offer.host, offer.key, true);
   }
 
-  function onSignal(session, reply) {
-    if (view?.session !== session || reply?.type !== 'desktop-offer' ||
+  function onSignal(reply) {
+    if (reply?.type !== 'desktop-offer' ||
         !quickHost.test(reply.host || '') || !/^[A-Za-z0-9_-]{43}$/.test(reply.key || '')) return;
     view.offer = reply;
     direct(reply);
   }
 
-  function open(session) {
-    close();
-    if (session.state !== 'online' || !session.resume || !session.desktopAccess) return;
-    view = {session, peer:null, candidate:null, attempts:0, control:false};
-    sources.replaceChildren();
-    sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
-    control.setAttribute('aria-pressed', 'false');
-    control.textContent = 'Control';
-    setup.hidden = true;
-    status.textContent = 'Opening desktop…';
-    dialog.showModal();
-    fitViewport();
-    fallback();
-  }
-
-  function fitViewport() {
-    const height = window.visualViewport?.height ?? window.innerHeight;
-    dialog.style.setProperty('--desktop-viewport', Math.max(90, height - $('desktop-tools').offsetHeight - 45) + 'px');
-  }
-  window.visualViewport?.addEventListener('resize', fitViewport);
-  window.addEventListener('resize', fitViewport);
-
-  function pointer(event, nextButtons = buttons, wheel = 0) {
-    if (!view?.control || canvas.hidden) return;
-    const rect = canvas.getBoundingClientRect();
-    const clamp = value => Math.max(0, Math.min(1, value));
-    const position = {x:clamp((event.clientX - rect.left) / rect.width), y:clamp((event.clientY - rect.top) / rect.height)};
+  function pointer(event, nextButtons = buttons, wheel = 0, requireHit = false, takeFocus = false) {
+    if (canvas.hidden) return false;
+    const bounds = viewport.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return false;
+    const localX = event.clientX - bounds.left, localY = event.clientY - bounds.top;
+    if (cover) {
+      panX = clamp(localX / bounds.width);
+      panY = clamp(localY / bounds.height);
+    }
+    const picture = layout(bounds);
+    if (!view.control) return false;
+    const x = (localX - picture.x) / picture.w, y = (localY - picture.y) / picture.h;
+    const inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    if (view.peer.hostCursor) viewport.style.cursor = inside ? 'none' : '';
+    if (requireHit && !inside) return false;
+    const position = {x:clamp(x), y:clamp(y)};
+    if (takeFocus) focus();
     buttons = nextButtons;
     const client = view.peer.guacamole;
     if (client) {
@@ -371,24 +414,22 @@ export function createTTYDesktop(TerminalSocket) {
     } else {
       send(view.peer, {type:'desktop-pointer', ...position, buttons, wheel});
     }
+    return true;
   }
 
-  canvas.addEventListener('pointerdown', event => {
-    if (!view?.control) return;
+  viewport.addEventListener('pointerdown', event => {
+    const touch = event.pointerType === 'touch';
+    const button = [1, 4, 2][event.button] || 0;
+    const pressed = touch ? (fingers.size ? 0 : rightClick ? 2 : 1) : ((event.buttons | button) & 7);
+    if (!pointer(event, pressed, 0, true, true)) return;
     event.preventDefault();
-    canvas.focus({preventScroll:true});
-    canvas.setPointerCapture(event.pointerId);
-    if (event.pointerType === 'touch') {
-      fingers.set(event.pointerId, event.clientY);
-      pointer(event, fingers.size === 1 ? (rightClick ? 2 : 1) : 0);
-    } else {
-      pointer(event, event.buttons & 7);
-    }
+    viewport.setPointerCapture(event.pointerId);
+    if (touch) fingers.set(event.pointerId, event.clientY);
   });
-  canvas.addEventListener('pointermove', event => {
-    if (!view?.control) return;
+  viewport.addEventListener('pointermove', event => {
     if (event.pointerType !== 'touch') {
-      pointer(event, event.buttons & 7);
+      const captured = viewport.hasPointerCapture(event.pointerId);
+      pointer(event, captured ? event.buttons & 7 : 0, 0, !captured);
     } else if (fingers.has(event.pointerId)) {
       const dy = event.clientY - fingers.get(event.pointerId);
       if (fingers.size === 1 || Math.abs(dy) > 12) {
@@ -397,98 +438,150 @@ export function createTTYDesktop(TerminalSocket) {
       }
     }
   });
-  function releasePointer(event) {
-    fingers.delete(event.pointerId);
-    pointer(event, event.type === 'pointerup' && event.pointerType !== 'touch' ? event.buttons & 7 : 0);
-    rightClick = false;
-    right.setAttribute('aria-pressed', 'false');
-  }
-  canvas.addEventListener('pointerup', releasePointer);
-  canvas.addEventListener('pointercancel', releasePointer);
-  canvas.addEventListener('contextmenu', event => { if (view?.control) event.preventDefault(); });
-  canvas.addEventListener('wheel', event => {
-    if (!view?.control) return;
-    event.preventDefault();
-    pointer(event, buttons, Math.abs(event.deltaX) > Math.abs(event.deltaY) ? (event.deltaX < 0 ? -2 : 2)
-      : event.deltaY < 0 ? -1 : 1);
+  viewport.addEventListener('pointerup', event => {
+    if (!viewport.hasPointerCapture(event.pointerId)) return;
+    const touch = event.pointerType === 'touch';
+    if (touch) fingers.delete(event.pointerId);
+    pointer(event, touch ? 0 : event.buttons & 7);
+    if (touch) resetRightClick();
+  });
+  viewport.addEventListener('lostpointercapture', event => {
+    if (buttons || fingers.has(event.pointerId)) releaseInput();
+  });
+  viewport.addEventListener('contextmenu', event => { if (view.control) event.preventDefault(); });
+  viewport.addEventListener('wheel', event => {
+    if (!event.deltaX && !event.deltaY) return;
+    const wheel = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? (event.deltaX < 0 ? -2 : 2) : event.deltaY < 0 ? -1 : 1;
+    if (pointer(event, buttons, wheel, true)) event.preventDefault();
   }, {passive:false});
 
   function key(event) {
-    if (!view?.control || !event.code || view.peer.guacamole) return;
+    if (!view.control || !event.code || view.peer.guacamole) return;
     event.preventDefault();
     send(view.peer, {type:'desktop-key', code:event.code, down:event.type === 'keydown'});
   }
-  canvas.addEventListener('keydown', key);
-  canvas.addEventListener('keyup', key);
-  const guacKeyboard = new window.Guacamole.Keyboard(canvas);
+  viewport.addEventListener('keydown', key);
+  viewport.addEventListener('keyup', key);
+  const guacKeyboard = new window.Guacamole.Keyboard(viewport);
   guacKeyboard.onkeydown = keysym => {
-    if (!view?.control || !view.peer.guacamole) return true;
+    if (!view.control || !view.peer.guacamole) return true;
     view.peer.guacamole.sendKeyEvent(1, keysym);
     return false;
   };
   guacKeyboard.onkeyup = keysym => {
-    if (view?.control) view.peer.guacamole?.sendKeyEvent(0, keysym);
+    if (view.control) view.peer.guacamole?.sendKeyEvent(0, keysym);
   };
+
+  function resetRightClick() {
+    rightClick = false;
+    right.setAttribute('aria-pressed', 'false');
+  }
+
   function releaseInput() {
-    if (!view?.control) return;
+    if (view.control) send(view.peer, {type:'desktop-release'});
     buttons = 0;
     fingers.clear();
-    send(view.peer, {type:'desktop-release'});
+    resetRightClick();
   }
-  canvas.addEventListener('blur', releaseInput);
+  viewport.addEventListener('blur', releaseInput);
   field.addEventListener('blur', releaseInput);
-  window.addEventListener('blur', releaseInput);
-  field.addEventListener('input', event => {
-    if (!view?.control || event.isComposing) return;
-    if (field.value) {
-      if (view.peer.guacamole) {
-        for (const character of Array.from(field.value).slice(0, 512)) {
-          const code = character.codePointAt(0);
-          const keysym = code < 256 ? code : code | 0x01000000;
-          view.peer.guacamole.sendKeyEvent(1, keysym);
-          view.peer.guacamole.sendKeyEvent(0, keysym);
-        }
-      } else {
-        for (const part of field.value.match(/[\s\S]{1,256}/gu) || []) send(view.peer, {type:'desktop-text', text:part});
-      }
-    }
-    field.value = '';
-  });
-  field.addEventListener('keydown', event => {
-    if (view?.control && !event.isComposing && ['Enter', 'Backspace', 'Tab', 'Escape'].includes(event.code)) {
-      if (view.peer.guacamole) {
-        event.preventDefault();
-        const keysym = {Enter:0xff0d, Backspace:0xff08, Tab:0xff09, Escape:0xff1b}[event.code];
+  window.addEventListener('blur', releaseInput, {signal:listeners.signal});
+
+  function flushText(event) {
+    if (!view.control || event.isComposing || !field.value) return;
+    if (view.peer.guacamole) {
+      for (const character of Array.from(field.value)) {
+        const code = character.codePointAt(0);
+        const keysym = code < 256 ? code : code | 0x01000000;
         view.peer.guacamole.sendKeyEvent(1, keysym);
         view.peer.guacamole.sendKeyEvent(0, keysym);
-      } else {
-        key(event);
-        send(view.peer, {type:'desktop-key', code:event.code, down:false});
       }
+    } else {
+      for (const part of field.value.match(/[\s\S]{1,256}/gu) || []) send(view.peer, {type:'desktop-text', text:part});
+    }
+    field.value = '';
+  }
+  field.addEventListener('input', flushText);
+  field.addEventListener('compositionend', flushText);
+
+  const special = {
+    Backspace:0xff08, Tab:0xff09, Enter:0xff0d, Escape:0xff1b, Home:0xff50, ArrowLeft:0xff51,
+    ArrowUp:0xff52, ArrowRight:0xff53, ArrowDown:0xff54, PageUp:0xff55, PageDown:0xff56,
+    End:0xff57, Insert:0xff63, Delete:0xffff, ShiftLeft:0xffe1, ControlLeft:0xffe3, AltLeft:0xffe9
+  };
+  function sendKey(code, modifiers = {}) {
+    if (!view.control) return;
+    const keys = [];
+    if (modifiers.Ctrl) keys.push('ControlLeft');
+    if (modifiers.Shift) keys.push('ShiftLeft');
+    if (modifiers.Alt) keys.push('AltLeft');
+    keys.push(code);
+    function sendKeyState(code, down) {
+      if (view.peer.guacamole) {
+        const symbol = special[code] ?? (code.startsWith('F') ? 0xffbd + Number(code.slice(1)) : 0);
+        if (symbol) view.peer.guacamole.sendKeyEvent(Number(down), symbol);
+      } else send(view.peer, {type:'desktop-key', code, down});
+    }
+    for (const key of keys) sendKeyState(key, true);
+    for (const key of keys.reverse()) sendKeyState(key, false);
+  }
+  field.addEventListener('keydown', event => {
+    if (view.control && !event.isComposing && Object.hasOwn(special, event.code) &&
+        !['ControlLeft', 'ShiftLeft', 'AltLeft'].includes(event.code)) {
+      event.preventDefault();
+      sendKey(event.code, {Ctrl:event.ctrlKey, Shift:event.shiftKey, Alt:event.altKey});
     }
   });
 
   sources.addEventListener('change', () => {
-    if (!view?.peer) return;
-    allowInput(false);
     selectSource(view.peer);
+    focus();
+  });
+  sources.addEventListener('focus', () => {
+    if (view.peer?.ready && !view.peer.guacamole) send(view.peer, {type:'desktop-list'});
+  });
+  mode.addEventListener('click', () => {
+    cover = !cover;
+    panX = panY = .5;
+    mode.textContent = cover ? 'Cover' : 'Fit';
+    mode.title = 'Viewport mode: ' + mode.textContent;
+    mode.setAttribute('aria-label', mode.title);
+    layout();
+    focus();
   });
   control.addEventListener('click', () => {
-    if (view?.peer?.ready) {
-      allowInput(!view.control);
-      if (view.control) canvas.focus();
-    }
+    view.wantsControl = !view.wantsControl;
+    control.textContent = view.wantsControl ? 'Control' : 'View';
+    control.setAttribute('aria-pressed', String(view.wantsControl));
+    allowInput();
+    focus();
   });
   right.addEventListener('click', () => {
     rightClick = !rightClick;
     right.setAttribute('aria-pressed', String(rightClick));
   });
-  keyboard.addEventListener('click', () => field.focus());
-  $('desktop-refresh').addEventListener('click', () => {
-    if (view?.peer?.ready) send(view.peer, {type:'desktop-list'});
-    else if (view) fallback();
+  keyboard.addEventListener('click', () => field.focus({preventScroll:true}));
+  retry.addEventListener('click', () => {
+    if (view.peer) return;
+    retry.hidden = setup.hidden = true;
+    status.textContent = 'Opening desktop…';
+    fallback();
+    focus();
   });
-  $('desktop-close').addEventListener('click', close);
-  dialog.addEventListener('close', close);
-  return {open, onSignal, disconnect:session => { if (view?.session === session) close(); }};
+
+  function focus() { viewport.focus({preventScroll:true}); }
+
+  session.paneActions.prepend(actions);
+  session.body.append(surface);
+  session.panel.dataset.desktop = 'true';
+  session.frame.inert = true;
+  session.desktopButton.setAttribute('aria-pressed', 'true');
+  session.desktopButton.setAttribute('aria-label', 'Return to terminal pane ' + session.id);
+  session.desktopButton.title = 'Return to terminal';
+  sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
+  status.textContent = 'Opening desktop…';
+  observer.observe(viewport);
+  focus();
+  fallback();
+  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey};
 }

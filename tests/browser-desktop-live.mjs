@@ -42,43 +42,70 @@ try {
   await page.getByText('TTY_RELAY_SSH_READY', {exact:true}).waitFor({timeout:15000}).catch(async error => {
     throw new Error('SSH did not open: ' + await page.locator('#connect-error').textContent(), {cause:error});
   });
-  await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
-  const status = page.locator('#desktop-status');
-  const canvas = page.locator('#desktop-screen');
-  const control = page.locator('#desktop-control');
+  const desktopButton = page.getByRole('button', {name:/Open desktop for terminal pane/});
+  const panel = page.locator('.terminal-panel[data-active="true"]');
+  const body = panel.locator('.pane-body');
+  const before = await body.boundingBox();
+  await desktopButton.click();
+  const status = panel.locator('.desktop-status');
+  const canvas = panel.locator('.desktop-screen');
+  const viewport = panel.locator('.desktop-viewport');
+  const control = panel.locator('.desktop-control');
+  const mode = panel.locator('.desktop-mode');
   await canvas.waitFor({timeout:15000}).catch(async error => {
     throw new Error('Desktop did not paint: ' + await status.textContent(), {cause:error});
   });
   const target = relayOnly ? 'TTY Relay' : 'Cloudflare Tunnel';
-  await page.waitForFunction(name => document.querySelector('#desktop-status').textContent.startsWith(name), target,
+  await page.waitForFunction(name => document.querySelector('.desktop-status').textContent.startsWith(name), target,
     {timeout:65000}).catch(async error => {
     throw new Error(target + ' did not carry the desktop: ' + await status.textContent(), {cause:error});
   });
-  assert.equal(await control.getAttribute('aria-pressed'), 'false');
-  assert.equal(await canvas.evaluate(el => el.width), 960);
+  assert.equal(await control.getAttribute('aria-pressed'), 'true');
+  assert.equal(await canvas.evaluate(el => el.width), 1024);
+  assert.deepEqual(await viewport.boundingBox(), before);
   const overlap = await canvas.evaluate(el => [...el.getContext('2d').getImageData(360, 225, 1, 1).data]);
   assert(overlap[0] > 200 && overlap[2] < 70, 'The desktop fixture did not have overlapping windows: ' + overlap);
-  const sources = page.locator('#desktop-source');
+  const sources = panel.locator('.desktop-source');
   assert(await sources.getByRole('option', {name:'Orange application', exact:true}).count());
   await sources.selectOption({label:'Blue application'});
-  await page.waitForFunction(() => document.querySelector('#desktop-screen').width === 450 &&
-    !document.querySelector('#desktop-screen').hidden);
+  await page.waitForFunction(() => document.querySelector('.desktop-screen').width === 450 &&
+    !document.querySelector('.desktop-screen').hidden);
+  assert.deepEqual(await viewport.boundingBox(), before);
   const pixel = await canvas.evaluate(el => [...el.getContext('2d').getImageData(320, 180, 1, 1).data]);
   assert(pixel[2] > 200 && pixel[0] < 70, 'Covered part of the Blue window was not isolated: ' + pixel);
 
   const contents = async () => events ? readFile(events, 'utf8').catch(() => '') : '';
   let offset = (await contents()).length;
-  await control.click();
+  await mode.click();
+  assert.equal(await mode.textContent(), 'Cover');
+  assert.deepEqual(await viewport.boundingBox(), before);
+  if (!mobile) {
+    const rect = await viewport.boundingBox();
+    await page.mouse.move(rect.x + 10, rect.y + 10);
+    const first = await canvas.evaluate(el => el.style.transform);
+    await page.mouse.move(rect.x + rect.width - 10, rect.y + rect.height - 10);
+    assert.notEqual(await canvas.evaluate(el => el.style.transform), first);
+  }
+  await mode.click();
+  assert.equal(await mode.textContent(), 'Fit');
+  const targetPoint = await canvas.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const parent = el.parentElement.getBoundingClientRect();
+    return {x:rect.left - parent.left + rect.width * .2, y:rect.top - parent.top + rect.height * .25};
+  });
   if (mobile) {
-    await canvas.tap({position:{x:40,y:30}});
-    await page.locator('#desktop-keyboard').click();
+    await viewport.tap({position:targetPoint});
+    await panel.locator('.desktop-right').click();
+    await viewport.tap({position:targetPoint});
+    await panel.locator('.desktop-keyboard').click();
     await page.keyboard.insertText('m');
   } else {
-    const rect = await canvas.boundingBox();
-    await page.mouse.move(rect.x + 30, rect.y + 25);
+    const rect = await viewport.boundingBox();
+    await page.mouse.move(rect.x + targetPoint.x, rect.y + targetPoint.y);
     await page.mouse.down();
-    await page.mouse.move(rect.x + 50, rect.y + 35, {steps:4});
+    await page.mouse.move(rect.x + targetPoint.x + 10, rect.y + targetPoint.y + 10, {steps:4});
     await page.mouse.up();
+    await viewport.click({button:'right', position:targetPoint});
     await page.keyboard.press('KeyM');
   }
   if (events) {
@@ -88,30 +115,31 @@ try {
     }
     const observed = (await contents()).slice(offset);
     assert.match(observed, /blue button 1/);
+    assert.match(observed, /blue button 3/);
     assert.match(observed, /blue key m/);
     if (!mobile) assert.match(observed, /blue drag/);
     assert.doesNotMatch(observed, /orange/);
     offset = (await contents()).length;
     await control.click();
-    if (mobile) await canvas.tap({position:{x:40,y:30}});
-    else await canvas.click({position:{x:40,y:30}});
+    if (mobile) await viewport.tap({position:targetPoint});
+    else await viewport.click({position:targetPoint});
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.equal((await contents()).slice(offset), '');
   }
   if (testFailback) {
     assert(directRoutes.size > 0);
     for (const route of directRoutes) route.close();
-    await page.waitForFunction(() => document.querySelector('#desktop-status').textContent.startsWith('TTY Relay'));
+    await page.waitForFunction(() => document.querySelector('.desktop-status').textContent.startsWith('TTY Relay'));
     assert.equal(await canvas.evaluate(el => el.width), 450);
     console.log('PASS returned to Relay and retained the selected application');
   }
-  await page.getByRole('button', {name:'Close desktop'}).click();
-  await page.locator('#desktop-dialog').waitFor({state:'hidden'});
+  await page.getByRole('button', {name:/Return to terminal pane/}).click();
+  await viewport.waitFor({state:'detached'});
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.insertText('SSH still works');
   await page.getByText('SSH still works', {exact:true}).waitFor();
   console.log('PASS', engine.name(), mobile ? 'iPhone touch' : 'desktop mouse', target,
-    'desktop frames, covered-window isolation, input, View mode, and SSH');
+    'stable pane, Fit and Cover, window selection, primary and secondary input, View mode, and SSH');
 } finally {
   await browser.close();
 }

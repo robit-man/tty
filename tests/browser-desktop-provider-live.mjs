@@ -43,26 +43,29 @@ try {
   await page.locator('#connect').click();
   await page.getByText('TTY_RELAY_SSH_READY', {exact:true}).waitFor();
   await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
-  const status = page.locator('#desktop-status');
-  const canvas = page.locator('#desktop-screen');
-  const control = page.locator('#desktop-control');
+  const status = page.locator('.desktop-status');
+  const canvas = page.locator('.desktop-screen');
+  const viewport = page.locator('.desktop-viewport');
+  const control = page.locator('.desktop-control');
   await page.waitForFunction(([transport, provider]) => {
-    const value = document.querySelector('#desktop-status').textContent;
+    const value = document.querySelector('.desktop-status').textContent;
     return value.startsWith(transport) && value.includes(provider);
   }, [target, backend], {timeout:60000}).catch(async error => {
     throw new Error('Desktop provider did not paint: ' + await status.textContent(), {cause:error});
   });
   const point = await canvas.evaluate((el, wayland) => wayland ?
     {x:Math.round(el.width * .4), y:Math.round(el.height * .6)} : {x:90, y:84}, backend === 'WAYLAND');
-  const bluePixels = await canvas.evaluate((el, {x, y}) => {
+  await page.waitForFunction(({x, y}) => {
+    const el = document.querySelector('.desktop-screen');
     const pixels = el.getContext('2d').getImageData(x - 16, y - 16, 32, 32).data;
     let blue = 0;
     for (let offset = 0; offset < pixels.length; offset += 4) {
       if (pixels[offset + 2] > 200 && pixels[offset] < 70) blue++;
     }
-    return blue;
-  }, point);
-  assert(bluePixels > 800, 'The provider did not render the blue app: ' + bluePixels);
+    return blue > 800;
+  }, point, {timeout:5000}).catch(error => {
+    throw new Error('The provider did not render the blue app.', {cause:error});
+  });
   if (process.env.TTY_TEST_IDLE === '1') {
     await page.waitForTimeout(22000);
     assert((await status.textContent()).startsWith(target), 'The desktop dropped while idle');
@@ -70,25 +73,31 @@ try {
   if (process.env.TTY_TEST_INTERRUPTED_UPGRADE === '1') assert(interrupted, 'No candidate arrived to interrupt');
   const filename = process.env.TTY_DESKTOP_EVENTS;
   const contents = () => readFile(filename, 'utf8').catch(() => '');
-  const position = await canvas.evaluate((el, {x, y}) => ({
-    x:Math.round(x * el.getBoundingClientRect().width / el.width),
-    y:Math.round(y * el.getBoundingClientRect().height / el.height)
-  }), point);
+  const position = await canvas.evaluate((el, {x, y}) => {
+    const rect = el.getBoundingClientRect();
+    const bounds = el.parentElement.getBoundingClientRect();
+    return {
+      x:Math.round(rect.left - bounds.left + x * rect.width / el.width),
+      y:Math.round(rect.top - bounds.top + y * rect.height / el.height)
+    };
+  }, point);
   let offset = (await contents()).length;
-  if (mobile) await canvas.tap({position});
-  else await canvas.click({position});
+  assert.equal(await control.getAttribute('aria-pressed'), 'true');
+  await control.click();
+  if (mobile) await viewport.tap({position});
+  else await viewport.click({position});
   await page.waitForTimeout(200);
   assert.equal((await contents()).slice(offset), '');
   await control.click();
-  if (mobile) await canvas.tap({position});
-  else await canvas.click({position});
+  if (mobile) await viewport.tap({position});
+  else await viewport.click({position});
   for (let attempt = 0; attempt < 50; attempt++) {
     if ((await contents()).slice(offset).includes('blue button 1')) break;
     await page.waitForTimeout(100);
   }
   assert.match((await contents()).slice(offset), /blue button 1/);
   if (mobile) {
-    await page.locator('#desktop-keyboard').click();
+    await page.locator('.desktop-keyboard').click();
     await page.keyboard.insertText('m');
   } else {
     await page.keyboard.press('KeyM');
@@ -100,8 +109,8 @@ try {
   const observed = (await contents()).slice(offset);
   assert.match(observed, /blue button 1/);
   assert.match(observed, /blue key m/);
-  await page.getByRole('button', {name:'Close desktop'}).click();
-  await page.locator('#desktop-dialog').waitFor({state:'hidden'});
+  await page.getByRole('button', {name:/Return to terminal pane/}).click();
+  await viewport.waitFor({state:'detached'});
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.insertText('TTY-PTY-OK');
   await page.getByText('TTY-PTY-OK',{exact:true}).waitFor();
