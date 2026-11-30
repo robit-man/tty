@@ -466,6 +466,9 @@ dialog::backdrop { background: transparent; }
 #connect-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--gap); }
 #connect-scan { white-space: nowrap; }
 #connect-scan-status { margin: 0; color: var(--muted); font-size: .8125rem; }
+#quick-opt-in { display: flex; align-items: center; gap: 5px; font-size: .8125rem; }
+#quick-password-step { display: grid; gap: var(--gap); }
+.quick-hint { margin: 0; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
 .modal-panel {
   display: grid;
   gap: var(--gap);
@@ -679,6 +682,7 @@ dialog::backdrop { background: transparent; }
 #stats-empty { margin: 0; }
 .stats-actions, .share-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .stats-actions button, .share-tabs button { block-size: 38px; padding: 0 5px; font-size: .8125rem; }
+#stats-workspace, #reset-workspace { grid-column: 1 / -1; }
 
 #share-dialog .modal-panel { inline-size: min(100%, 368px); }
 .share-tabs button[aria-selected="true"] { background: var(--selected); border-color: var(--edge-strong); }
@@ -1084,6 +1088,8 @@ dialog::backdrop { background: transparent; }
     <div class="stats-actions">
       <button id="stats-connect" class="modal-button" type="button">Connect to SSH</button>
       <button id="stats-scan" class="modal-button" type="button">Scan invite</button>
+      <button id="stats-workspace" class="modal-button" type="button" hidden>Unlock and reconnect</button>
+      <button id="reset-workspace" class="modal-button" type="button" hidden>Reset saved workspace</button>
     </div>
   </section>
   <div id="announcement" class="visually-hidden" role="status"></div>
@@ -1099,6 +1105,7 @@ dialog::backdrop { background: transparent; }
 </div>
 <dialog id="connect-dialog" aria-label="Connect to SSH">
   <form id="connect-form" class="modal-panel" tabindex="-1" autofocus novalidate>
+    <button id="unlock-workspace" class="modal-button" type="button" hidden>Unlock and reconnect</button>
     <div id="recents">
       <button id="recents-toggle" class="modal-button" type="button" aria-controls="recent-list"
           aria-expanded="false">Recents</button>
@@ -1119,6 +1126,13 @@ dialog::backdrop { background: transparent; }
     <input id="username" class="field" type="text" placeholder="SSH username"
         aria-label="SSH username" autocomplete="off" autocorrect="off"
         autocapitalize="off" spellcheck="false" enterkeyhint="go" maxlength="64" required>
+    <label id="quick-opt-in"><input id="quick-remember" type="checkbox"> Remember this SSH login with a passkey</label>
+    <div id="quick-password-step" hidden>
+      <p id="quick-host-key" class="quick-hint"></p>
+      <input id="quick-password" class="field" type="password" autocomplete="current-password"
+          placeholder="SSH password" aria-label="SSH password" maxlength="1024">
+      <button id="quick-sign-in" class="modal-button primary" type="button">Sign in and save</button>
+    </div>
     <p id="connect-error" role="alert" hidden></p>
     <button id="connect" class="modal-button primary" type="submit" disabled>
       <span id="connect-label"><span id="spinner" class="spinner" aria-hidden="true" hidden></span><span id="connect-text">Connect</span></span>
@@ -20122,6 +20136,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   let lastWidth = 0;
   let keyboardOpen = false;
   let lastUser = '';
+  const quickStorageKey = 'tty-passkey-workspace';
+  let quickWorkspace = null;
+  let quickUnlock = null;
+  let quickWrite = Promise.resolve();
+  let quickIdleTimer = 0;
+  let quickLastActivity = 0;
+  let quickEpoch = 0;
   try { lastUser = localStorage.getItem('tty-last-user') || ''; } catch (_) {}
 
   const statusText = {
@@ -20503,6 +20524,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const label = document.createElement('strong');
     const state = document.createElement('span');
     const qr = document.createElement('button');
+    const forget = document.createElement('button');
     const detail = document.createElement('div');
     row.className = 'stats-session';
     heading.className = 'stats-session-title';
@@ -20513,11 +20535,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     qr.title = 'Terminal sharing';
     qr.append(controlIcon('share'));
     qr.addEventListener('click', () => openSharing(session, qr));
+    forget.className = 'icon-button';
+    forget.type = 'button';
+    forget.title = 'Forget the saved SSH login';
+    forget.setAttribute('aria-label', 'Forget quick reconnect for session ' + session.id);
+    forget.append(controlIcon('trash'));
+    forget.addEventListener('click', () => forgetQuickLogin(session));
     detail.className = 'stats-session-detail';
-    heading.append(label, state, qr);
+    heading.append(label, state, qr, forget);
     row.append(heading, detail);
     $('stats-sessions').append(row);
-    const record = {row, label, state, qr, detail};
+    const record = {row, label, state, qr, forget, detail};
     statRows.set(session, record);
     return record;
   }
@@ -20541,12 +20569,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
     }
     for (const session of sessions) {
-      const {label, state, qr, detail} = statRows.get(session) || addStatsRow(session);
+      const {label, state, qr, forget, detail} = statRows.get(session) || addStatsRow(session);
       label.textContent = session.tab.textContent;
       state.textContent = session.share ? permissionLabel(session.share.permissions)
         : session.shares.size ? 'Sharing · ' + session.shares.size : statusText[session.state];
       state.dataset.online = String(session.state === 'online');
       qr.hidden = session.state !== 'online';
+      forget.hidden = !quickWorkspace || !session.quickPane;
       const {rx, tx, started, ended, handshake} = session.stats;
       const parts = ['↓ ' + formatBytes(rx), '↑ ' + formatBytes(tx)];
       if (started) parts.push(formatDuration((ended || performance.now()) - started));
@@ -21536,6 +21565,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.shareButton.dataset.shared = String(Boolean(session.share || session.shares.size));
     }
     if (!connectionMenu.hidden) renderStats();
+    updateQuickButtons();
     updateBrowserPeer();
   }
 
@@ -21675,6 +21705,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       divider.setAttribute('aria-valuemax', String(Math.round((1 - minimum) * 100)));
       divider.setAttribute('aria-valuenow', String(Math.round(split.ratio * 100)));
       scheduleFit();
+      scheduleQuickSave();
     }
 
     element.style.setProperty('--first', split.ratio + 'fr');
@@ -21721,6 +21752,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     paneArea.replaceChildren(...(paneLayout ? [build(paneLayout)] : []));
     scheduleFit();
+    scheduleQuickSave();
   }
 
   function setActive(session, focus = false) {
@@ -21742,6 +21774,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     updateStatus();
     updateViewport();
     scheduleFit();
+    scheduleQuickSave();
   }
 
   function minimizePane(session) {
@@ -21753,6 +21786,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       setActive(next, true);
       if (!next) (sidebarOpen ? session.tab : sidebarToggle).focus({preventScroll: true});
     }
+    scheduleQuickSave();
   }
 
   function dockSession(session, target, axis, insertFirst, focus = true) {
@@ -22182,12 +22216,358 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   // Panes showing qtty sessions are kept so a later visit can reopen them.
   function saveWorkspace() {
-    const panes = sessions.filter(session => !session.guest && session.qtty && session.host)
+    const panes = sessions.filter(session => !session.guest && !session.quickPane && session.qtty && session.host)
       .map(({user, host, qtty}) => ({user, host, qtty}));
     try {
       if (panes.length) localStorage.setItem(workspaceKey, JSON.stringify(panes));
       else localStorage.removeItem(workspaceKey);
     } catch (_) {}
+    scheduleQuickSave();
+  }
+
+  const quickHostKey = /^SHA256:[A-Za-z0-9+/]{43}$/;
+  const quickChallenge = /^[A-Za-z0-9_-]{32}$/;
+  const quickSessionId = /^[a-f0-9]{32}$/;
+  const quickResumeSecret = /^[A-Za-z0-9_-]{43}$/;
+  const quickPurpose = 'tty passkey workspace v1';
+  let quickSaveTimer = 0;
+
+  function storedQuickWorkspace() {
+    try {
+      const raw = localStorage.getItem(quickStorageKey);
+      if (!raw) return null;
+      const value = JSON.parse(raw);
+      return value?.version === 1 && ['id', 'salt', 'iv', 'data'].every(key => typeof value[key] === 'string')
+        ? {raw, value} : null;
+    } catch (_) { return null; }
+  }
+
+  function updateQuickButtons() {
+    const stored = storedQuickWorkspace()?.value;
+    const available = Boolean(stored?.count);
+    $('unlock-workspace').hidden = !available;
+    $('unlock-workspace').disabled = Boolean(quickUnlock || intake?.pending || intake?.resolving);
+    $('stats-workspace').hidden = !available && !quickWorkspace;
+    $('stats-workspace').disabled = Boolean(quickUnlock);
+    $('stats-workspace').textContent = quickWorkspace ? 'Lock Workspace' : 'Unlock and reconnect';
+    $('reset-workspace').hidden = !stored || Boolean(quickWorkspace);
+    $('reset-workspace').disabled = Boolean(quickUnlock);
+  }
+
+  function unlockQuickWorkspace(create = false) {
+    if (quickWorkspace) return Promise.resolve(quickWorkspace);
+    if (quickUnlock) return quickUnlock;
+    const epoch = quickEpoch;
+    const stored = storedQuickWorkspace();
+    quickUnlock = (async () => {
+      if (!stored && !create) throw new Error('There is no saved workspace.');
+      const {vault, secret} = stored ? {vault:stored.value, secret:null} : await createVault();
+      const key = await vaultCipher(secret || await passkeySecret(vault), quickPurpose);
+      await quickWrite;
+      const latest = storedQuickWorkspace();
+      let data = {panes:[], profiles:[], layout:null, active:null};
+      if (latest) {
+        if (latest.value.id !== vault.id || latest.value.salt !== vault.salt) throw new Error('The saved passkey changed. Try again.');
+        const clear = await crypto.subtle.decrypt({
+          name:'AES-GCM', iv:fromBase64(latest.value.iv), additionalData:encoder.encode(quickPurpose)
+        }, key, fromBase64(latest.value.data));
+        data = JSON.parse(new TextDecoder().decode(clear));
+        if (!Array.isArray(data.panes) || !Array.isArray(data.profiles)) throw new Error('The saved workspace is unreadable.');
+      }
+      if (epoch !== quickEpoch) throw new Error('Workspace locked.');
+      quickWorkspace = {key, vault:{id:vault.id, salt:vault.salt}, raw:latest?.raw ?? null, data, loaded:!latest};
+      resetQuickIdle();
+      return quickWorkspace;
+    })().finally(() => {
+      quickUnlock = null;
+      updateQuickButtons();
+    });
+    updateQuickButtons();
+    return quickUnlock;
+  }
+
+  function resetQuickIdle() {
+    clearTimeout(quickIdleTimer);
+    if (quickWorkspace) {
+      quickLastActivity = Date.now();
+      quickIdleTimer = setTimeout(lockQuickWorkspace, 10 * 60 * 1000);
+    }
+  }
+
+  function quickLayout(node) {
+    if (!isSplit(node)) return node?.quickPane?.id ?? null;
+    const first = quickLayout(node.first), second = quickLayout(node.second);
+    return first && second ? {axis:node.axis, ratio:node.ratio, first, second} : first || second;
+  }
+
+  function saveQuickWorkspace() {
+    clearTimeout(quickSaveTimer);
+    const state = quickWorkspace;
+    if (!state) return;
+    const open = sessions.filter(session => session.quickPane).map(session => ({
+      ...session.quickPane, qtty:session.qtty ?? null
+    }));
+    const waiting = state.loaded ? [] : state.data.panes.filter(pane => !open.some(item => item.id === pane.id));
+    const panes = [...waiting, ...open];
+    const profiles = state.data.profiles.filter(profile => panes.some(pane => pane.profile === profile.id))
+      .map(profile => ({...profile}));
+    const layout = waiting.length ? state.data.layout ?? quickLayout(paneLayout) : quickLayout(paneLayout);
+    const data = state.data = {profiles, panes, layout, active:active?.quickPane?.id ?? null};
+    async function write() {
+      if (localStorage.getItem(quickStorageKey) !== state.raw) throw new Error('Saved workspace changed in another tab.');
+      const iv = randomBytes(12);
+      const sealed = await crypto.subtle.encrypt({
+        name:'AES-GCM', iv, additionalData:encoder.encode(quickPurpose)
+      }, state.key, encoder.encode(JSON.stringify(data)));
+      if (localStorage.getItem(quickStorageKey) !== state.raw) throw new Error('Saved workspace changed in another tab.');
+      const raw = JSON.stringify({version:1, ...state.vault, count:panes.length, iv:toBase64(iv), data:toBase64(sealed)});
+      localStorage.setItem(quickStorageKey, raw);
+      state.raw = raw;
+      updateQuickButtons();
+    }
+    quickWrite = quickWrite.then(() => navigator.locks
+      ? navigator.locks.request(quickStorageKey, write)
+      : write()).catch(problem => { live(problem.message || 'Could not save the workspace.'); });
+  }
+
+  function scheduleQuickSave() {
+    if (!quickWorkspace) return;
+    clearTimeout(quickSaveTimer);
+    quickSaveTimer = setTimeout(saveQuickWorkspace, 120);
+  }
+
+  function lockQuickWorkspace(persist = true) {
+    if (persist) saveQuickWorkspace();
+    else clearTimeout(quickSaveTimer);
+    quickEpoch++;
+    quickWorkspace = null;
+    clearTimeout(quickIdleTimer);
+    if (intake?.passwordChallenge) {
+      undoAttempt(intake);
+      renderForm();
+    }
+    for (const session of sessions) {
+      if (!session.quickPane) continue;
+      session.cancelQuick?.();
+      if (filesView?.session === session) closeFiles();
+      desktop.disconnect(session);
+      detachSocket(session);
+      stopResume(session);
+      stopSessionSharing(session);
+      session.state = 'offline';
+      session.quickPane = {id:session.quickPane.id, profile:session.quickPane.profile};
+      session.term.reset();
+      session.term.clear();
+      session.term.writeln('Workspace locked.');
+    }
+    updateStatus();
+    live('Workspace locked.');
+  }
+
+  function rememberQuickLogin(session, link, user, hostKey, password) {
+    const state = quickWorkspace;
+    const host = parseLink(link).host;
+    let profile = state.data.profiles.find(entry => entry.user === user && parseLink(entry.link)?.host === host);
+    if (profile) Object.assign(profile, {link, hostKey, password});
+    else {
+      profile = {id:crypto.randomUUID(), link, user, hostKey, password};
+      state.data.profiles.push(profile);
+    }
+    session.quickPane = {id:session.quickPane?.id ?? crypto.randomUUID(), profile:profile.id};
+    captureQuickResume(session);
+    storeRecents(readRecents().filter(entry => parseLink(entry.link)?.host !== host));
+    saveWorkspace();
+    saveQuickWorkspace();
+  }
+
+  function forgetQuickLogin(session) {
+    const profile = session.quickPane?.profile;
+    if (!quickWorkspace || !profile || !confirm('Forget the saved SSH login for ' + session.user + '?')) return;
+    quickWorkspace.data.panes = quickWorkspace.data.panes.filter(pane => pane.profile !== profile);
+    for (const pane of sessions) {
+      if (pane.quickPane?.profile !== profile) continue;
+      pane.cancelQuick?.();
+      delete pane.quickPane;
+    }
+    saveWorkspace();
+    saveQuickWorkspace();
+    renderStats();
+    live('Saved SSH login removed.');
+  }
+
+  function resetQuickWorkspace() {
+    if (quickWorkspace || quickUnlock || !confirm('Remove the saved workspace and SSH logins from this browser?')) return;
+    try {
+      localStorage.removeItem(quickStorageKey);
+      for (const session of sessions) delete session.quickPane;
+      updateQuickButtons();
+      live('Saved workspace removed.');
+    } catch (_) { live('Could not remove the saved workspace.'); }
+  }
+
+  function captureQuickResume(session) {
+    if (session.quickPane && session.resume) {
+      const {id, secret} = session.resume;
+      session.quickPane.resume = {id, secret};
+    }
+  }
+
+  function decodeQuickLayout(node, panes, used = new Set(), depth = 0) {
+    if (typeof node === 'string') {
+      if (used.has(node)) return null;
+      used.add(node);
+      return panes.get(node) ?? null;
+    }
+    if (depth >= 64 || !['row', 'column'].includes(node?.axis) || !Number.isFinite(node.ratio)) return null;
+    const first = decodeQuickLayout(node.first, panes, used, depth + 1);
+    const second = decodeQuickLayout(node.second, panes, used, depth + 1);
+    return first && second ? {...node, ratio:Math.max(.05, Math.min(.95, node.ratio)), first, second} : first || second;
+  }
+
+  function connectQuickPane(session, profile, savedResume) {
+    const destination = parseLink(profile.link);
+    return new Promise(resolve => {
+      let finished = false, socket, timer;
+      const cancel = session.cancelQuick = () => finish('Workspace locked.', false);
+      function finish(error, expired = false) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        if (session.cancelQuick === cancel) session.cancelQuick = null;
+        if (error || expired) {
+          detachSocket(session);
+          session.state = 'offline';
+          if (error && error !== 'Workspace locked.') {
+            session.term.writeln(error);
+            reconnectHint(session);
+          }
+        }
+        updateStatus();
+        resolve({success:!error && !expired, expired});
+      }
+      try { socket = new window.TTYTerminalSocket(destination.host, destination.token); }
+      catch (_) { finish('Couldn’t connect to the saved host.'); return; }
+      session.socket = socket;
+      session.state = 'connecting';
+      session.ended = false;
+      session.stats = {rx:0, tx:0};
+      session.term.reset();
+      updateStatus();
+      const started = performance.now();
+      timer = setTimeout(() => finish('The saved host did not respond.'), 20000);
+      let sentPassword = false;
+      socket.onopen = () => {
+        if (visiblePanes.has(session)) session.fit.fit();
+        const {cols, rows} = session.term;
+        const request = savedResume
+          ? {type:'resume', v:1, session:savedResume.id, resume:savedResume.secret, offset:0, cols, rows}
+          : {type:'hello', v:1, user:profile.user, cols, rows, resume:true, auth:'password', hostKey:profile.hostKey,
+            ...(session.qtty ? {attach:session.qtty} : {})};
+        socket.send(JSON.stringify(request));
+      };
+      socket.onmessage = ({data}) => {
+        if (session.socket !== socket) return;
+        sawTraffic(session);
+        if (data instanceof ArrayBuffer) {
+          if (session.state === 'online') receiveOutput(session, data);
+          return;
+        }
+        let message;
+        try { message = JSON.parse(data); } catch (_) { return; }
+        if (finished) { handleControl(session, socket, message); return; }
+        if (message.type === 'ssh-password' && !savedResume && !sentPassword &&
+            message.hostKey === profile.hostKey && quickChallenge.test(message.challenge)) {
+          sentPassword = true;
+          socket.send(JSON.stringify({type:'ssh-password', challenge:message.challenge, password:profile.password}));
+        } else if (message.type === 'error') {
+          if (savedResume && message.code === 'expired') finish('', true);
+          else finish(typeof message.message === 'string' ? message.message.slice(0, 200) : 'SSH sign-in failed.');
+        } else if (message.type === (savedResume ? 'resumed' : 'ready')) {
+          if (message.v !== 1 || message.auth !== 'password' || message.hostKey !== profile.hostKey ||
+              (!savedResume && (!sentPassword || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume)))) {
+            finish('Couldn’t verify the saved SSH login. Sign in manually.'); return;
+          }
+          const header = savedResume ? {...message, session:savedResume.id, resume:savedResume.secret} : message;
+          session.state = 'online';
+          session.stats.started = performance.now();
+          session.stats.handshake = performance.now() - started;
+          startResume(session, destination.host, destination.token, header);
+          if (savedResume && Number.isSafeInteger(message.offset)) session.resume.offset = message.offset;
+          if (savedResume) acknowledgeInput(session, message.in);
+          captureQuickResume(session);
+          scheduleQuickSave();
+          fitTerminal(session);
+          finish();
+        } else finish('The host did not verify the saved SSH login.');
+      };
+      socket.onclose = event => {
+        if (session.socket !== socket) return;
+        if (finished) closedOnline(session);
+        else finish(event.secureError || 'The saved host disconnected.');
+      };
+    });
+  }
+
+  async function launchQuickWorkspace() {
+    if (quickUnlock || intake?.pending || intake?.resolving) return;
+    try {
+      const state = await unlockQuickWorkspace();
+      if (state !== quickWorkspace) return;
+      const profiles = new Map(state.data.profiles.filter(profile => profile && typeof profile.id === 'string' &&
+        parseLink(profile.link) && sshUser.test(profile.user) && quickHostKey.test(profile.hostKey) &&
+        typeof profile.password === 'string' && profile.password.length > 0 && profile.password.length <= 1024)
+        .map(profile => [profile.id, profile]));
+      const restored = new Map(), reconnect = new Map();
+      const saved = state.data.panes;
+      const layout = state.data.layout, selected = state.data.active;
+      for (const pane of saved) {
+        const profile = pane && profiles.get(pane.profile);
+        if (!profile || typeof pane.id !== 'string' || restored.has(pane.id)) continue;
+        const destination = parseLink(profile.link);
+        let session = sessions.find(session => session.quickPane?.id === pane.id);
+        if (!session) {
+          session = addSession(profile.user, destination.host, null);
+          nextSession++;
+          session.qtty = qttyName.test(pane.qtty || '') ? pane.qtty : null;
+          changeSessionLabel(session, profile.user, destination.host);
+        }
+        session.quickPane = {...pane};
+        restored.set(pane.id, session);
+        if (session.state === 'online' || session.state === 'connecting' || session.state === 'reconnecting') continue;
+        if (!reconnect.has(profile)) reconnect.set(profile, []);
+        reconnect.get(profile).push(session);
+      }
+      if (restored.size) {
+        const restoredLayout = decodeQuickLayout(layout, restored) ?? restored.values().next().value;
+        if (!paneLayout || firstPane(paneLayout)?.quickPane || ![...visiblePanes.keys()].some(pane => !pane.quickPane)) {
+          paneLayout = restoredLayout;
+          renderPanes();
+        }
+        const chosen = restored.get(selected);
+        if (chosen && visiblePanes.has(chosen)) setActive(chosen);
+        else if (!visiblePanes.has(active)) setActive(firstPane(paneLayout));
+        toggleSidebar(true);
+      }
+      state.loaded = true;
+      if (connectDialog.open) await dismissConnect(true);
+      await Promise.all([...reconnect].map(async ([profile, panes]) => {
+        for (const session of panes) {
+          if (state !== quickWorkspace || !sessions.includes(session)) return;
+          const resume = session.quickPane.resume;
+          const savedResume = resume && quickSessionId.test(resume.id) && quickResumeSecret.test(resume.secret) ? resume : null;
+          let result = await connectQuickPane(session, profile, savedResume);
+          if (result.expired && state === quickWorkspace && sessions.includes(session)) {
+            delete session.quickPane.resume;
+            result = await connectQuickPane(session, profile, null);
+          }
+          if (!result.success) return;
+        }
+      }));
+    } catch (problem) {
+      const message = problem.name === 'NotAllowedError' ? 'Passkey unlock canceled.' : problem.message;
+      if (connectDialog.open) reportConnectError(message);
+      else live(message);
+    }
   }
 
   function reconnectHint(session) {
@@ -22787,7 +23167,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // Nothing is typed until you tap the pill that appears at an SSH prompt.
   const vaultKey = 'tty-vault';
   const passwordPrompt = /(?:\S+@\S+'s password|\(\S+@\S+\) Password|^Password|Enter passphrase for key '[^']+'): *$/;
-  const toBase64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  function toBase64(bytes) {
+    const view = new Uint8Array(bytes);
+    let value = '';
+    for (let start = 0; start < view.length; start += 8192) value += String.fromCharCode(...view.subarray(start, start + 8192));
+    return btoa(value);
+  }
   const fromBase64 = text => Uint8Array.from(atob(text), character => character.charCodeAt(0));
   const randomBytes = size => crypto.getRandomValues(new Uint8Array(size));
 
@@ -22830,14 +23215,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const prf = credential.getClientExtensionResults().prf;
     if (prf?.enabled === false) throw new Error('This device’s passkeys can’t encrypt data.');
     const vault = {id: toBase64(credential.rawId), salt: toBase64(salt), entries: {}};
-    writeVault(vault);
     return {vault, secret: prf?.results?.first || null};
   }
 
-  async function vaultCipher(secret) {
+  async function vaultCipher(secret, purpose = 'tty ssh password v1') {
     const material = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey(
-      {name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('tty ssh password v1')},
+      {name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode(purpose)},
       material, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
   }
 
@@ -22884,6 +23268,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function checkPasswordPrompt(session) {
     const pill = session.passwordPill;
     if (!pill) return;
+    if (session.quickPane) {
+      pill.hidden = true;
+      return;
+    }
     const buffer = session.term.buffer.active;
     const line = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) || '';
     const prompting = session.state === 'online' && passwordPrompt.test(line.trimStart());
@@ -23204,6 +23592,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   addEventListener('pageshow', probeLinks);
 
   function endSocket(session) {
+    session.cancelQuick?.();
     desktop.disconnect(session);
     const socket = session.socket;
     if (!session.ended && session.resume && socket?.readyState === WebSocket.OPEN) {
@@ -23246,10 +23635,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     endpoint.disabled = username.disabled = busy;
     connectScan.disabled = busy;
     recentToggle.disabled = busy;
+    $('quick-opt-in').hidden = !window.PublicKeyCredential || !crypto.subtle;
+    $('quick-remember').disabled = busy;
+    $('quick-password-step').hidden = !intake?.passwordChallenge;
     connectButton.disabled = busy || !(destination || key) || !sshUser.test(username.value.trim());
+    connectButton.hidden = Boolean(intake?.passwordChallenge);
     connectButton.setAttribute('aria-busy', String(busy));
     $('spinner').hidden = !busy;
     $('connect-text').textContent = busy ? 'Connecting' : 'Connect';
+    updateQuickButtons();
   }
 
   function reportConnectError(message) {
@@ -23765,6 +24159,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     connectAnchor = null;
     toggleRecents(false);
     endpoint.value = '';
+    $('quick-remember').checked = false;
+    $('quick-password').value = '';
     username.value = reuse?.user || active?.user || lastUser;
     if (reuse?.host) prefillRecent(reuse);
     reportConnectError('');
@@ -23778,6 +24174,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const session = view.pending;
     if (!session) return;
     view.pending = null;
+    view.passwordChallenge = null;
+    view.password = null;
+    $('quick-password').value = '';
     if (view.reuse) {
       endSocket(session);
       updateStatus();
@@ -23792,6 +24191,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     intake.resolving?.abort();
     if (!connected) undoAttempt(intake);
     intake = null;
+    $('quick-password').value = '';
     toggleRecents(false);
     endpoint.value = '';
     renderForm();
@@ -23799,8 +24199,36 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (connected && !mobile.matches) active?.term.focus();
   }
 
+  async function submitQuickPassword() {
+    const view = intake;
+    const socket = view?.pending?.socket;
+    const field = $('quick-password'), button = $('quick-sign-in');
+    const password = field.value;
+    if (!view?.passwordChallenge || !socket || button.disabled || !password) return;
+    if (encoder.encode(password).length > 1024 || /[\r\n\0]/.test(password)) {
+      reportConnectError('Enter a valid SSH password.');
+      return;
+    }
+    field.value = '';
+    button.disabled = field.disabled = true;
+    reportConnectError('');
+    try {
+      const state = await unlockQuickWorkspace(true);
+      if (state !== quickWorkspace || intake !== view || view.pending?.socket !== socket) return;
+      view.password = password;
+      socket.send(JSON.stringify({type:'ssh-password', challenge:view.passwordChallenge, password}));
+    } catch (problem) {
+      if (intake === view) reportConnectError(problem.name === 'NotAllowedError' ? 'Passkey unlock canceled.' : problem.message);
+    } finally {
+      field.disabled = false;
+      button.disabled = Boolean(intake?.password);
+    }
+  }
+
   function startConnect(destination, user) {
     const view = intake;
+    view.saveQuick = $('quick-remember').checked;
+    $('quick-sign-in').disabled = false;
     const session = view.reuse || addSession(user, destination.host, view.placement);
     const recentLink = terminalLink(destination.host, destination.token);
     view.pending = session;
@@ -23839,7 +24267,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const {cols, rows} = session.term;
       const fork = view.fork || view.reuse?.forkFrom;
       const attach = view.reuse?.qtty ? {attach: view.reuse.qtty} : fork ? {fork} : {};
-      socket.send(JSON.stringify({type: 'hello', v: 1, user, cols, rows, resume: true, ...attach}));
+      socket.send(JSON.stringify({type: 'hello', v: 1, user, cols, rows, resume: true, ...attach,
+        ...(view.saveQuick ? {auth:'password'} : {})}));
     };
     socket.onmessage = ({data}) => {
       if (session.socket !== socket) return;
@@ -23850,7 +24279,22 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       let message;
       try { message = JSON.parse(data); } catch (_) { return; }
-      if (message?.type === 'ready' && message.v === 1 && session.state === 'connecting') {
+      if (message?.type === 'ssh-password' && view.saveQuick && session.state === 'connecting') {
+        if (view.passwordChallenge || !quickHostKey.test(message.hostKey) || !quickChallenge.test(message.challenge)) {
+          failed('The host did not supply a verified SSH authentication request.'); return;
+        }
+        view.passwordChallenge = message.challenge;
+        view.hostKey = message.hostKey;
+        $('quick-host-key').textContent = 'Verified SSH host key ' + message.hostKey;
+        clearTimeout(session.timer);
+        session.timer = setTimeout(() => failed('SSH authentication timed out.'), 90000);
+        renderForm();
+        if (!mobile.matches) $('quick-password').focus();
+      } else if (message?.type === 'ready' && message.v === 1 && session.state === 'connecting') {
+        if (view.saveQuick && (message.auth !== 'password' || message.hostKey !== view.hostKey || !view.password ||
+            !quickWorkspace || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume))) {
+          failed('Update the tray for passkey reconnect, or connect without saving.'); return;
+        }
         clearTimeout(session.timer);
         view.pending = null;
         if (!view.reuse) {
@@ -23865,7 +24309,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         changeSessionLabel(session, user, destination.host);
         lastUser = user;
         try { localStorage.setItem('tty-last-user', user); } catch (_) {}
-        rememberRecent(recentLink, user);
+        if (view.saveQuick) {
+          rememberQuickLogin(session, recentLink, user, message.hostKey, view.password);
+          view.password = null;
+        } else rememberRecent(recentLink, user);
         updateStatus();
         live('Session ' + session.id + ' connected.');
         fitTerminal();
@@ -24137,6 +24584,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (intake?.passwordChallenge) {
+      await submitQuickPassword();
+      return;
+    }
     if (!intake || connectButton.disabled) return;
     stopConnectScan();
     let {destination, key} = connectionInput();
@@ -24164,6 +24615,31 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       renderForm();
     }
     if (destination && sshUser.test(user)) startConnect(destination, user);
+  });
+  $('quick-sign-in').addEventListener('click', submitQuickPassword);
+  $('quick-password').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    submitQuickPassword();
+  });
+  $('unlock-workspace').addEventListener('click', launchQuickWorkspace);
+  $('reset-workspace').addEventListener('click', resetQuickWorkspace);
+  $('stats-workspace').addEventListener('click', () => {
+    showStats(false);
+    if (quickWorkspace) lockQuickWorkspace();
+    else launchQuickWorkspace();
+  });
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, event => {
+    if (event.isTrusted && quickWorkspace) resetQuickIdle();
+  }, true);
+  document.addEventListener('visibilitychange', () => {
+    if (quickWorkspace && !document.hidden && Date.now() - quickLastActivity >= 10 * 60 * 1000) lockQuickWorkspace();
+  });
+  addEventListener('pagehide', () => { if (quickWorkspace) lockQuickWorkspace(); });
+  addEventListener('storage', event => {
+    if (event.key !== quickStorageKey) return;
+    if (quickWorkspace && event.newValue !== quickWorkspace.raw) lockQuickWorkspace(false);
+    updateQuickButtons();
   });
 
   addEventListener('resize', updateViewport);
