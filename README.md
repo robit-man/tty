@@ -32,6 +32,12 @@ Fresh production Chromium and iPhone-emulated WebKit profiles used a raw Relay k
 
 The hosted relay transferred 64 MiB in each direction three times over one authenticated SSH connection. SHA-256 checks matched on every transfer. On that path downloads measured 38.8–39.4 Mbps and uploads measured 38.2–39.0 Mbps. The previous Worker closed the same download at 15.96 MiB. The Noise record format and connection admission still apply.
 
+## Remote desktop
+
+On a Linux host with X11 and tray v2.6.0 or later, enable desktop access from the host session with `tty-desktop enable`. Sign in to SSH in TTY, then use the monitor icon in the terminal header. Choose the whole desktop or an individual window. Turn on **Control** for mouse and keyboard input. On a phone, tap or drag directly on the window, use two fingers to scroll, and open **Keyboard** for text entry. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop-on-linux)
+
+The desktop uses the terminal’s authenticated relay connection to negotiate a temporary Cloudflare Quick Tunnel when the host can start one. TTY keeps using the relay when the upgrade is unavailable and can return to it if the faster path drops. The desktop channel is encrypted end to end on either path and adapts its frame resolution and JPEG quality to delivery speed.
+
 ## File explorer
 
 After signing in with tray v2.5.0 or later, select the terminal pane’s folder icon. The explorer opens in the qtty or shell-reported working directory, with the SSH home directory as the fallback. It uses the signed-in account’s OpenSSH SFTP access.
