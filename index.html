@@ -850,9 +850,9 @@ dialog::backdrop { background: transparent; }
 .files-panel { inline-size: min(100%, 640px); min-block-size: 0; gap: 5px; }
 .files-header, .files-controls { display: flex; align-items: center; gap: 10px; }
 .files-header h1 { flex: 1; margin: 0; font-size: 1rem; }
-.files-panel button, .files-panel button:hover:not(:disabled) { padding: 0; border: 0; background: none; }
-.files-panel button:hover:not(:disabled) { text-decoration: underline; }
-.files-panel .modal-button { block-size: auto; min-block-size: 0; }
+.files-panel button:not(.modal-button),
+.files-panel button:not(.modal-button):hover:not(:disabled) { padding: 0; border: 0; background: none; }
+.files-panel button:not(.modal-button):hover:not(:disabled) { text-decoration: underline; }
 #files-path, #files-status { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: .8125rem; }
 #files-list { overflow: auto; max-block-size: 55dvh; overscroll-behavior: contain; }
 .file-row {
@@ -877,7 +877,11 @@ dialog::backdrop { background: transparent; }
   display: flex;
 }
 .file-size { color: var(--muted); white-space: nowrap; font-size: .75rem; }
-#files-menu { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: 21px; }
+#files-menu { display: flex; flex-flow: row wrap; gap: 4px; margin-inline-start: 21px; }
+#files-menu .modal-button { inline-size: auto; }
+@media (max-width: 350px) {
+  #files-menu { margin-inline-start: 0; }
+}
 #files-detail-body { max-block-size: 56dvh; overflow: auto; overflow-wrap: anywhere; }
 #files-detail-body p { margin: 0 0 8px; }
 #files-detail-body pre { white-space: pre-wrap; margin: 0; }
