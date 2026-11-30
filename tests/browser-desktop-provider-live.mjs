@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+
+const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
+const fixture = new URL((await readFile(process.env.TTY_TEST_RELAY_LINK_FILE, 'utf8')).trim());
+const key = Buffer.from(fixture.hash.split('.')[2], 'base64url').toString('hex');
+const backend = process.env.TTY_DESKTOP_PROVIDER || 'VNC';
+const engine = process.env.TTY_WEBKIT ? webkit : chromium;
+const mobile = process.env.TTY_TEST_MOBILE === '1';
+const browser = await engine.launch({
+  executablePath: process.env.TTY_WEBKIT || process.env.TTY_CHROMIUM,
+  ...(engine === chromium ? {args:['--no-sandbox', '--disable-quic']} : {})
+});
+
+try {
+  const page = await browser.newPage(mobile ? devices['iPhone 15'] : {});
+  if (process.env.TTY_STAGE) {
+    await page.route(site, route => route.fulfill({path:process.env.TTY_STAGE, contentType:'text/html'}));
+  }
+  const target = process.env.TTY_TEST_DIRECT === '1' ? 'Cloudflare Tunnel' : 'TTY Relay';
+  if (target === 'TTY Relay') await page.routeWebSocket('wss://*.trycloudflare.com/ws/desktop', socket => socket.close());
+  page.on('pageerror', error => console.error('Browser error:', error.message));
+  await page.goto(site);
+  await page.locator('#endpoint').fill(key);
+  await page.locator('#username').fill('roko');
+  await page.locator('#connect').click();
+  await page.getByText('TTY_RELAY_SSH_READY', {exact:true}).waitFor();
+  await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
+  const status = page.locator('#desktop-status');
+  const canvas = page.locator('#desktop-screen');
+  const control = page.locator('#desktop-control');
+  await page.waitForFunction(([transport, provider]) => {
+    const value = document.querySelector('#desktop-status').textContent;
+    return value.startsWith(transport) && value.includes(provider);
+  }, [target, backend], {timeout:60000}).catch(async error => {
+    throw new Error('Desktop provider did not paint: ' + await status.textContent(), {cause:error});
+  });
+  const pixel = await canvas.evaluate(el => [...el.getContext('2d').getImageData(90, 84, 1, 1).data]);
+  assert(pixel[2] > 200 && pixel[0] < 70, 'The provider did not render the blue app: ' + pixel);
+  const filename = process.env.TTY_DESKTOP_EVENTS;
+  const contents = () => readFile(filename, 'utf8').catch(() => '');
+  const position = await canvas.evaluate(el => ({
+    x:Math.round(90 * el.getBoundingClientRect().width / el.width),
+    y:Math.round(84 * el.getBoundingClientRect().height / el.height)
+  }));
+  let offset = (await contents()).length;
+  if (mobile) await canvas.tap({position});
+  else await canvas.click({position});
+  await page.waitForTimeout(200);
+  assert.equal((await contents()).slice(offset), '');
+  await control.click();
+  if (mobile) {
+    await canvas.tap({position});
+    await page.locator('#desktop-keyboard').click();
+    await page.keyboard.insertText('m');
+  } else {
+    await canvas.click({position});
+    await page.keyboard.press('KeyM');
+  }
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await contents()).slice(offset).includes('blue key m')) break;
+    await page.waitForTimeout(100);
+  }
+  const observed = (await contents()).slice(offset);
+  assert.match(observed, /blue button 1/);
+  assert.match(observed, /blue key m/);
+  await page.getByRole('button', {name:'Close desktop'}).click();
+  await page.locator('#desktop-dialog').waitFor({state:'hidden'});
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.insertText('TTY-PTY-OK');
+  await page.getByText('TTY-PTY-OK',{exact:true}).waitFor();
+  console.log('PASS', engine.name(), backend, target, 'screen pixels, View mode, mouse or touch, keyboard, and SSH');
+} finally {
+  await browser.close();
+}

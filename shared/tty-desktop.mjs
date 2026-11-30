@@ -9,6 +9,7 @@ export function createTTYDesktop(TerminalSocket) {
   const keyboard = $('desktop-keyboard');
   const field = $('desktop-keyboard-field');
   const status = $('desktop-status');
+  const setup = $('desktop-setup');
   const profiles = [[640, 42], [960, 55], [1280, 65], [1920, 76], [2560, 86]];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const maxFrame = 4 * 1024 * 1024;
@@ -16,7 +17,6 @@ export function createTTYDesktop(TerminalSocket) {
   const fingers = new Map();
   let rightClick = false;
   let buttons = 0;
-  let lastPoint = null;
 
   function send(peer, message) {
     if (peer?.socket?.readyState === WebSocket.OPEN) peer.socket.send(JSON.stringify(message));
@@ -26,6 +26,7 @@ export function createTTYDesktop(TerminalSocket) {
     if (!peer) return;
     clearTimeout(peer.timer);
     clearTimeout(peer.deadline);
+    peer.guacamole?.disconnect();
     peer.socket.onclose = null;
     peer.socket.close();
   }
@@ -40,7 +41,6 @@ export function createTTYDesktop(TerminalSocket) {
     view = null;
     fingers.clear();
     buttons = 0;
-    lastPoint = null;
     rightClick = false;
     right.setAttribute('aria-pressed', 'false');
     field.value = '';
@@ -66,6 +66,7 @@ export function createTTYDesktop(TerminalSocket) {
 
   function selectSource(peer) {
     if (!peer?.ready || !sources.value) return;
+    if (peer.guacamole) return;
     canvas.hidden = true;
     clearTimeout(peer.timer);
     peer.painted = false;
@@ -147,6 +148,44 @@ export function createTTYDesktop(TerminalSocket) {
     }
   }
 
+  function openGuacamole(peer) {
+    const guac = window.Guacamole;
+    const tunnel = new guac.Tunnel();
+    const parser = new guac.Parser();
+    const decoder = new TextDecoder();
+    tunnel.connect = () => tunnel.setState(guac.Tunnel.State.OPEN);
+    tunnel.disconnect = () => tunnel.setState(guac.Tunnel.State.CLOSED);
+    tunnel.sendMessage = (...parts) => send(peer, {type:'desktop-guac', parts:parts.map(String)});
+    parser.oninstruction = (opcode, args) => tunnel.oninstruction(opcode, args);
+    peer.readGuacamole = data => parser.receive(decoder.decode(data, {stream:true}));
+    const client = peer.guacamole = new guac.Client(tunnel);
+    const display = client.getDisplay();
+    let paint = 0;
+    client.onsync = () => {
+      if (paint) return;
+      paint = requestAnimationFrame(() => {
+        paint = 0;
+        display.flush(() => {
+          if (view?.peer !== peer || display.getWidth() < 1 || display.getHeight() < 1) return;
+          clearTimeout(peer.deadline);
+          const picture = display.flatten();
+          if (canvas.width !== picture.width || canvas.height !== picture.height) {
+            canvas.width = picture.width;
+            canvas.height = picture.height;
+          }
+          context.drawImage(picture, 0, 0);
+          peer.painted = true;
+          canvas.hidden = false;
+          status.textContent = (peer.direct ? 'Cloudflare Tunnel' : 'TTY Relay') + ' · ' +
+            peer.backend.toUpperCase() + ' · ' + picture.width + ' × ' + picture.height;
+        });
+      });
+    };
+    client.onerror = () => channelLost(peer);
+    client.connect();
+    peer.deadline = setTimeout(() => channelLost(peer), 25000);
+  }
+
   function channelLost(peer) {
     if (!view) return;
     closePeer(peer);
@@ -174,7 +213,8 @@ export function createTTYDesktop(TerminalSocket) {
   async function receive(peer, data) {
     if (view?.peer !== peer && view?.candidate !== peer) return;
     if (data instanceof ArrayBuffer) {
-      await pixels(peer, data);
+      if (peer.readGuacamole) peer.readGuacamole(data);
+      else await pixels(peer, data);
       return;
     }
     let reply;
@@ -189,11 +229,13 @@ export function createTTYDesktop(TerminalSocket) {
       }
       peer.ready = true;
       peer.hostCursor = reply.cursor === true;
+      peer.backend = reply.backend;
       sourceOptions(peer, reply.sources);
       control.disabled = reply.control !== true;
       allowInput(false);
       status.textContent = 'Loading desktop…';
-      selectSource(peer);
+      if (peer.backend === 'rdp' || peer.backend === 'vnc') openGuacamole(peer);
+      else selectSource(peer);
       if (!peer.direct && !view.requestedUpgrade && view.session.resume.host.startsWith('relay.')) {
         view.requestedUpgrade = true;
         send({socket:view.session.socket}, {type:'desktop-upgrade'});
@@ -220,7 +262,10 @@ export function createTTYDesktop(TerminalSocket) {
       requestFrame(peer, 400);
     } else if (reply.type === 'desktop-error' || reply.type === 'error') {
       peer.problem = true;
-      if (view.peer === peer) status.textContent = reply.message;
+      if (view.peer === peer) {
+        status.textContent = reply.message;
+        setup.hidden = !/sharing is off|enroll|guacd/.test(reply.message || '');
+      }
       channelLost(peer);
     } else if (reply.type === 'desktop-input-error') {
       status.textContent = reply.message;
@@ -232,14 +277,22 @@ export function createTTYDesktop(TerminalSocket) {
     const peer = {socket, direct, ready:false, level:direct ? 3 : 2, avg:130, fast:0};
     socket.onmessage = ({data}) => receive(peer, data);
     socket.onclose = () => channelLost(peer);
-    peer.deadline = setTimeout(() => channelLost(peer), direct ? 3500 : 10000);
+    peer.deadline = setTimeout(() => channelLost(peer), direct ? 5500 : 17000);
+    socket.onopen = () => {
+      clearTimeout(peer.deadline);
+      peer.deadline = setTimeout(() => channelLost(peer), 25000);
+    };
     return peer;
   }
 
   function fallback() {
     const resume = view.session.resume;
     const peer = view.peer = connect(resume.host, resume.key);
-    peer.socket.onopen = () => send(peer, {type:'desktop', v:1, session:resume.id, resume:resume.secret});
+    const ready = peer.socket.onopen;
+    peer.socket.onopen = () => {
+      ready();
+      send(peer, {type:'desktop', v:1, session:resume.id, resume:resume.secret});
+    };
   }
 
   function direct(offer) {
@@ -263,6 +316,7 @@ export function createTTYDesktop(TerminalSocket) {
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
     control.setAttribute('aria-pressed', 'false');
     control.textContent = 'Control';
+    setup.hidden = true;
     status.textContent = 'Opening desktop…';
     dialog.showModal();
     fitViewport();
@@ -281,9 +335,17 @@ export function createTTYDesktop(TerminalSocket) {
     const rect = canvas.getBoundingClientRect();
     const clamp = value => Math.max(0, Math.min(1, value));
     const position = {x:clamp((event.clientX - rect.left) / rect.width), y:clamp((event.clientY - rect.top) / rect.height)};
-    lastPoint = position;
     buttons = nextButtons;
-    send(view.peer, {type:'desktop-pointer', ...position, buttons, wheel});
+    const client = view.peer.guacamole;
+    if (client) {
+      const state = {x:Math.round(position.x * (canvas.width - 1)), y:Math.round(position.y * (canvas.height - 1)),
+        left:!!(buttons & 1), middle:!!(buttons & 4), right:!!(buttons & 2),
+        up:wheel < 0, down:wheel > 0};
+      client.sendMouseState(state);
+      if (wheel) client.sendMouseState({...state, up:false, down:false});
+    } else {
+      send(view.peer, {type:'desktop-pointer', ...position, buttons, wheel});
+    }
   }
 
   canvas.addEventListener('pointerdown', event => {
@@ -327,15 +389,23 @@ export function createTTYDesktop(TerminalSocket) {
   }, {passive:false});
 
   function key(event) {
-    if (!view?.control || !event.code) return;
+    if (!view?.control || !event.code || view.peer.guacamole) return;
     event.preventDefault();
     send(view.peer, {type:'desktop-key', code:event.code, down:event.type === 'keydown'});
   }
   canvas.addEventListener('keydown', key);
   canvas.addEventListener('keyup', key);
+  const guacKeyboard = new window.Guacamole.Keyboard(canvas);
+  guacKeyboard.onkeydown = keysym => {
+    if (!view?.control || !view.peer.guacamole) return true;
+    view.peer.guacamole.sendKeyEvent(1, keysym);
+    return false;
+  };
+  guacKeyboard.onkeyup = keysym => {
+    if (view?.control) view.peer.guacamole?.sendKeyEvent(0, keysym);
+  };
   function releaseInput() {
     if (!view?.control) return;
-    if (lastPoint && buttons) send(view.peer, {type:'desktop-pointer', ...lastPoint, buttons:0, wheel:0});
     buttons = 0;
     fingers.clear();
     send(view.peer, {type:'desktop-release'});
@@ -346,14 +416,30 @@ export function createTTYDesktop(TerminalSocket) {
   field.addEventListener('input', event => {
     if (!view?.control || event.isComposing) return;
     if (field.value) {
-      for (const part of field.value.match(/[\s\S]{1,256}/gu) || []) send(view.peer, {type:'desktop-text', text:part});
+      if (view.peer.guacamole) {
+        for (const character of Array.from(field.value).slice(0, 512)) {
+          const code = character.codePointAt(0);
+          const keysym = code < 256 ? code : code | 0x01000000;
+          view.peer.guacamole.sendKeyEvent(1, keysym);
+          view.peer.guacamole.sendKeyEvent(0, keysym);
+        }
+      } else {
+        for (const part of field.value.match(/[\s\S]{1,256}/gu) || []) send(view.peer, {type:'desktop-text', text:part});
+      }
     }
     field.value = '';
   });
   field.addEventListener('keydown', event => {
     if (view?.control && !event.isComposing && ['Enter', 'Backspace', 'Tab', 'Escape'].includes(event.code)) {
-      key(event);
-      send(view.peer, {type:'desktop-key', code:event.code, down:false});
+      if (view.peer.guacamole) {
+        event.preventDefault();
+        const keysym = {Enter:0xff0d, Backspace:0xff08, Tab:0xff09, Escape:0xff1b}[event.code];
+        view.peer.guacamole.sendKeyEvent(1, keysym);
+        view.peer.guacamole.sendKeyEvent(0, keysym);
+      } else {
+        key(event);
+        send(view.peer, {type:'desktop-key', code:event.code, down:false});
+      }
     }
   });
 

@@ -3,6 +3,17 @@ import { readFile, writeFile } from 'node:fs/promises';
 const index = new URL('../index.html', import.meta.url);
 const existing = await readFile(index, 'utf8');
 let rendered = existing;
+{
+  const vendor = new URL('../shared/vendor/', import.meta.url);
+  const parts = await Promise.all(['guacamole-LICENSE', 'guacamole-NOTICE', 'guacamole-1.6.0.js']
+    .map(file => readFile(new URL(file, vendor), 'utf8')));
+  const marker = '<script id="tty-desktop-guacamole">';
+  const first = rendered.indexOf(marker);
+  const last = rendered.indexOf('</script>', first);
+  const source = '\n/*\n' + parts.slice(0, 2).join('\n') + '\n*/\n' + parts[2] + '\n';
+  if (first < 0 || last < 0 || source.includes('</script')) throw new Error('Invalid standalone Guacamole script');
+  rendered = rendered.slice(0, first + marker.length) + source + rendered.slice(last);
+}
 for (const [name, install] of [
   ['tty-share', 'window.TTYShare = createTTYShare(window.TTYShareVendor.connect, location);'],
   ['tty-desktop', 'window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);']
