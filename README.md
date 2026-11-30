@@ -14,15 +14,15 @@ To use a camera, choose **Show QR** in tray v2.3.0 or later, then **Scan QR** ne
 
 The terminal reconnects to the same PTY after a browser network interruption. Pressing Enter to reconnect from a disconnected pane, or choosing a saved Relay session in Recents, fills in the raw Relay key. A stopped host becomes reachable with the same key when you start Relay terminal again. **Cycle Relay address** issues a new key and link. Treat the key and link like passwords and share them through a trusted channel. An older tray’s **Copy endpoint** returns the public address. TTY can reuse a saved credential for that address through Recents.
 
-### Passkey workspace
+### Saved workspaces
 
-On a trusted browser, select **Remember this SSH login with a passkey** in Connect. Enter the SSH password after TTY shows the verified host fingerprint. TTY saves the login after OpenSSH accepts it. This option requires tray v2.8.0 or newer and a passkey that supports WebAuthn PRF user verification.
+On a trusted browser, select **Remember this SSH login** in Connect. Enter the SSH password after TTY shows the verified host fingerprint, then choose **Create passkey** and **Confirm passkey**. TTY saves the login after OpenSSH accepts it. Saved workspaces require tray v2.8.0 or newer.
 
-If the selected credential provider cannot supply a workspace encryption key, choose another provider during enrollment or select **Sign in without saving**. Unlocking an existing saved workspace requires the passkey that created it and a browser and credential provider that return its PRF output.
+Passkey encryption requires WebAuthn PRF from both the browser and the selected credential provider. When setting up a workspace, you can choose **Use a workspace passphrase** and create a separate passphrase of at least 15 characters. The browser derives the encryption key locally with PBKDF2-SHA-256 and a random salt. **Sign in without saving** is always available during setup.
 
-On return, choose **Unlock and reconnect** to restore opted-in tabs, splits, and the active pane. TTY resumes live terminal sessions and signs back into expired sessions, rejoining the recorded `qtty` session when available. A saved login is bound to its Relay or tunnel destination, SSH username, and verified SSH host key. The browser encrypts the workspace, saved passwords, Relay keys, and resume tokens locally.
+On return, choose **Unlock and reconnect** and verify the enrolled passkey or enter the workspace passphrase. TTY restores opted-in tabs, splits, and the active pane. It resumes live terminal sessions and signs back into expired sessions, rejoining the recorded `qtty` session when available. A saved login is bound to its Relay or tunnel destination, SSH username, and verified SSH host key. The browser encrypts the workspace, saved passwords, Relay keys, and resume tokens locally.
 
-Use **Lock Workspace** in Connections to detach its panes and clear their terminal displays. The workspace also locks after ten minutes without input. Use the trash icon next to a saved login in Connections to forget it. If the passkey is unavailable, **Reset saved workspace** in Connections clears the encrypted record so you can enroll again. The standard Connect flow accepts manual SSH authentication.
+Use **Lock Workspace** in Connections to detach its panes and clear their terminal displays. The workspace also locks after ten minutes without input. Use the trash icon next to a saved login in Connections to forget it. If you lose access to the enrolled passkey or forget the workspace passphrase, **Reset saved workspace** in Connections clears the encrypted record so you can enroll again. The standard Connect flow accepts manual SSH authentication.
 
 Relay mode is included in tray v2.1.0 and later. **Copy Relay key** requires v2.2.0 or later. [Download the tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest) for Linux, macOS, or Windows.
 

@@ -467,7 +467,7 @@ dialog::backdrop { background: transparent; }
 #connect-scan { white-space: nowrap; }
 #connect-scan-status { margin: 0; color: var(--muted); font-size: .8125rem; }
 #quick-opt-in { display: flex; align-items: center; gap: 5px; font-size: .8125rem; }
-#quick-password-step { display: grid; gap: var(--gap); }
+#quick-password-step, #quick-passphrase-fields { display: grid; gap: var(--gap); }
 .quick-hint { margin: 0; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
 .modal-panel {
   display: grid;
@@ -1106,6 +1106,8 @@ dialog::backdrop { background: transparent; }
 <dialog id="connect-dialog" aria-label="Connect to SSH">
   <form id="connect-form" class="modal-panel" tabindex="-1" autofocus novalidate>
     <button id="unlock-workspace" class="modal-button" type="button" hidden>Unlock and reconnect</button>
+    <input id="unlock-passphrase" class="field" type="password" autocomplete="off"
+        placeholder="Workspace passphrase" aria-label="Workspace passphrase" maxlength="256" hidden>
     <div id="recents">
       <button id="recents-toggle" class="modal-button" type="button" aria-controls="recent-list"
           aria-expanded="false">Recents</button>
@@ -1126,12 +1128,19 @@ dialog::backdrop { background: transparent; }
     <input id="username" class="field" type="text" placeholder="SSH username"
         aria-label="SSH username" autocomplete="off" autocorrect="off"
         autocapitalize="off" spellcheck="false" enterkeyhint="go" maxlength="64" required>
-    <label id="quick-opt-in"><input id="quick-remember" type="checkbox"> Remember this SSH login with a passkey</label>
+    <label id="quick-opt-in"><input id="quick-remember" type="checkbox"> Remember this SSH login</label>
     <div id="quick-password-step" hidden>
       <p id="quick-host-key" class="quick-hint"></p>
       <input id="quick-password" class="field" type="password" autocomplete="current-password"
           placeholder="SSH password" aria-label="SSH password" maxlength="1024">
+      <div id="quick-passphrase-fields" hidden>
+        <input id="quick-passphrase" class="field" type="password" autocomplete="off"
+            placeholder="Workspace passphrase" aria-label="Workspace passphrase" maxlength="256">
+        <input id="quick-passphrase-confirm" class="field" type="password" autocomplete="off"
+            placeholder="Confirm workspace passphrase" aria-label="Confirm workspace passphrase" maxlength="256" hidden>
+      </div>
       <button id="quick-sign-in" class="modal-button primary" type="button">Sign in and save</button>
+      <button id="quick-switch-key" class="modal-button" type="button" hidden>Use a workspace passphrase</button>
       <button id="quick-sign-in-once" class="modal-button" type="button">Sign in without saving</button>
     </div>
     <p id="connect-error" role="alert" hidden></p>
@@ -22238,7 +22247,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const raw = localStorage.getItem(quickStorageKey);
       if (!raw) return null;
       const value = JSON.parse(raw);
-      return value?.version === 1 && ['id', 'salt', 'iv', 'data'].every(key => typeof value[key] === 'string')
+      return (value?.version === 2 || (value?.version === 1 && typeof value.id === 'string')) &&
+        ['salt', 'iv', 'data'].every(key => typeof value[key] === 'string')
         ? {raw, value} : null;
     } catch (_) { return null; }
   }
@@ -22248,6 +22258,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const available = Boolean(stored?.count);
     $('unlock-workspace').hidden = !available;
     $('unlock-workspace').disabled = Boolean(quickUnlock || intake?.pending || intake?.resolving);
+    $('unlock-passphrase').hidden = !available || stored.version !== 2 || !intake?.askUnlockPassphrase;
+    $('unlock-passphrase').disabled = $('unlock-workspace').disabled;
     $('stats-workspace').hidden = !available && !quickWorkspace;
     $('stats-workspace').disabled = Boolean(quickUnlock);
     $('stats-workspace').textContent = quickWorkspace ? 'Lock Workspace' : 'Unlock and reconnect';
@@ -22255,35 +22267,58 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('reset-workspace').disabled = Boolean(quickUnlock);
   }
 
-  function unlockQuickWorkspace(create = false) {
+  async function quickPassphraseKey(passphrase, vault) {
+    // Version 2 workspaces use PBKDF2-SHA-256 with this fixed work factor.
+    const material = await crypto.subtle.importKey('raw', encoder.encode(passphrase),
+      'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({
+      name:'PBKDF2', hash:'SHA-256', salt:fromBase64(vault.salt), iterations:600000
+    }, material, {name:'AES-GCM', length:256}, false, ['encrypt', 'decrypt']);
+  }
+
+  function unlockQuickWorkspace({enrollment, passphrase, challenge} = {}) {
     if (quickWorkspace) return Promise.resolve(quickWorkspace);
     if (quickUnlock) return quickUnlock;
     const epoch = quickEpoch;
     const stored = storedQuickWorkspace();
     quickUnlock = (async () => {
-      if (!stored && !create) throw new Error('There is no saved workspace.');
-      const {vault, secret} = stored ? {vault:stored.value, secret:null} : await createVault();
-      const key = await vaultCipher(secret || await passkeySecret(vault), quickPurpose);
+      const {version, id, salt} = stored?.value || enrollment || {};
+      if (!version) throw new Error('There is no saved workspace.');
+      const vault = version === 1 ? {version, id, salt} : {version, salt};
+      if (version === 2 && !passphrase) throw new Error('Enter your workspace passphrase.');
+      const key = version === 2 ? await quickPassphraseKey(passphrase, vault)
+        : await vaultCipher(await passkeySecret(vault), quickPurpose);
       await quickWrite;
       const latest = storedQuickWorkspace();
+      if (Boolean(stored) !== Boolean(latest) || (latest &&
+          (latest.value.version !== version || latest.value.id !== id || latest.value.salt !== salt))) {
+        throw new Error('The saved workspace changed. Try again.');
+      }
       let data = {panes:[], profiles:[], layout:null, active:null};
       if (latest) {
-        if (latest.value.id !== vault.id || latest.value.salt !== vault.salt) throw new Error('The saved passkey changed. Try again.');
-        const clear = await crypto.subtle.decrypt({
-          name:'AES-GCM', iv:fromBase64(latest.value.iv), additionalData:encoder.encode(quickPurpose)
-        }, key, fromBase64(latest.value.data));
+        let clear;
+        try {
+          clear = await crypto.subtle.decrypt({
+            name:'AES-GCM', iv:fromBase64(latest.value.iv), additionalData:encoder.encode(quickPurpose)
+          }, key, fromBase64(latest.value.data));
+        } catch (_) {
+          throw new Error(version === 2 ? 'Could not unlock the workspace with that passphrase.'
+            : 'Could not unlock the workspace with that passkey.');
+        }
         data = JSON.parse(new TextDecoder().decode(clear));
         if (!Array.isArray(data.panes) || !Array.isArray(data.profiles)) throw new Error('The saved workspace is unreadable.');
       }
-      if (epoch !== quickEpoch) throw new Error('Workspace locked.');
-      quickWorkspace = {key, vault:{id:vault.id, salt:vault.salt}, raw:latest?.raw ?? null, data, loaded:!latest};
+      if (epoch !== quickEpoch || (challenge && challenge !== intake?.passwordChallenge)) {
+        throw new Error('Workspace locked.');
+      }
+      quickWorkspace = {key, vault, raw:latest?.raw ?? null, data, loaded:!latest};
       resetQuickIdle();
       return quickWorkspace;
     })().finally(() => {
       quickUnlock = null;
-      updateQuickButtons();
+      renderForm();
     });
-    updateQuickButtons();
+    renderForm();
     return quickUnlock;
   }
 
@@ -22321,7 +22356,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         name:'AES-GCM', iv, additionalData:encoder.encode(quickPurpose)
       }, state.key, encoder.encode(JSON.stringify(data)));
       if (localStorage.getItem(quickStorageKey) !== state.raw) throw new Error('Saved workspace changed in another tab.');
-      const raw = JSON.stringify({version:1, ...state.vault, count:panes.length, iv:toBase64(iv), data:toBase64(sealed)});
+      const raw = JSON.stringify({...state.vault, count:panes.length, iv:toBase64(iv), data:toBase64(sealed)});
       localStorage.setItem(quickStorageKey, raw);
       state.raw = raw;
       updateQuickButtons();
@@ -22511,8 +22546,23 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   async function launchQuickWorkspace() {
     if (quickUnlock || intake?.pending || intake?.resolving) return;
+    const field = $('unlock-passphrase');
+    let passphrase;
+    if (storedQuickWorkspace()?.value.version === 2 && !quickWorkspace) {
+      if (!intake) openConnect(null, false);
+      if (!intake) return;
+      if (!intake.askUnlockPassphrase || !field.value) {
+        intake.askUnlockPassphrase = true;
+        updateQuickButtons();
+        field.focus();
+        return;
+      }
+      passphrase = field.value;
+      field.value = '';
+    }
     try {
-      const state = await unlockQuickWorkspace();
+      const state = await unlockQuickWorkspace({passphrase});
+      passphrase = undefined;
       if (state !== quickWorkspace) return;
       const profiles = new Map(state.data.profiles.filter(profile => profile && typeof profile.id === 'string' &&
         parseLink(profile.link) && sshUser.test(profile.user) && quickHostKey.test(profile.hostKey) &&
@@ -22565,9 +22615,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         }
       }));
     } catch (problem) {
-      const message = problem.name === 'NotAllowedError' ? 'Passkey unlock canceled.' : problem.message;
+      const message = quickKeyError(problem);
       if (connectDialog.open) reportConnectError(message);
       else live(message);
+      if (!field.hidden) field.focus();
     }
   }
 
@@ -23192,11 +23243,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   async function passkeySecret(vault) {
+    if (!window.PublicKeyCredential) throw new Error('This browser cannot use passkeys.');
     const id = fromBase64(vault.id);
     const input = {first:fromBase64(vault.salt)};
     const encodedId = vault.id.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
     const credential = await navigator.credentials.get({publicKey: {
-      challenge: randomBytes(32), userVerification: 'required', timeout: 60000,
+      rpId: location.hostname, challenge: randomBytes(32), userVerification: 'required', timeout: 60000,
       allowCredentials: [{type: 'public-key', id}],
       extensions: {prf: {eval:input, evalByCredential:{[encodedId]:input}}}
     }});
@@ -23208,16 +23260,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return secret;
   }
 
-  async function createVault() {
+  async function createVault(evaluate = true) {
     const salt = randomBytes(32);
     const credential = await navigator.credentials.create({publicKey: {
-      rp: {name: 'TTY'},
+      rp: {id: location.hostname, name: 'TTY'},
       user: {id: randomBytes(16), name: 'TTY saved passwords', displayName: 'TTY saved passwords'},
       challenge: randomBytes(32),
-      pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -257}],
+      pubKeyCredParams: [-7, -8, -257].map(alg => ({type:'public-key', alg})),
       authenticatorSelection: {residentKey: 'preferred', userVerification: 'required'},
+      attestation: 'none',
       timeout: 60000,
-      extensions: {prf: {eval: {first: salt}}}
+      extensions: {prf: evaluate ? {eval: {first: salt}} : {}}
     }});
     const prf = credential.getClientExtensionResults().prf;
     const vault = {id: toBase64(credential.rawId), salt: toBase64(salt), entries: {}};
@@ -23637,12 +23690,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function renderForm() {
-    const busy = Boolean(intake?.pending || intake?.resolving);
+    const busy = Boolean(intake?.pending || intake?.resolving || quickUnlock);
     const {destination, key} = connectionInput();
     endpoint.disabled = username.disabled = busy;
     connectScan.disabled = busy;
     recentToggle.disabled = busy;
-    $('quick-opt-in').hidden = !window.PublicKeyCredential || !crypto.subtle;
+    $('quick-opt-in').hidden = !window.isSecureContext || !crypto.subtle;
     $('quick-remember').disabled = busy;
     $('quick-password-step').hidden = !intake?.passwordChallenge;
     connectButton.disabled = busy || !(destination || key) || !sshUser.test(username.value.trim());
@@ -23650,7 +23703,35 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     connectButton.setAttribute('aria-busy', String(busy));
     $('spinner').hidden = !busy;
     $('connect-text').textContent = busy ? 'Connecting' : 'Connect';
+    renderQuickPassword();
     updateQuickButtons();
+  }
+
+  function usesWorkspacePassphrase(view) {
+    return view.quickMethod ? view.quickMethod === 'passphrase' : !window.PublicKeyCredential;
+  }
+
+  function renderQuickPassword() {
+    const view = intake;
+    if (!view?.passwordChallenge) return;
+    const stored = storedQuickWorkspace()?.value;
+    const choosing = !quickWorkspace && !stored;
+    const usePassphrase = choosing ? usesWorkspacePassphrase(view) : !quickWorkspace && stored?.version === 2;
+    const busy = Boolean(view.quickBusy || view.passwordSent);
+    $('quick-passphrase-fields').hidden = !usePassphrase;
+    $('quick-passphrase-confirm').hidden = !choosing;
+    const switchKey = $('quick-switch-key');
+    switchKey.hidden = !choosing || !window.PublicKeyCredential;
+    switchKey.textContent = usePassphrase ? 'Use a passkey' : 'Use a workspace passphrase';
+    const signIn = $('quick-sign-in');
+    signIn.textContent = choosing && !usePassphrase
+      ? (view.quickEnrollment ? 'Confirm passkey' : 'Create passkey') : 'Sign in and save';
+    for (const id of ['quick-password', 'quick-passphrase', 'quick-passphrase-confirm',
+      'quick-sign-in', 'quick-sign-in-once', 'quick-switch-key']) $(id).disabled = busy;
+  }
+
+  function clearQuickPassphrases() {
+    $('quick-passphrase').value = $('quick-passphrase-confirm').value = '';
   }
 
   function reportConnectError(message) {
@@ -24168,6 +24249,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     endpoint.value = '';
     $('quick-remember').checked = false;
     $('quick-password').value = '';
+    $('unlock-passphrase').value = '';
+    clearQuickPassphrases();
     username.value = reuse?.user || active?.user || lastUser;
     if (reuse?.host) prefillRecent(reuse);
     reportConnectError('');
@@ -24184,7 +24267,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     view.passwordChallenge = null;
     view.password = null;
     view.passwordSent = false;
+    view.quickEnrollment = null;
+    view.quickBusy = false;
     $('quick-password').value = '';
+    clearQuickPassphrases();
+    if (quickWorkspace && !quickWorkspace.raw && !quickWorkspace.data.panes.length) {
+      quickWorkspace = null;
+      clearTimeout(quickIdleTimer);
+    }
     if (view.reuse) {
       endSocket(session);
       updateStatus();
@@ -24200,6 +24290,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!connected) undoAttempt(intake);
     intake = null;
     $('quick-password').value = '';
+    $('unlock-passphrase').value = '';
+    clearQuickPassphrases();
     toggleRecents(false);
     endpoint.value = '';
     renderForm();
@@ -24207,44 +24299,83 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (connected && !mobile.matches) active?.term.focus();
   }
 
+  function quickKeyError(problem) {
+    return problem.name === 'NotAllowedError'
+      ? 'The passkey prompt did not complete. Try again or sign in without saving.' : problem.message;
+  }
+
   async function submitQuickPassword(remember = true) {
     const view = intake;
     const socket = view?.pending?.socket;
-    const field = $('quick-password'), button = $('quick-sign-in');
-    const once = $('quick-sign-in-once');
+    const field = $('quick-password');
     const password = field.value;
-    if (!view?.passwordChallenge || !socket || button.disabled || !password) return;
+    const challenge = view?.passwordChallenge;
+    if (!challenge || !socket || view.quickBusy || view.passwordSent || !password) return;
     if (encoder.encode(password).length > 1024 || /[\r\n\0]/.test(password)) {
       reportConnectError('Enter a valid SSH password.');
       return;
     }
-    field.value = '';
-    button.disabled = once.disabled = field.disabled = true;
+    const stored = storedQuickWorkspace()?.value;
+    const choosing = remember && !quickWorkspace && !stored;
+    const usePassphrase = choosing ? usesWorkspacePassphrase(view)
+      : remember && !quickWorkspace && stored?.version === 2;
+    const passphrase = usePassphrase ? $('quick-passphrase').value : undefined;
+    if (usePassphrase && !passphrase) {
+      reportConnectError('Enter your workspace passphrase.');
+      return;
+    }
+    if (choosing && usePassphrase) {
+      if ([...passphrase.trim()].length < 15 || passphrase === password) {
+        reportConnectError('Choose a workspace passphrase at least 15 characters long and different from the SSH password.');
+        return;
+      }
+      if (passphrase !== $('quick-passphrase-confirm').value) {
+        reportConnectError('The workspace passphrases do not match.');
+        return;
+      }
+    }
+    view.quickBusy = true;
     reportConnectError('');
+    renderQuickPassword();
     try {
-      const state = remember ? await unlockQuickWorkspace(true) : null;
-      if ((remember && state !== quickWorkspace) || intake !== view || view.pending?.socket !== socket) return;
-      socket.send(JSON.stringify({type:'ssh-password', challenge:view.passwordChallenge, password}));
+      if (choosing && !usePassphrase && !view.quickEnrollment) {
+        // Let the next button press supply a fresh gesture for PRF evaluation.
+        const {vault} = await createVault(false);
+        if (intake === view && view.passwordChallenge === challenge) {
+          view.quickEnrollment = {version:1, id:vault.id, salt:vault.salt};
+        }
+        return;
+      }
+      const enrollment = choosing && usePassphrase ? {version:2, salt:toBase64(randomBytes(32))}
+        : view.quickEnrollment;
+      const state = remember ? await unlockQuickWorkspace({enrollment, passphrase, challenge}) : null;
+      if ((remember && state !== quickWorkspace) || intake !== view || view.passwordChallenge !== challenge) return;
+      socket.send(JSON.stringify({type:'ssh-password', challenge, password}));
       view.password = remember ? password : null;
       view.passwordSent = true;
+      view.quickEnrollment = null;
+      field.value = '';
+      clearQuickPassphrases();
     } catch (problem) {
-      if (intake === view) {
-        field.value = password;
-        const message = problem.name === 'NotAllowedError' ? 'Passkey unlock canceled.' : problem.message;
-        reportConnectError(problem.name === 'NotSupportedError'
-          ? message + ' Choose another passkey when creating a workspace, or sign in without saving.' : message);
+      if (intake === view && view.passwordChallenge === challenge) {
+        const message = quickKeyError(problem);
+        if (choosing && !usePassphrase && problem.name === 'NotSupportedError') view.quickEnrollment = null;
+        reportConnectError(choosing && !usePassphrase
+          ? message + ' You can use a workspace passphrase instead.' : message);
       }
     } finally {
-      field.disabled = false;
-      button.disabled = once.disabled = Boolean(intake?.passwordSent);
+      if (intake === view && view.passwordChallenge === challenge) {
+        view.quickBusy = false;
+        renderQuickPassword();
+      }
     }
   }
 
   function startConnect(destination, user) {
     const view = intake;
     view.saveQuick = $('quick-remember').checked;
-    $('quick-sign-in').disabled = false;
-    $('quick-sign-in-once').disabled = false;
+    view.askUnlockPassphrase = false;
+    $('unlock-passphrase').value = '';
     const session = view.reuse || addSession(user, destination.host, view.placement);
     const recentLink = terminalLink(destination.host, destination.token);
     view.pending = session;
@@ -24309,7 +24440,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       } else if (message?.type === 'ready' && message.v === 1 && session.state === 'connecting') {
         if (view.saveQuick && (message.auth !== 'password' || message.hostKey !== view.hostKey || !view.passwordSent ||
             (view.password && !quickWorkspace) || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume))) {
-          failed('Update the tray for passkey reconnect, or connect without saving.'); return;
+          failed('Update the tray for saved workspace reconnect, or connect without saving.'); return;
         }
         clearTimeout(session.timer);
         view.pending = null;
@@ -24634,11 +24765,23 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   });
   $('quick-sign-in').addEventListener('click', () => submitQuickPassword());
   $('quick-sign-in-once').addEventListener('click', () => submitQuickPassword(false));
-  $('quick-password').addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing) return;
-    event.preventDefault();
-    submitQuickPassword();
+  $('quick-switch-key').addEventListener('click', () => {
+    if (!intake?.passwordChallenge || intake.quickBusy) return;
+    intake.quickMethod = usesWorkspacePassphrase(intake) ? 'passkey' : 'passphrase';
+    intake.quickEnrollment = null;
+    clearQuickPassphrases();
+    reportConnectError('');
+    renderQuickPassword();
+    $(usesWorkspacePassphrase(intake) ? 'quick-passphrase' : 'quick-sign-in').focus();
   });
+  for (const id of ['quick-password', 'quick-passphrase', 'quick-passphrase-confirm', 'unlock-passphrase']) {
+    $(id).addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      if (id === 'unlock-passphrase') launchQuickWorkspace();
+      else submitQuickPassword();
+    });
+  }
   $('unlock-workspace').addEventListener('click', launchQuickWorkspace);
   $('reset-workspace').addEventListener('click', resetQuickWorkspace);
   $('stats-workspace').addEventListener('click', () => {
