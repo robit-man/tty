@@ -54,8 +54,15 @@ try {
   });
   const point = await canvas.evaluate((el, wayland) => wayland ?
     {x:Math.round(el.width * .4), y:Math.round(el.height * .6)} : {x:90, y:84}, backend === 'WAYLAND');
-  const pixel = await canvas.evaluate((el, {x, y}) => [...el.getContext('2d').getImageData(x, y, 1, 1).data], point);
-  assert(pixel[2] > 200 && pixel[0] < 70, 'The provider did not render the blue app: ' + pixel);
+  const bluePixels = await canvas.evaluate((el, {x, y}) => {
+    const pixels = el.getContext('2d').getImageData(x - 16, y - 16, 32, 32).data;
+    let blue = 0;
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      if (pixels[offset + 2] > 200 && pixels[offset] < 70) blue++;
+    }
+    return blue;
+  }, point);
+  assert(bluePixels > 800, 'The provider did not render the blue app: ' + bluePixels);
   if (process.env.TTY_TEST_IDLE === '1') {
     await page.waitForTimeout(22000);
     assert((await status.textContent()).startsWith(target), 'The desktop dropped while idle');
