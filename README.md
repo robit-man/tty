@@ -18,6 +18,8 @@ The terminal reconnects to the same PTY after a browser network interruption. Pr
 
 On a trusted browser, select **Remember this SSH login with a passkey** in Connect. Enter the SSH password after TTY shows the verified host fingerprint. TTY saves the login after OpenSSH accepts it. This option requires tray v2.8.0 or newer and a passkey that supports WebAuthn PRF user verification.
 
+If the selected credential provider cannot supply a workspace encryption key, choose another provider during enrollment or select **Sign in without saving**. Unlocking an existing saved workspace requires the passkey that created it and a browser and credential provider that return its PRF output.
+
 On return, choose **Unlock and reconnect** to restore opted-in tabs, splits, and the active pane. TTY resumes live terminal sessions and signs back into expired sessions, rejoining the recorded `qtty` session when available. A saved login is bound to its Relay or tunnel destination, SSH username, and verified SSH host key. The browser encrypts the workspace, saved passwords, Relay keys, and resume tokens locally.
 
 Use **Lock Workspace** in Connections to detach its panes and clear their terminal displays. The workspace also locks after ten minutes without input. Use the trash icon next to a saved login in Connections to forget it. If the passkey is unavailable, **Reset saved workspace** in Connections clears the encrypted record so you can enroll again. The standard Connect flow accepts manual SSH authentication.

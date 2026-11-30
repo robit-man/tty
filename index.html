@@ -1132,6 +1132,7 @@ dialog::backdrop { background: transparent; }
       <input id="quick-password" class="field" type="password" autocomplete="current-password"
           placeholder="SSH password" aria-label="SSH password" maxlength="1024">
       <button id="quick-sign-in" class="modal-button primary" type="button">Sign in and save</button>
+      <button id="quick-sign-in-once" class="modal-button" type="button">Sign in without saving</button>
     </div>
     <p id="connect-error" role="alert" hidden></p>
     <button id="connect" class="modal-button primary" type="submit" disabled>
@@ -23191,13 +23192,19 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   async function passkeySecret(vault) {
+    const id = fromBase64(vault.id);
+    const input = {first:fromBase64(vault.salt)};
+    const encodedId = vault.id.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
     const credential = await navigator.credentials.get({publicKey: {
       challenge: randomBytes(32), userVerification: 'required', timeout: 60000,
-      allowCredentials: [{type: 'public-key', id: fromBase64(vault.id)}],
-      extensions: {prf: {eval: {first: fromBase64(vault.salt)}}}
+      allowCredentials: [{type: 'public-key', id}],
+      extensions: {prf: {eval:input, evalByCredential:{[encodedId]:input}}}
     }});
     const secret = credential.getClientExtensionResults().prf?.results?.first;
-    if (!secret) throw new Error('This passkey can’t make an encryption key in this browser.');
+    if (secret?.byteLength !== 32) {
+      throw new DOMException('The selected passkey did not return a workspace encryption key (WebAuthn PRF).',
+        'NotSupportedError');
+    }
     return secret;
   }
 
@@ -23208,14 +23215,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       user: {id: randomBytes(16), name: 'TTY saved passwords', displayName: 'TTY saved passwords'},
       challenge: randomBytes(32),
       pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -257}],
-      authenticatorSelection: {authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required'},
+      authenticatorSelection: {residentKey: 'preferred', userVerification: 'required'},
       timeout: 60000,
       extensions: {prf: {eval: {first: salt}}}
     }});
     const prf = credential.getClientExtensionResults().prf;
-    if (prf?.enabled === false) throw new Error('This device’s passkeys can’t encrypt data.');
     const vault = {id: toBase64(credential.rawId), salt: toBase64(salt), entries: {}};
-    return {vault, secret: prf?.results?.first || null};
+    const secret = prf?.results?.first;
+    return {vault, secret: secret?.byteLength === 32 ? secret : null};
   }
 
   async function vaultCipher(secret, purpose = 'tty ssh password v1') {
@@ -24176,6 +24183,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     view.pending = null;
     view.passwordChallenge = null;
     view.password = null;
+    view.passwordSent = false;
     $('quick-password').value = '';
     if (view.reuse) {
       endSocket(session);
@@ -24199,10 +24207,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (connected && !mobile.matches) active?.term.focus();
   }
 
-  async function submitQuickPassword() {
+  async function submitQuickPassword(remember = true) {
     const view = intake;
     const socket = view?.pending?.socket;
     const field = $('quick-password'), button = $('quick-sign-in');
+    const once = $('quick-sign-in-once');
     const password = field.value;
     if (!view?.passwordChallenge || !socket || button.disabled || !password) return;
     if (encoder.encode(password).length > 1024 || /[\r\n\0]/.test(password)) {
@@ -24210,18 +24219,24 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     field.value = '';
-    button.disabled = field.disabled = true;
+    button.disabled = once.disabled = field.disabled = true;
     reportConnectError('');
     try {
-      const state = await unlockQuickWorkspace(true);
-      if (state !== quickWorkspace || intake !== view || view.pending?.socket !== socket) return;
-      view.password = password;
+      const state = remember ? await unlockQuickWorkspace(true) : null;
+      if ((remember && state !== quickWorkspace) || intake !== view || view.pending?.socket !== socket) return;
       socket.send(JSON.stringify({type:'ssh-password', challenge:view.passwordChallenge, password}));
+      view.password = remember ? password : null;
+      view.passwordSent = true;
     } catch (problem) {
-      if (intake === view) reportConnectError(problem.name === 'NotAllowedError' ? 'Passkey unlock canceled.' : problem.message);
+      if (intake === view) {
+        field.value = password;
+        const message = problem.name === 'NotAllowedError' ? 'Passkey unlock canceled.' : problem.message;
+        reportConnectError(problem.name === 'NotSupportedError'
+          ? message + ' Choose another passkey when creating a workspace, or sign in without saving.' : message);
+      }
     } finally {
       field.disabled = false;
-      button.disabled = Boolean(intake?.password);
+      button.disabled = once.disabled = Boolean(intake?.passwordSent);
     }
   }
 
@@ -24229,6 +24244,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const view = intake;
     view.saveQuick = $('quick-remember').checked;
     $('quick-sign-in').disabled = false;
+    $('quick-sign-in-once').disabled = false;
     const session = view.reuse || addSession(user, destination.host, view.placement);
     const recentLink = terminalLink(destination.host, destination.token);
     view.pending = session;
@@ -24291,8 +24307,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         renderForm();
         if (!mobile.matches) $('quick-password').focus();
       } else if (message?.type === 'ready' && message.v === 1 && session.state === 'connecting') {
-        if (view.saveQuick && (message.auth !== 'password' || message.hostKey !== view.hostKey || !view.password ||
-            !quickWorkspace || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume))) {
+        if (view.saveQuick && (message.auth !== 'password' || message.hostKey !== view.hostKey || !view.passwordSent ||
+            (view.password && !quickWorkspace) || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume))) {
           failed('Update the tray for passkey reconnect, or connect without saving.'); return;
         }
         clearTimeout(session.timer);
@@ -24309,10 +24325,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         changeSessionLabel(session, user, destination.host);
         lastUser = user;
         try { localStorage.setItem('tty-last-user', user); } catch (_) {}
-        if (view.saveQuick) {
+        if (view.password) {
           rememberQuickLogin(session, recentLink, user, message.hostKey, view.password);
           view.password = null;
-        } else rememberRecent(recentLink, user);
+        } else if (!view.saveQuick) rememberRecent(recentLink, user);
         updateStatus();
         live('Session ' + session.id + ' connected.');
         fitTerminal();
@@ -24616,7 +24632,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     if (destination && sshUser.test(user)) startConnect(destination, user);
   });
-  $('quick-sign-in').addEventListener('click', submitQuickPassword);
+  $('quick-sign-in').addEventListener('click', () => submitQuickPassword());
+  $('quick-sign-in-once').addEventListener('click', () => submitQuickPassword(false));
   $('quick-password').addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing) return;
     event.preventDefault();

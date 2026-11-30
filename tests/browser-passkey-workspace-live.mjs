@@ -14,6 +14,7 @@ const hosts = await Promise.all(roots.map(async root => ({
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const storageKey = 'tty-passkey-workspace';
 const expires = Number(process.env.TTY_AUTH_EXPIRE_MS ?? 0);
+const prf = process.env.TTY_TEST_NO_PRF !== '1';
 const browser = await chromium.launch({
   executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox', '--disable-quic']
 });
@@ -28,11 +29,13 @@ try {
   await devtools.send('WebAuthn.enable');
   await devtools.send('WebAuthn.addVirtualAuthenticator', {options:{
     protocol:'ctap2', ctap2Version:'ctap2_1', transport:'internal', hasResidentKey:true,
-    hasUserVerification:true, isUserVerified:true, automaticPresenceSimulation:true, hasPrf:true
+    hasUserVerification:true, isUserVerified:true, automaticPresenceSimulation:true, hasPrf:prf
   }});
   let assertions = 0;
+  let registrations = 0;
   let ratio;
   devtools.on('WebAuthn.credentialAsserted', () => assertions++);
+  devtools.on('WebAuthn.credentialAdded', () => registrations++);
   await page.goto(site);
 
   for (const [index, host] of hosts.entries()) {
@@ -55,17 +58,29 @@ try {
     assert.match(await page.locator('#quick-host-key').textContent(), /SHA256:/);
     await page.locator('#quick-password').fill(host.password);
     await page.locator('#quick-sign-in').click();
+    if (!prf) {
+      await page.getByText(/did not return a workspace encryption key/).waitFor();
+      assert.equal(registrations, 1);
+      assert.equal(await page.locator('#quick-password').inputValue(), host.password);
+      await page.locator('#quick-sign-in-once').click();
+      await page.getByText('TTY_AUTH_OK',{exact:true}).waitFor();
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null);
+      assert.equal(await authCount(host.root), host.before + 1);
+      console.log('PASS passkey without PRF can sign in without saving');
+      break;
+    }
     await page.waitForFunction(count => [...document.querySelectorAll('.xterm-rows > div')]
       .filter(row => row.textContent.trim() === 'TTY_AUTH_OK').length === count, index + 1, {timeout:20000}).catch(async error => {
       throw new Error('SSH login or passkey enrollment failed. ' + await page.locator('#connect-error').textContent(), {cause:error});
     });
     await page.waitForFunction(([key, count]) => JSON.parse(localStorage.getItem(key) || '{}').count === count,
       [storageKey, index + 1]);
+    assert.equal(registrations, 1);
     await page.locator('#connect-dialog').waitFor({state:'hidden'});
     assert.equal(await authCount(host.root), host.before + 1);
   }
 
-  if (hosts.length === 2) {
+  if (prf && hosts.length === 2) {
     const separator = page.getByRole('separator', {name:'Resize terminal panes'});
     await separator.press('ArrowRight');
     const split = page.locator('.pane-split').first();
@@ -80,7 +95,7 @@ try {
     assert.equal(stored.includes(host.link.split('#')[1]), false);
   }
 
-  for (const [index, action] of ['reload', 'lock'].entries()) {
+  for (const [index, action] of (prf ? ['reload', 'lock'] : []).entries()) {
     const count = assertions;
     if (action === 'reload') {
       await page.reload();
@@ -110,7 +125,7 @@ try {
       assert.equal(await split.locator('.terminal-panel').count(), 2);
     }
   }
-  console.log('PASS real WebAuthn PRF, OpenSSH, encrypted storage, single unlock for', hosts.length,
+  if (prf) console.log('PASS real WebAuthn PRF, OpenSSH, encrypted storage, single unlock for', hosts.length,
     'host(s), restored layout, lock, and', expires ? 'fresh password login after expiry' : 'PTY resume');
 } finally {
   await browser.close();
