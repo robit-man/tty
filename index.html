@@ -466,6 +466,20 @@ dialog[open] {
 }
 dialog::backdrop { background: transparent; }
 #connect-dialog[open] { align-items: start; }
+#connect-passkey-wait {
+  position: fixed;
+  z-index: 4;
+  inset: auto max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) auto;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  padding: var(--inset);
+  max-inline-size: calc(100% - 24px);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--radius);
+  background: var(--black);
+  font-size: .8125rem;
+}
 #connect-form { margin-block-start: var(--connect-offset, 0px); }
 #connect-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--gap); }
 #connect-scan { white-space: nowrap; }
@@ -1124,6 +1138,10 @@ dialog::backdrop { background: transparent; }
   <button id="pane-font-larger" class="font-step" type="button" aria-label="Increase text size">
     <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
   </button>
+</div>
+<div id="connect-passkey-wait" hidden>
+  <span role="status">Waiting for passkey…</span>
+  <button id="cancel-connect-passkey" class="modal-button" type="button">Cancel passkey</button>
 </div>
 <dialog id="connect-dialog" aria-label="Connect to SSH">
   <form id="connect-form" class="modal-panel" tabindex="-1" autofocus novalidate>
@@ -22516,6 +22534,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const statusButton = $('session-status');
   const addButton = $('add-session');
   const connectDialog = $('connect-dialog');
+  const connectPasskeyWait = $('connect-passkey-wait');
+  const cancelConnectPasskey = $('cancel-connect-passkey');
   const closeDialog = $('close-dialog');
   const installDialog = $('install-dialog');
   const form = $('connect-form');
@@ -22708,7 +22728,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function peerReadyToPrompt() {
-    return !connectDialog.open && !closeDialog.open && !filesDialog.open && !installDialog.open;
+    return !intake?.passkey && !connectDialog.open && !closeDialog.open && !filesDialog.open && !installDialog.open;
   }
 
   function openPeerPrompt() {
@@ -25747,11 +25767,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const id = fromBase64(vault.id);
     const input = {first:fromBase64(vault.salt)};
     const encodedId = vault.id.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-    const credential = await navigator.credentials.get({publicKey: {
+    const credential = await requestPasskey('get', {
       rpId: location.hostname, challenge: randomBytes(32), userVerification: 'required', timeout: 60000,
       allowCredentials: [{type: 'public-key', id}],
       extensions: {prf: {eval:input, evalByCredential:{[encodedId]:input}}}
-    }});
+    });
     const secret = credential.getClientExtensionResults().prf?.results?.first;
     if (secret?.byteLength !== 32) {
       throw new DOMException('The selected passkey did not return a workspace encryption key (WebAuthn PRF).',
@@ -25762,7 +25782,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   async function createVault(evaluate = true) {
     const salt = randomBytes(32);
-    const credential = await navigator.credentials.create({publicKey: {
+    const credential = await requestPasskey('create', {
       rp: {id: location.hostname, name: 'TTY'},
       user: {id: randomBytes(16), name: 'TTY saved passwords', displayName: 'TTY saved passwords'},
       challenge: randomBytes(32),
@@ -25771,7 +25791,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       attestation: 'none',
       timeout: 60000,
       extensions: {prf: evaluate ? {eval: {first: salt}} : {}}
-    }});
+    });
     const prf = credential.getClientExtensionResults().prf;
     const vault = {id: toBase64(credential.rawId), salt: toBase64(salt), entries: {}};
     const secret = prf?.results?.first;
@@ -26806,11 +26826,37 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function showDialog(dialog) {
-    if (dialog.open) return;
+    if (dialog.open || intake?.passkey) return;
     closeFontMenu();
     dialog.showModal();
     fade(dialog, 0, 1).catch(() => {});
     updateViewport();
+  }
+
+  async function requestPasskey(method, publicKey) {
+    const view = intake;
+    if (view?.passkey) throw new Error('A passkey request is already open.');
+    if (!view || !connectDialog.open) return navigator.credentials[method]({publicKey});
+    const request = view.passkey = new AbortController();
+    // A modal dialog blocks hit-testing outside its subtree, including password-manager UI.
+    // Close the dialog synchronously so WebAuthn keeps the original user activation.
+    for (const animation of connectDialog.getAnimations()) animation.cancel();
+    connectDialog.close();
+    connectPasskeyWait.hidden = false;
+    cancelConnectPasskey.disabled = false;
+    try {
+      updateViewport();
+      const {signal} = request;
+      const cancelled = new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
+      const credential = await Promise.race([navigator.credentials[method]({publicKey, signal}), cancelled]);
+      signal.throwIfAborted();
+      return credential;
+    } finally {
+      view.passkey = null;
+      connectPasskeyWait.hidden = true;
+      if (intake === view) showDialog(connectDialog);
+    }
   }
 
   async function hideDialog(dialog) {
@@ -26825,7 +26871,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function openConnect(reuse = null, focus = true, placement = null, fork = null) {
-    if (connectDialog.open || closeDialog.open || shareDialog.open || installDialog.open) return;
+    if (intake || connectDialog.open || closeDialog.open || shareDialog.open || installDialog.open) return;
     showStats(false);
     intake = {reuse, placement, previous: active, previousLayout: paneLayout, pending: null, fork, savedRelay: null};
     connectAnchor = null;
@@ -26847,6 +26893,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function undoAttempt(view) {
+    view.passkey?.abort();
     if (view.passwordChallenge) quickSsoAbort?.abort();
     const session = view.pending;
     if (!session) return;
@@ -26888,7 +26935,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function quickKeyError(problem) {
-    return problem.name === 'NotAllowedError'
+    return ['NotAllowedError', 'AbortError'].includes(problem.name)
       ? 'The passkey prompt did not complete. Try again or sign in without saving.' : problem.message;
   }
 
@@ -27227,6 +27274,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   dismissOnOutside(connectDialog, () => dismissConnect());
+  cancelConnectPasskey.addEventListener('click', () => {
+    cancelConnectPasskey.disabled = true;
+    intake?.passkey?.abort();
+  });
   dismissOnOutside(closeDialog, dismissClose);
   dismissOnOutside(installDialog, () => hideDialog(installDialog));
   $('install-close').addEventListener('click', () => hideDialog(installDialog));
@@ -27449,6 +27500,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   addEventListener('blur', () => { for (const session of sessions) clearLocalCursor(session); });
 
   function consumeInviteLink() {
+    if (intake?.passkey) return false;
     const inviteLink = location.href;
     if (!sharing.parseInvite(inviteLink)) return false;
     history.replaceState(history.state, '', location.pathname + location.search);
@@ -27466,7 +27518,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function consumeRelayLink(restored = []) {
     const destination = parseLink(location.href);
-    if (!destination || !relayHost.test(destination.host) || intake?.pending || intake?.resolving) return false;
+    if (!destination || !relayHost.test(destination.host) || intake?.pending || intake?.resolving || intake?.passkey) return false;
     if (!connectDialog.open) {
       openConnect(restored.find(session => session.host === destination.host) || null, false);
     }

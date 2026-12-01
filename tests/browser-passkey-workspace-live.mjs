@@ -21,6 +21,7 @@ const passphrase = 'fixture amber library frozen fern';
 const passphraseFirst = process.env.TTY_TEST_PASSPHRASE === '1';
 const passphraseFallback = process.env.TTY_TEST_PASSPHRASE === 'fallback';
 const reusePasskey = process.env.TTY_TEST_REUSE_PASSKEY === '1';
+const testOverlay = process.env.TTY_TEST_PASSKEY_OVERLAY === '1';
 const save = prf || passphraseFirst || passphraseFallback;
 const native = !passphraseFirst;
 assert.ok(engine === 'chromium' || !native, 'The native authenticator fixture uses Chromium DevTools');
@@ -30,6 +31,30 @@ const browser = await playwright[engine].launch(engine === 'chromium' ? {
 
 try {
   const page = await browser.newPage(process.env.TTY_DEVICE ? playwright.devices[process.env.TTY_DEVICE] : {});
+  if (testOverlay) {
+    await page.addInitScript(() => {
+      const get = navigator.credentials.get.bind(navigator.credentials);
+      navigator.credentials.get = options => {
+        if (!window.showTestPasskeyPrompt) return get(options);
+        window.showTestPasskeyPrompt = false;
+        if (!navigator.userActivation.isActive) throw new Error('Passkey request lost user activation');
+        return new Promise((resolve, reject) => {
+          const approve = document.createElement('button');
+          approve.type = 'button';
+          approve.textContent = 'Approve in test password manager';
+          approve.style = 'position:fixed;top:12px;right:12px;z-index:2147483647';
+          document.querySelector('#app').append(approve);
+          options.signal?.addEventListener('abort', () => {
+            approve.remove();
+          }, {once:true});
+          approve.addEventListener('click', () => {
+            approve.remove();
+            get(options).then(resolve, reject);
+          }, {once:true});
+        });
+      };
+    });
+  }
   let artifact = process.env.TTY_LEGACY_PAGE || process.env.TTY_STAGE;
   if (artifact) {
     await page.route(site, route => artifact
@@ -97,7 +122,32 @@ try {
       assert.equal(assertions, 0);
       assert.equal(await authCount(host.root), host.before);
       assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null);
-      await submit.click();
+      if (testOverlay) {
+        const provider = page.getByRole('button', {name:'Approve in test password manager'});
+        const dialog = page.locator('#connect-dialog');
+        const wait = page.locator('#connect-passkey-wait');
+        async function showProvider() {
+          await page.evaluate(() => { window.showTestPasskeyPrompt = true; });
+          await submit.click();
+          await provider.waitFor();
+          assert.equal(await dialog.evaluate(el => el.open), false);
+          assert.equal(await wait.isVisible(), true);
+        }
+        await showProvider();
+        await page.getByRole('button', {name:'Cancel passkey'}).click();
+        await dialog.waitFor();
+        await provider.waitFor({state:'detached'});
+        assert.equal(await page.locator('#quick-password').inputValue(), host.password);
+        assert.equal(await authCount(host.root), host.before);
+        assert.equal(assertions, 0);
+        await showProvider();
+        await page.mouse.click(20, Math.floor(page.viewportSize().height / 2));
+        assert.equal(await wait.isVisible(), true);
+        assert.equal(await dialog.evaluate(el => el.open), false);
+        await provider.click();
+        await wait.waitFor({state:'hidden'});
+        console.log('PASS in-page password-manager prompt was clickable and cancel preserved the SSH sign-in');
+      } else await submit.click();
     }
     if (index === 0 && native && !prf) {
       await page.getByText(/did not return a workspace encryption key/).waitFor();
