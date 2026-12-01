@@ -14,6 +14,8 @@ To use a camera, choose **Show QR** in tray v2.3.0 or later, then **Scan QR** ne
 
 The terminal reconnects to the same PTY after a browser network interruption. Pressing Enter to reconnect from a disconnected pane, or choosing a saved Relay session in Recents, fills in the raw Relay key. A stopped host becomes reachable with the same key when you start Relay terminal again. **Cycle Relay address** issues a new key and link. Treat the key and link like passwords and share them through a trusted channel. An older tray’s **Copy endpoint** returns the public address. TTY can reuse a saved credential for that address through Recents.
 
+Starting with tray v2.9.8, automatic updates run with terminals connected. A verified SSH password login can reconnect after the broker restarts and reopen the same running qtty session. A password entered without saving is held only in memory for the open pane. A legacy terminal login may ask you to sign in again.
+
 On Linux hosts with tray v2.9.5 or newer, the session picker also lists tmux and GNU Screen sessions started on the host under your SSH account. Open a new connection or press **Ctrl+]** from a qtty session to reach the picker. You can also connect directly from a Linux terminal with `wssh USER`. [Native terminal client](https://github.com/robit-man/cloudflared-quick-tunnel-tray#connect-from-a-linux-terminal)
 
 ### Saved workspaces

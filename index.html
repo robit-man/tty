@@ -25047,7 +25047,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       renderForm();
     }
     for (const session of sessions) {
-      if (!session.quickPane) continue;
+      if (!session.quickPane && !session.restartProfile) continue;
       session.cancelQuick?.();
       if (filesView?.session === session) closeFiles();
       desktop.disconnect(session);
@@ -25055,7 +25055,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       stopResume(session);
       stopSessionSharing(session);
       session.state = 'offline';
-      session.quickPane = {id:session.quickPane.id, profile:session.quickPane.profile};
+      delete session.liveLogin;
+      delete session.restartProfile;
+      if (session.quickPane) session.quickPane = {id:session.quickPane.id, profile:session.quickPane.profile};
       session.term.reset();
       session.term.clear();
       session.term.writeln('Workspace locked.');
@@ -25376,6 +25378,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         clearTimeout(session.timer);
         session.state = 'online';
         startResume(session, host, key, message);
+        session.liveLogin = parent.liveLogin;
+        session.restartProfile = parent.quickPane?.profile || parent.restartProfile;
         session.stats.started = performance.now();
         session.stats.handshake = session.stats.started - started;
         session.term.reset();
@@ -25549,9 +25553,20 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.term.write(bytes, () => schedulePasswordCheck(session));
   }
 
+  function restartCredentials(session) {
+    const profile = session.quickPane?.profile || session.restartProfile;
+    return session.liveLogin || quickWorkspace?.data.profiles.find(item => item.id === profile);
+  }
+
   function resumeSession(session) {
     const resume = session.resume;
     if (!resume || session.state !== 'reconnecting' || session.socket) return;
+    const login = resume.fresh ? restartCredentials(session) : null;
+    if (resume.fresh && !login) {
+      finishResume(session, 'Sign in again to reopen the running terminal.');
+      return;
+    }
+    let sentPassword = false;
     let socket;
     try {
       socket = new window.TTYTerminalSocket(resume.host, resume.key);
@@ -25564,12 +25579,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (session.socket !== socket) return;
       detachSocket(session);
       scheduleResume(session);
-    }, resumeTiming.attempt);
+    }, login ? 18000 : resumeTiming.attempt);
     socket.onopen = () => {
       if (visiblePanes.has(session)) session.fit.fit();
       const {cols, rows} = session.term;
       session.lastSize = cols + 'x' + rows;
-      socket.send(JSON.stringify({
+      socket.send(JSON.stringify(login
+        ? {type:'hello', v:1, user:login.user, cols, rows, resume:true, auth:'password', hostKey:login.hostKey,
+          ...(session.qtty ? {attach:session.qtty} : {})}
+        : {
         type: 'resume', v: 1, session: resume.id, resume: resume.secret, offset: resume.offset, cols, rows
       }));
     };
@@ -25582,7 +25600,29 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       let message;
       try { message = JSON.parse(data); } catch (_) { return; }
-      if (message?.type === 'resumed' && session.state === 'reconnecting') {
+      if (login && session.state === 'reconnecting') {
+        if (message?.type === 'ssh-password' && !sentPassword && message.hostKey === login.hostKey &&
+            quickChallenge.test(message.challenge)) {
+          sentPassword = true;
+          socket.send(JSON.stringify({type:'ssh-password', challenge:message.challenge, password:login.password}));
+        } else if (message?.type === 'ready' && sentPassword && message.auth === 'password' &&
+                   message.hostKey === login.hostKey && quickSessionId.test(message.session) &&
+                   quickResumeSecret.test(message.resume)) {
+          clearTimeout(timer);
+          stopResume(session);
+          session.term.reset();
+          startResume(session, resume.host, resume.key, message);
+          session.state = 'online';
+          captureQuickResume(session);
+          scheduleQuickSave();
+          updateStatus();
+          if (session === active) live('Session ' + session.id + ' reconnected after the host restarted.');
+          fitTerminal(session);
+        } else {
+          clearTimeout(timer);
+          finishResume(session, 'Couldn’t verify the SSH login after restart. Sign in again.');
+        }
+      } else if (message?.type === 'resumed' && session.state === 'reconnecting') {
         clearTimeout(timer);
         if (Number.isSafeInteger(message.offset) && message.offset > resume.offset) {
           session.term.write('\r\n\x1b[2m[Some output was lost while offline]\x1b[0m\r\n');
@@ -25597,7 +25637,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         fitTerminal(session);
       } else if (message?.type === 'error' && session.state === 'reconnecting') {
         clearTimeout(timer);
-        if (message.code === 'expired') finishResume(session, 'The session expired while offline.');
+        if (message.code === 'expired' && restartCredentials(session)) {
+          resume.fresh = true;
+          detachSocket(session);
+          scheduleResume(session);
+        } else if (message.code === 'expired') finishResume(session, 'The session expired while offline.');
         else { detachSocket(session); scheduleResume(session); }
       } else {
         handleControl(session, socket, message);
@@ -26437,6 +26481,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       sendGoodbye(session);
     }
     stopResume(session);
+    delete session.liveLogin;
+    delete session.restartProfile;
     session.socket = null;
     clearTimeout(session.timer);
     session.state = 'offline';
@@ -26495,9 +26541,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const view = intake;
     if (!view?.passwordChallenge) return;
     const stored = storedQuickWorkspace()?.value;
-    const choosing = !quickWorkspace && !stored;
+    const choosing = view.saveQuick && !quickWorkspace && !stored;
     const hasPasskey = Boolean(view.quickEnrollment || readVault());
-    const usePassphrase = choosing ? usesWorkspacePassphrase(view) : !quickWorkspace && stored?.version === 2;
+    const usePassphrase = view.saveQuick && (choosing ? usesWorkspacePassphrase(view) : !quickWorkspace && stored?.version === 2);
     const offerDevice = choosing && !usePassphrase && Boolean(view.quickDeviceOffer);
     const canUseDevice = choosing && !usePassphrase && browserPasskeyEnrollment(view);
     const busy = Boolean(view.quickBusy || view.passwordSent);
@@ -26507,7 +26553,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     switchKey.hidden = !choosing || !window.PublicKeyCredential;
     switchKey.textContent = usePassphrase ? 'Use a passkey' : 'Use a workspace passphrase';
     const signIn = $('quick-sign-in');
-    signIn.hidden = offerDevice;
+    signIn.hidden = !view.saveQuick || offerDevice;
+    $('quick-sign-in-once').textContent = view.saveQuick ? 'Sign in without saving' : 'Sign in';
+    $('quick-sign-in-once').classList.toggle('primary', !view.saveQuick);
     $('quick-device-hint').hidden = $('quick-device-sign-in').hidden = !canUseDevice;
     $('quick-device-sign-in').classList.toggle('primary', offerDevice);
     signIn.textContent = !quickWorkspace && stored?.version === 3 ? 'Sign in with SSO'
@@ -27137,6 +27185,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     view.pending = null;
     view.passwordChallenge = null;
     view.password = null;
+    view.reconnectPassword = null;
     view.passwordSent = false;
     view.quickEnrollment = null;
     view.quickDeviceOffer = null;
@@ -27248,6 +27297,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       socket.send(JSON.stringify({type:'ssh-password', challenge, password}));
       view.password = remember ? password : null;
+      view.reconnectPassword = remember ? null : password;
       view.passwordSent = true;
       view.quickEnrollment = null;
       view.quickDeviceOffer = null;
@@ -27318,7 +27368,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const fork = view.fork || view.reuse?.forkFrom;
       const attach = view.reuse?.qtty ? {attach: view.reuse.qtty} : fork ? {fork} : {};
       socket.send(JSON.stringify({type: 'hello', v: 1, user, cols, rows, resume: true, ...attach,
-        ...(view.saveQuick ? {auth:'password'} : {})}));
+        auth:view.saveQuick ? 'password' : 'password-if-available'}));
     };
     socket.onmessage = ({data}) => {
       if (session.socket !== socket) return;
@@ -27329,7 +27379,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       let message;
       try { message = JSON.parse(data); } catch (_) { return; }
-      if (message?.type === 'ssh-password' && view.saveQuick && session.state === 'connecting') {
+      if (message?.type === 'ssh-password' && session.state === 'connecting') {
         if (view.passwordChallenge || !quickHostKey.test(message.hostKey) || !quickChallenge.test(message.challenge)) {
           failed('The host did not supply a verified SSH authentication request.'); return;
         }
@@ -27341,7 +27391,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         renderForm();
         if (!mobile.matches) $('quick-password').focus();
       } else if (message?.type === 'ready' && message.v === 1 && session.state === 'connecting') {
-        if (view.saveQuick && (message.auth !== 'password' || message.hostKey !== view.hostKey || !view.passwordSent ||
+        if ((view.saveQuick || view.passwordChallenge) && (message.auth !== 'password' || message.hostKey !== view.hostKey || !view.passwordSent ||
             (view.password && !quickWorkspace) || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume))) {
           failed('Update the tray for saved workspace reconnect, or connect without saving.'); return;
         }
@@ -27362,7 +27412,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (view.password) {
           rememberQuickLogin(session, recentLink, user, message.hostKey, view.password);
           view.password = null;
-        } else if (!view.saveQuick) rememberRecent(recentLink, user);
+        } else {
+          if (view.reconnectPassword) {
+            session.liveLogin = {user, hostKey:view.hostKey, password:view.reconnectPassword};
+            view.reconnectPassword = null;
+          }
+          if (!view.saveQuick) rememberRecent(recentLink, user);
+        }
         updateStatus();
         live('Session ' + session.id + ' connected.');
         fitTerminal();
@@ -27693,7 +27749,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (event.key !== 'Enter' || event.isComposing) return;
       event.preventDefault();
       if (id === 'unlock-passphrase') launchQuickWorkspace();
-      else submitQuickPassword();
+      else submitQuickPassword(Boolean(intake?.saveQuick));
     });
   }
   $('unlock-workspace').addEventListener('click', launchQuickWorkspace);
