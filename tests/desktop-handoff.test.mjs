@@ -120,6 +120,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     desktop.onSignal(session, offer);
     const complete = sockets.at(-1);
     await complete.message(ready);
+    await complete.message({type:'desktop-selected', source:'blue'});
     await complete.message(frame);
     await complete.pixels();
     assert.equal(relay.closed, true);
@@ -129,6 +130,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     complete.onclose();
     const recovered = sockets.at(-1);
     await recovered.message(ready);
+    await recovered.message({type:'desktop-selected', source:'blue'});
     await recovered.message(frame);
     await recovered.pixels();
     assert.match(label(), /^TTY Relay/);

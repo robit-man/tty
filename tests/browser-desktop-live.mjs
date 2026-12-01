@@ -2,27 +2,30 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {verifyClipboard} from './desktop-clipboard-live.mjs';
+import {verifyClipboard, verifyTerminalPaste} from './desktop-clipboard-live.mjs';
+import {traceDesktopFrames, verifyDesktopRegions} from './desktop-regions-live.mjs';
 
 // The SSH fixture opens the desktop helper on a private Xvfb display. Its two
 // overlapping apps are Blue application and Orange application.
-const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const {chromium, firefox, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const fixture = new URL((await readFile(process.env.TTY_TEST_RELAY_LINK_FILE, 'utf8')).trim());
 const key = Buffer.from(fixture.hash.split('.')[2], 'base64url').toString('hex');
 const events = process.env.TTY_DESKTOP_EVENTS;
-const engine = process.env.TTY_WEBKIT ? webkit : chromium;
+const engine = process.env.TTY_WEBKIT ? webkit : process.env.TTY_FIREFOX ? firefox : chromium;
 const mobile = process.env.TTY_TEST_MOBILE === '1';
 const relayOnly = process.env.TTY_TEST_RELAY_ONLY === '1';
 const testFailback = process.env.TTY_TEST_FAILBACK === '1';
 const peerRoute = process.env.TTY_TEST_PEER_ROUTE;
 const browser = await engine.launch({
-  executablePath: process.env.TTY_WEBKIT || process.env.TTY_CHROMIUM,
+  executablePath: process.env.TTY_WEBKIT || process.env.TTY_FIREFOX || process.env.TTY_CHROMIUM,
+  headless: !process.env.TTY_TEST_BROWSER_DISPLAY,
   ...(engine === chromium ? {args:['--no-sandbox', '--disable-quic', ...(peerRoute ? ['--disable-features=WebRtcHideLocalIpsWithMdns'] : [])]} : {})
 });
 
 try {
   const page = await browser.newPage({...mobile && devices['iPhone 15'], ignoreHTTPSErrors:Boolean(peerRoute)});
+  if (process.env.TTY_TEST_FRAME_REGIONS) await traceDesktopFrames(page);
   if (process.env.TTY_STAGE) {
     await page.route(site, route => route.fulfill({path:process.env.TTY_STAGE, contentType:'text/html'}));
   }
@@ -53,6 +56,9 @@ try {
   assert(await tabUser.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
   assert(await tabAddress.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right));
   await tabUser.evaluate(el => { el.textContent = 'roko'; });
+  const testClipboard = process.env.TTY_TEST_XCLIP &&
+    (engine === chromium || process.env.TTY_TEST_BROWSER_DISPLAY);
+  if (testClipboard) await verifyTerminalPaste(page);
   const desktopButton = page.getByRole('button', {name:/Open desktop for terminal pane/});
   const panel = page.locator('.terminal-panel[data-active="true"]');
   const body = panel.locator('.pane-body');
@@ -76,11 +82,20 @@ try {
     await viewport.hover();
     assert.notEqual(await viewport.evaluate(el => getComputedStyle(el).cursor), 'none');
   }
-  if (process.env.TTY_TEST_XCLIP) await verifyClipboard(page, {browserClipboard:engine === chromium});
+  if (process.env.TTY_TEST_XCLIP) await verifyClipboard(page, {browserClipboard:Boolean(testClipboard)});
   assert.equal(await canvas.evaluate(el => el.width), 1024);
   assert.deepEqual(await viewport.boundingBox(), before);
   const overlap = await canvas.evaluate(el => [...el.getContext('2d').getImageData(360, 225, 1, 1).data]);
   assert(overlap[0] > 200 && overlap[2] < 70, 'The desktop fixture did not have overlapping windows: ' + overlap);
+  if (process.env.TTY_TEST_FRAME_REGIONS) {
+    await verifyDesktopRegions(page, async () => {
+      await desktopButton.click();
+      await canvas.waitFor();
+    }, async () => {
+      await page.getByRole('button', {name:/Return to terminal pane/}).click();
+      await viewport.waitFor({state:'detached'});
+    });
+  }
   const sources = panel.locator('.desktop-source');
   const menu = panel.getByRole('group', {name:'Desktop, display or application window'});
   const clickSource = button => mobile ? button.tap() : button.click();
@@ -225,7 +240,7 @@ try {
   await viewport.waitFor({state:'detached'});
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.insertText('SSH still works');
-  await page.getByText('SSH still works', {exact:true}).waitFor();
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('SSH still works'));
   console.log('PASS', engine.name(), mobile ? 'iPhone touch' : 'desktop mouse', target,
     'stable pane, Fit and Cover, window selection, primary and secondary input, View mode, and SSH');
 } finally {

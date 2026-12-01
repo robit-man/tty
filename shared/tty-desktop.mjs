@@ -52,6 +52,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   let panX = .5, panY = .5, zoom = 1;
   let relativeTouch = false, pinch = null, pinched = false;
   let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
+  let pasteIntent = null, pasteTimer = 0;
   const shortcutKeys = new Set();
   let cursor = {x:.5, y:.5};
   const clamp = value => Math.max(0, Math.min(1, value));
@@ -86,6 +87,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     shortcutKeys.clear();
     if (view.peer) view.peer.inputTail = view.peer.pendingCopy = null;
     clearTimeout(clipboardTimer);
+    clearPasteIntent();
     clipboardStatus.hidden = true;
     finishClipboard('Clipboard transfer cancelled.');
   }
@@ -219,10 +221,19 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     clearTimeout(peer.timer);
     peer.painted = false;
     if (view.peer === peer) allowInput();
-    peer.source = selectedSource;
     zoom = 1;
     cursor = {x:.5, y:.5};
-    send(peer, {type:'desktop-select', source:peer.source});
+    selectPeerSource(peer, selectedSource);
+  }
+
+  function selectPeerSource(peer, source) {
+    peer.source = source;
+    peer.selecting = true;
+    peer.selection++;
+    peer.sequence = 0;
+    const request = {type:'desktop-select', source};
+    if (peer.tileSize) request.selection = peer.selection;
+    send(peer, request);
   }
 
   function sourceList(list) {
@@ -290,7 +301,9 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     peer.timer = setTimeout(() => {
       if ((view.peer !== peer && view.candidate !== peer) || peer.socket.readyState !== WebSocket.OPEN) return;
       peer.requested = performance.now();
-      send(peer, {type:'desktop-frame', width:frameWidth, quality:qualities[peer.level]});
+      const request = {type:'desktop-frame', width:frameWidth, quality:qualities[peer.level]};
+      if (peer.tileSize) request.base = peer.sequence;
+      send(peer, request);
       clearTimeout(peer.deadline);
       peer.deadline = setTimeout(() => channelLost(peer), 8000);
     }, document.hidden ? Math.max(wait, 750) : wait);
@@ -298,8 +311,10 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function frameFinished(peer, actual) {
     clearTimeout(peer.deadline);
+    const now = performance.now();
     if (actual) {
-      const millis = performance.now() - peer.requested;
+      peer.lastUpdate = now;
+      const millis = now - peer.requested;
       peer.avg = peer.avg * .72 + millis * .28;
       if (peer.avg > 250 && peer.level > 0) {
         peer.level--;
@@ -311,16 +326,17 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
         peer.fast = 0;
       }
     }
-    requestFrame(peer, peer.painted && !actual ? 55 : 15);
+    const active = peer.tileSize && now - peer.lastUpdate < 250;
+    const delay = actual ? (peer.tileSize ? 0 : 15) : active ? 8 : peer.painted ? 55 : 15;
+    requestFrame(peer, delay);
   }
 
   function present(peer, picture, width, height) {
     if (view.candidate === peer) {
       if (!peer.guacamole && selectedSource && peer.source !== selectedSource &&
           peer.sources.some(entry => entry.id === selectedSource)) {
-        peer.source = selectedSource;
-        send(peer, {type:'desktop-select', source:peer.source});
-        return;
+        selectPeerSource(peer, selectedSource);
+        return false;
       }
       // A successful handshake can still end before the desktop sends pixels.
       // Keep the authenticated Relay viewer until the candidate paints.
@@ -333,7 +349,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       updateSourceMenu(peer);
       control.disabled = !peer.canControl;
     }
-    if (view.peer !== peer) return;
+    if (view.peer !== peer) return false;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -353,26 +369,62 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       status.textContent = detail;
       session.desktopButton.title = 'Return to terminal · ' + detail;
     }
+    return true;
+  }
+
+  function drawTiles(peer, image, width, height, tiles) {
+    const size = peer.tileSize;
+    const columns = Math.ceil(width / size), rows = Math.ceil(height / size);
+    const atlasColumns = Math.min(8, tiles.length);
+    if (image.naturalWidth !== atlasColumns * size ||
+        image.naturalHeight !== Math.ceil(tiles.length / atlasColumns) * size ||
+        new Set(tiles).size !== tiles.length ||
+        tiles.some(tile => !Number.isSafeInteger(tile) || tile < 0 || tile >= columns * rows)) {
+      throw new Error('Invalid desktop tile atlas');
+    }
+    for (const [index, tile] of tiles.entries()) {
+      const x = tile % columns * size, y = Math.floor(tile / columns) * size;
+      const w = Math.min(size, width - x), h = Math.min(size, height - y);
+      context.drawImage(image, index % atlasColumns * size, Math.floor(index / atlasColumns) * size, w, h, x, y, w, h);
+    }
   }
 
   async function pixels(peer, data) {
-    if (!peer.frame || data.byteLength > peer.frame.length - peer.offset) {
+    const frame = peer.frame;
+    if (!frame || data.byteLength > frame.bytes.length - frame.offset) {
       channelLost(peer);
       return;
     }
-    peer.frame.set(new Uint8Array(data), peer.offset);
-    peer.offset += data.byteLength;
-    if (peer.offset !== peer.frame.length) return;
-    const url = URL.createObjectURL(new Blob([peer.frame], {type:'image/jpeg'}));
+    frame.bytes.set(new Uint8Array(data), frame.offset);
+    frame.offset += data.byteLength;
+    if (frame.offset !== frame.bytes.length) return;
     peer.frame = null;
+    if (frame.selection !== peer.selection || peer.selecting) return;
+    const {seq, base, size, tiles} = frame.reply;
+    const patch = Boolean(peer.tileSize && base);
+    if (patch && (view.peer !== peer || !peer.painted || base !== peer.sequence ||
+        size[0] !== peer.width || size[1] !== peer.height)) {
+      peer.sequence = 0;
+      frameFinished(peer, false);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([frame.bytes], {type:'image/jpeg'}));
     try {
       const image = new Image();
       image.src = url;
       await image.decode();
-      present(peer, image, image.naturalWidth, image.naturalHeight);
-      if (view.peer === peer) frameFinished(peer, true);
+      if (frame.selection !== peer.selection || (view.peer !== peer && view.candidate !== peer)) return;
+      if (patch) drawTiles(peer, image, ...size, tiles);
+      else {
+        if (peer.tileSize && (image.naturalWidth !== size[0] || image.naturalHeight !== size[1])) {
+          throw new Error('Incorrect desktop frame dimensions');
+        }
+        if (!present(peer, image, image.naturalWidth, image.naturalHeight)) return;
+      }
+      if (peer.tileSize) peer.sequence = seq;
+      frameFinished(peer, true);
     } catch (_) {
-      channelLost(peer);
+      if (frame.selection === peer.selection) channelLost(peer);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -472,6 +524,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       peer.sources = sourceList(reply.sources);
       peer.canControl = reply.control === true;
       peer.clipboard = reply.clipboard === true;
+      peer.tileSize = reply.tileSize === 96 ? reply.tileSize : 0;
       const candidate = view.candidate === peer;
       if (!candidate) {
         setup.hidden = true;
@@ -484,7 +537,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       else if (candidate) {
         peer.source = peer.sources.find(entry => entry.id === selectedSource)?.id || peer.sources[0]?.id;
         if (!peer.source) { channelLost(peer); return; }
-        send(peer, {type:'desktop-select', source:peer.source});
+        selectPeerSource(peer, peer.source);
         peer.deadline = setTimeout(() => channelLost(peer), 8000);
       } else selectSource(peer);
       const relay = !peer.socket.route || peer.socket.route === 'TTY Relay';
@@ -500,21 +553,31 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       updateSourceMenu(peer);
       if (previous !== selectedSource) selectSource(peer);
     } else if (reply.type === 'desktop-selected') {
-      if (reply.source === peer.source) requestFrame(peer, 0);
+      if (reply.source === peer.source && (!peer.tileSize || reply.selection === peer.selection)) {
+        peer.selecting = false;
+        requestFrame(peer, 0);
+      }
     } else if (reply.type === 'desktop-frame') {
-      if (!Number.isSafeInteger(reply.bytes) || reply.bytes < 1 || reply.bytes > maxFrame || peer.frame) {
+      const validRevision = !peer.tileSize ||
+        (Number.isSafeInteger(reply.base) && reply.base >= 0 && Number.isSafeInteger(reply.seq) && reply.seq > reply.base &&
+         Array.isArray(reply.size) && reply.size.length === 2 &&
+         reply.size.every(value => Number.isSafeInteger(value) && value >= 1 && value <= 2560) &&
+         (reply.base === 0 ? reply.tiles === undefined :
+           Array.isArray(reply.tiles) && reply.tiles.length >= 1 && reply.tiles.length <= 64));
+      if (!validRevision || !Number.isSafeInteger(reply.bytes) || reply.bytes < 1 || reply.bytes > maxFrame || peer.frame) {
         channelLost(peer);
         return;
       }
-      peer.frame = new Uint8Array(reply.bytes);
-      peer.offset = 0;
+      peer.frame = {bytes:new Uint8Array(reply.bytes), offset:0, reply, selection:peer.selection};
     } else if (reply.type === 'desktop-unchanged') {
-      frameFinished(peer, false);
+      if (!peer.selecting) frameFinished(peer, false);
     } else if (reply.type === 'desktop-unavailable') {
+      if (peer.selecting) return;
       clearTimeout(peer.deadline);
       if (view.candidate === peer) { channelLost(peer); return; }
       canvas.hidden = true;
       peer.painted = false;
+      peer.sequence = 0;
       allowInput();
       notice.hidden = false;
       status.textContent = reply.message;
@@ -533,7 +596,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function connect(host, key, direct = false) {
     const socket = new TerminalSocket(host, key, direct);
-    const peer = {socket, direct, ready:false, level:direct ? 4 : 3, avg:130, fast:0};
+    const peer = {socket, direct, ready:false, level:direct ? 4 : 3, avg:130, fast:0, sequence:0, selection:0};
     socket.onmessage = ({data}) => receive(peer, data);
     socket.onclose = () => channelLost(peer);
     peer.deadline = setTimeout(() => channelLost(peer), direct ? 5500 : 17000);
@@ -776,8 +839,13 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     pinched = false;
     resetRightClick();
   }
-  viewport.addEventListener('blur', releaseInput);
-  field.addEventListener('blur', releaseInput);
+  function leaveDesktopInput(event) {
+    if (event.relatedTarget === viewport || event.relatedTarget === field) return;
+    clearPasteIntent();
+    releaseInput();
+  }
+  viewport.addEventListener('blur', leaveDesktopInput);
+  field.addEventListener('blur', leaveDesktopInput);
   window.addEventListener('blur', releaseInput, {signal:listeners.signal});
 
   function flushText(event) {
@@ -913,20 +981,28 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     });
   }
 
-  function pasteShortcut(peer, code, modifiers, read, preferCopy = true) {
+  function pasteShortcut(peer, code, modifiers, text, preferCopy) {
     const active = inputActive(peer);
     const pendingCopy = peer.pendingCopy;
     void queueInput(peer, async current => {
       const copied = await pendingCopy;
-      const text = (preferCopy && copied) || await read;
+      const value = (preferCopy && copied) || text;
       if (!current()) return;
-      if (!text) {
-        clipboardNotice(text === null ? 'Browser blocked clipboard paste.' : 'Clipboard has no text.');
+      if (!value) {
+        clipboardNotice('Clipboard has no text.');
         return;
       }
-      await setClipboard(peer, text);
+      await setClipboard(peer, value);
       if (current()) chord(peer, code, modifiers);
     }).catch(error => { if (active()) clipboardNotice(error.message); });
+  }
+
+  function clearPasteIntent(restoreFocus = false) {
+    const intent = pasteIntent;
+    pasteIntent = null;
+    clearTimeout(pasteTimer);
+    if (restoreFocus && intent?.restore && document.activeElement === field) focus();
+    return intent;
   }
 
   function clipboardKey(event) {
@@ -944,16 +1020,20 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     const copy = (command && code === 'KeyC') || (event.ctrlKey && code === 'Insert' && !event.shiftKey);
     const paste = (command && code === 'KeyV') || (event.shiftKey && code === 'Insert' && !event.ctrlKey);
     if (!copy && !paste) return;
-    event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.repeat) return;
     shortcutKeys.add(code);
     const modifiers = {Ctrl:event.ctrlKey, Shift:event.shiftKey, Meta:event.metaKey};
-    if (copy) copyShortcut(peer, code, modifiers);
-    else {
-      // Browser policy can prompt as soon as the user pastes.
-      const read = navigator.clipboard?.readText?.().catch(() => null) ?? Promise.resolve(null);
-      pasteShortcut(peer, code, modifiers, read);
+    if (copy) {
+      event.preventDefault();
+      if (!event.repeat) copyShortcut(peer, code, modifiers);
+    } else {
+      // Firefox only dispatches paste-without-formatting to an editable target.
+      const prior = clearPasteIntent();
+      const restore = document.activeElement === viewport || prior?.restore;
+      if (restore && document.activeElement !== field) field.focus({preventScroll:true});
+      pasteIntent = {peer, code, modifiers, restore};
+      clearTimeout(pasteTimer);
+      pasteTimer = setTimeout(() => clearPasteIntent(true), 1000);
     }
   }
 
@@ -961,7 +1041,10 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     const peer = view.peer;
     if (!event.isTrusted || !view.control || !peer?.clipboard) return;
     event.preventDefault();
-    pasteShortcut(peer, 'KeyV', {Ctrl:true}, Promise.resolve(event.clipboardData?.getData('text/plain')), false);
+    const intent = clearPasteIntent(true);
+    const shortcut = intent?.peer === peer ? intent : null;
+    pasteShortcut(peer, shortcut?.code ?? 'KeyV', shortcut?.modifiers ?? {Ctrl:true},
+      event.clipboardData?.getData('text/plain'), Boolean(shortcut));
   }
 
   sourceMenu.id = 'desktop-source-menu-' + session.id;

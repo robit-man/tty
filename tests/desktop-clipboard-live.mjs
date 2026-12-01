@@ -42,6 +42,48 @@ save()
 root.mainloop()
 `;
 
+async function browserClipboardFixture(page) {
+  const display = process.env.TTY_TEST_BROWSER_DISPLAY;
+  if (!display) await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {origin:new URL(page.url()).origin});
+  await page.evaluate(() => {
+    if (window.ttyClipboardFixture) return;
+    const clipboard = navigator.clipboard;
+    window.ttyClipboardFixture = {read:clipboard.readText.bind(clipboard), reads:0, writes:[]};
+    clipboard.readText = () => {
+      window.ttyClipboardFixture.reads++;
+      return Promise.reject(new DOMException('Native paste should not request clipboard access.', 'NotAllowedError'));
+    };
+    const write = clipboard.write.bind(clipboard);
+    clipboard.write = (...args) => {
+      window.ttyClipboardFixture.writes.push(navigator.userActivation.isActive);
+      return write(...args);
+    };
+  });
+  if (!display) return {
+    write:text => page.evaluate(text => navigator.clipboard.writeText(text), text),
+    read:() => page.evaluate(() => window.ttyClipboardFixture.read())
+  };
+  const xclip = process.env.TTY_TEST_XCLIP, env = {...process.env, DISPLAY:display};
+  return {
+    write:text => execFileSync(xclip, ['-selection', 'clipboard', '-in'], {env, input:text, stdio:['pipe', 'ignore', 'ignore']}),
+    read:() => execFileSync(xclip, ['-selection', 'clipboard', '-out', '-target', 'UTF8_STRING'], {env, encoding:'utf8'})
+  };
+}
+
+export async function verifyTerminalPaste(page) {
+  const browser = await browserClipboardFixture(page);
+  const input = page.locator('.xterm-helper-textarea');
+  for (const shift of ['', 'Shift+']) {
+    const text = shift ? 'NATIVE_SHIFT_PASTE' : 'NATIVE_PASTE';
+    await browser.write(text);
+    await input.press('Control+' + shift + 'v');
+    await page.waitForFunction(text => document.querySelector('.xterm-rows')?.textContent.includes(text), text);
+    assert.equal(await page.evaluate(text => document.querySelector('.xterm-rows').textContent.split(text).length, text), 2);
+  }
+  assert.equal(await page.evaluate(() => window.ttyClipboardFixture.reads), 0);
+  console.log('Terminal pasted both shortcuts through browser events without requesting clipboard reads');
+}
+
 export async function verifyClipboard(page, {provider = 'X11', browserClipboard = false} = {}) {
   assert.equal(await page.getByRole('button', {name:'Clipboard', exact:true}).count(), 0);
   if (!browserClipboard) return;
@@ -59,8 +101,7 @@ export async function verifyClipboard(page, {provider = 'X11', browserClipboard 
     env, input, stdio:['pipe', 'ignore', 'ignore'], timeout:3000
   });
   const viewport = page.locator('.desktop-viewport');
-  const writeBrowser = text => page.evaluate(text => navigator.clipboard.writeText(text), text);
-  const readBrowser = () => page.evaluate(() => navigator.clipboard.readText());
+  const {write:writeBrowser, read:readBrowser} = await browserClipboardFixture(page);
   async function waitFor(read, expected, message) {
     for (let attempt = 0; attempt < 45; attempt++) {
       if (await read() === expected) return;
@@ -70,23 +111,11 @@ export async function verifyClipboard(page, {provider = 'X11', browserClipboard 
   }
 
   try {
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {origin:new URL(page.url()).origin});
     await waitFor(() => readFile(state, 'utf8').then(JSON.parse, () => null), '', 'The remote editor did not start');
     xdotool('windowfocus', xdotool('search', '--name', '^TTY clipboard fixture$').trim());
     await viewport.focus();
     // x11vnc delays its first X11 clipboard update after the VNC connection opens.
     if (provider === 'VNC') await page.waitForTimeout(16000);
-
-    await page.evaluate(() => {
-      window.ttyClipboardGestures = [];
-      for (const method of ['readText', 'write']) {
-        const call = navigator.clipboard[method].bind(navigator.clipboard);
-        navigator.clipboard[method] = (...args) => {
-          window.ttyClipboardGestures.push([method, navigator.userActivation.isActive]);
-          return call(...args);
-        };
-      }
-    });
 
     for (const shift of ['', 'Shift+']) {
       const text = provider === 'X11' ? (shift || 'Normal ') + 'Clipboard 🐧\n'.repeat(140)
@@ -107,9 +136,9 @@ export async function verifyClipboard(page, {provider = 'X11', browserClipboard 
       await viewport.press('Control+' + shift + 'c');
       await waitFor(readBrowser, text, 'Copy did not reach the browser clipboard');
     }
-    const gestures = await page.evaluate(() => window.ttyClipboardGestures);
-    assert(gestures.some(([method, active]) => method === 'readText' && active));
-    assert(gestures.some(([method, active]) => method === 'write' && active));
+    const {reads, writes} = await page.evaluate(() => window.ttyClipboardFixture);
+    assert.equal(reads, 0);
+    assert(writes.some(Boolean));
 
     xdotool('key', 'F9');
     await writeBrowser('Keep this clipboard');
