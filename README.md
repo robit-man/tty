@@ -98,6 +98,8 @@ The browser pointer stays visible over the desktop and moves at local speed whil
 
 Tray v2.9.0 offers individual displays on X11 and GNOME Wayland. X11 also offers individual windows and the full desktop. RDP and VNC show the session provided by the host, including an enrolled RemoteApp on supported RDP servers. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop)
 
+TTY remembers the selected display or window when Desktop reopens or reconnects. Tray v2.10.0 adds speaker and microphone controls on native Linux and compatible RDP servers. Microphone sharing starts from the microphone button. On Linux, select **TTY Microphone** as the input in the remote app.
+
 Focus the remote desktop and use its copy and paste shortcuts. TTY sends the original shortcut to the remote app. Paste uses the browser's native clipboard event for **Ctrl+V** and, on browsers that support it, **Ctrl+Shift+V**. Clipboard transfer requires Control mode and supports up to 1 MiB of plain text on native Linux desktops and 256 KiB over RDP or VNC.
 
 The desktop uses the terminal’s authenticated relay connection to negotiate a temporary Cloudflare Quick Tunnel when the host can start one. TTY can return to the relay if the faster path drops. The desktop channel is encrypted end to end on either path. Starting with tray v2.9.3, X11 and GNOME Wayland send only changed JPEG tiles for small updates and use a full image for larger changes, source switches, or recovery. JPEG quality adapts to delivery speed with a fixed request size. The pane keeps its size when the remote desktop or selected window changes resolution. RDP and VNC use the bundled Apache Guacamole 1.6.0 client. [Apache Guacamole](https://guacamole.apache.org/)

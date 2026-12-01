@@ -1,6 +1,18 @@
 export function createTTYDesktop(TerminalSocket) {
   const template = document.getElementById('desktop-template');
   const panes = new WeakMap();
+  const suspended = new WeakSet();
+  const selections = new WeakMap();
+  function open(session) {
+    if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
+    let selection = selections.get(session);
+    if (!selection) {
+      selection = sourcePreference(session);
+      selections.set(session, selection);
+    }
+    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session)));
+    return true;
+  }
   return {
     open(session) {
       const current = panes.get(session);
@@ -8,12 +20,19 @@ export function createTTYDesktop(TerminalSocket) {
         current.close();
         return false;
       }
-      if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
-      panes.set(session, mountDesktop(TerminalSocket, template, session, () => panes.delete(session)));
-      return true;
+      return open(session);
     },
     onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
-    disconnect(session) { panes.get(session)?.close(); },
+    suspend(session) {
+      if (!panes.has(session)) return;
+      suspended.add(session);
+      panes.get(session).close();
+    },
+    restore(session) { if (suspended.delete(session)) open(session); },
+    disconnect(session) {
+      suspended.delete(session);
+      panes.get(session)?.close();
+    },
     focus(session) {
       const pane = panes.get(session);
       pane?.focus();
@@ -24,7 +43,251 @@ export function createTTYDesktop(TerminalSocket) {
   };
 }
 
-function mountDesktop(TerminalSocket, template, session, unmount) {
+function sourcePreference(session) {
+  async function fingerprint(value) {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  const storageKey = fingerprint(JSON.stringify([session.resume.key || session.resume.host, session.user]))
+    .then(hash => 'tty-desktop-source-' + hash, () => null);
+  const paneKey = key => session.quickPane?.id ? key + '-' + session.quickPane.id : key;
+  let saved = storageKey.then(key => {
+    try { return key && JSON.parse(localStorage.getItem(paneKey(key)) ?? localStorage.getItem(key)); }
+    catch (_) { return null; }
+  });
+  const identity = source => source.key || (source.id === 'desktop' ? 'desktop' :
+    source.id.startsWith('screen.') ? 'display:' + source.title.replace(/ \(\d+ × \d+\)$/, '') : 'window:' + source.title);
+  return {
+    async restore(sources) {
+      const choice = await saved;
+      if (!choice) return null;
+      try {
+        const matches = (await Promise.all(sources.map(async source =>
+          await fingerprint(identity(source)) === choice.hash ? source : null))).filter(Boolean);
+        return matches.find(source => source.id === choice.id) ?? (matches.length === 1 ? matches[0] : null);
+      } catch (_) { return null; }
+    },
+    remember(source) {
+      saved = fingerprint(identity(source)).then(hash => ({id:source.id, hash}), () => null);
+      const current = saved;
+      void Promise.all([storageKey, current]).then(([key, choice]) => {
+        if (current !== saved || !key || !choice) return;
+        try {
+          const entry = JSON.stringify(choice);
+          localStorage.setItem(key, entry);
+          if (paneKey(key) !== key) localStorage.setItem(paneKey(key), entry);
+        } catch (_) {}
+      });
+    }
+  };
+}
+
+const desktopAudioRate = 24000;
+const desktopMicFormat = 'audio/L16;rate=24000,channels=1';
+
+function registerDesktopMicrophone() {
+  class DesktopMicrophone extends AudioWorkletProcessor {
+    samples = new Uint8Array(960);
+    view = new DataView(this.samples.buffer);
+    position = 0;
+    phase = 0;
+
+    process(inputs) {
+      const input = inputs[0]?.[0];
+      if (!input) return true;
+      for (const sample of input) {
+        this.phase += 24000;
+        while (this.phase >= sampleRate) {
+          this.phase -= sampleRate;
+          this.view.setInt16(this.position, Math.max(-1, Math.min(1, sample)) * 32767, true);
+          this.position += 2;
+          if (this.position === this.samples.length) {
+            this.port.postMessage(this.samples);
+            this.position = 0;
+          }
+        }
+      }
+      return true;
+    }
+  }
+  registerProcessor('tty-microphone', DesktopMicrophone);
+}
+
+function desktopAudio(playback, microphone, notice, activePeer, send) {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  let context, worklet, input, intent, hear = false, next = 0, noticeTimer;
+  const queued = new Set();
+  const toggle = (button, enabled) => button.setAttribute('aria-pressed', String(enabled));
+  const request = (peer, direction, enabled) => send(peer, {type:'desktop-audio', direction, enabled});
+
+  function feedback(message) {
+    clearTimeout(noticeTimer);
+    notice.textContent = message || '';
+    notice.hidden = !message;
+    if (message) noticeTimer = setTimeout(() => { notice.hidden = true; }, 6500);
+  }
+
+  function stopPlayback() {
+    for (const node of queued) node.stop();
+    queued.clear();
+    next = 0;
+  }
+
+  function stopMicrophone() {
+    if (intent) request(intent.peer, 'microphone', false);
+    intent = null;
+    input?.tracks.forEach(track => track.stop());
+    input?.source.disconnect();
+    input?.node.disconnect();
+    input?.stream?.sendEnd();
+    input = null;
+    toggle(microphone, false);
+  }
+
+  playback.addEventListener('click', async () => {
+    const peer = activePeer();
+    if (!peer?.audio) return;
+    hear = !hear;
+    toggle(playback, hear);
+    if (!hear) {
+      stopPlayback();
+      request(peer, 'playback', false);
+      return;
+    }
+    try {
+      const sound = peer.guacamole ? window.Guacamole.AudioContextFactory.getAudioContext() : (context ??= new Audio());
+      await sound.resume();
+      if (hear && peer === activePeer()) request(peer, 'playback', true);
+    } catch (_) {
+      hear = false;
+      toggle(playback, false);
+      feedback('The browser could not start desktop audio.');
+    }
+  });
+
+  microphone.addEventListener('click', async () => {
+    if (intent) { stopMicrophone(); return; }
+    const peer = activePeer();
+    if (!peer?.microphone) return;
+    const attempt = intent = {peer, ready:false};
+    toggle(microphone, true);
+    let media;
+    try {
+      context ??= new Audio();
+      const resumed = context.resume();
+      void resumed.catch(() => {});
+      media = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}, video:false});
+      await resumed;
+      if (intent !== attempt) return;
+      if (!worklet) {
+        const url = URL.createObjectURL(new Blob(['(', registerDesktopMicrophone.toString(), ')();'],
+          {type:'text/javascript'}));
+        worklet = context.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+      }
+      await worklet;
+      if (intent !== attempt) return;
+      const tracks = media.getTracks(), source = context.createMediaStreamSource(media);
+      const node = new AudioWorkletNode(context, 'tty-microphone', {numberOfOutputs:0});
+      input = {tracks, source, node};
+      for (const track of tracks) track.addEventListener('ended', () => {
+        if (intent === attempt) stopMicrophone();
+      }, {once:true});
+      node.port.onmessage = ({data}) => {
+        if (intent !== attempt || !attempt.ready || peer !== activePeer()) return;
+        const pcm = btoa(String.fromCharCode(...data));
+        if (input.stream) input.stream.sendBlob(pcm);
+        else send(peer, {type:'desktop-mic', data:pcm});
+      };
+      source.connect(node);
+      request(peer, 'microphone', true);
+    } catch (_) {
+      if (intent === attempt) {
+        stopMicrophone();
+        feedback('The browser could not open the microphone.');
+      }
+    } finally {
+      if (intent !== attempt) media?.getTracks().forEach(track => track.stop());
+    }
+  });
+
+  return {
+    attach(peer) {
+      playback.hidden = !Audio || !peer?.audio;
+      microphone.hidden = !Audio || !peer?.microphone || !navigator.mediaDevices?.getUserMedia;
+      if (intent && intent.peer !== peer) stopMicrophone();
+      stopPlayback();
+      if (hear && peer?.audio) request(peer, 'playback', true);
+    },
+    guacamolePlayer(peer, stream, format) {
+      const player = window.Guacamole.AudioPlayer.getInstance(stream, format);
+      if (!player) return null;
+      const receive = stream.onblob;
+      stream.onblob = data => {
+        if (hear && peer === activePeer()) receive(data);
+        else stream.sendAck('Muted', 0);
+      };
+      return player;
+    },
+    receive(peer, reply) {
+      if (peer !== activePeer()) return;
+      if (reply.type === 'desktop-audio-status') {
+        if (reply.direction === 'playback' && !reply.enabled && reply.message) {
+          hear = false;
+          toggle(playback, false);
+          stopPlayback();
+          feedback(reply.message);
+        } else if (reply.direction === 'microphone' && intent?.peer === peer && input) {
+          if (!reply.enabled) {
+            stopMicrophone();
+            feedback(reply.message);
+          } else if (!peer.guacamole) {
+            intent.ready = true;
+            feedback('Select TTY Microphone on the remote desktop.');
+          } else if (!input.stream) {
+            const attempt = intent;
+            const stream = input.stream = peer.guacamole.createAudioStream(desktopMicFormat);
+            attempt.ready = true;
+            stream.onack = status => {
+              if (intent !== attempt) return;
+              if (status.isError()) {
+                stopMicrophone();
+                feedback('The remote desktop declined microphone input.');
+              }
+            };
+          }
+        }
+        return;
+      }
+      if (!hear || context?.state !== 'running' || next > context.currentTime + .25 ||
+          typeof reply.data !== 'string' || ![2560, 5120].includes(reply.data.length)) return;
+      let pcm;
+      try { pcm = Uint8Array.from(atob(reply.data), char => char.charCodeAt(0)); }
+      catch (_) { return; }
+      if (![1920, 3840].includes(pcm.length)) return;
+      const samples = new DataView(pcm.buffer), buffer = context.createBuffer(2, pcm.length / 4, desktopAudioRate);
+      for (let channel = 0; channel < 2; channel++) {
+        const destination = buffer.getChannelData(channel);
+        for (let i = 0; i < destination.length; i++) destination[i] = samples.getInt16(i * 4 + channel * 2, true) / 32768;
+      }
+      const node = context.createBufferSource();
+      node.buffer = buffer;
+      node.connect(context.destination);
+      next = Math.max(next, context.currentTime + .035);
+      node.start(next);
+      next += buffer.duration;
+      queued.add(node);
+      node.onended = () => queued.delete(node);
+    },
+    close() {
+      stopMicrophone();
+      stopPlayback();
+      clearTimeout(noticeTimer);
+      void context?.close().catch(() => {});
+    }
+  };
+}
+
+function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   const fragment = template.content.cloneNode(true);
   const $ = name => fragment.querySelector('.desktop-' + name);
   const actions = $('actions'), surface = $('surface'), viewport = $('viewport');
@@ -40,6 +303,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const maxFrame = 4 * 1024 * 1024;
   const maxClipboard = 1024 * 1024, clipboardChunk = 2048;
   const view = {peer:null, candidate:null, attempts:0, control:false, wantsControl:true};
+  const audio = desktopAudio($('audio'), $('microphone'), $('audio-status'), () => view.peer, send);
   const listeners = new AbortController();
   const observer = new ResizeObserver(() => {
     layout();
@@ -180,6 +444,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function close() {
     closed = true;
+    audio.close();
     releaseInput();
     closeClipboard();
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
@@ -237,7 +502,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   }
 
   function sourceList(list) {
-    return Array.isArray(list) ? list.filter(entry =>
+    return Array.isArray(list) ? list.slice(0, 32).filter(entry =>
       typeof entry?.id === 'string' && typeof entry.title === 'string') : [];
   }
 
@@ -279,6 +544,9 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
         item.addEventListener('click', () => {
           const active = view.peer;
           if (!active?.ready) return;
+          const choice = active.sources.find(entry => entry.id === source.id);
+          if (!choice) return;
+          selection.remember(choice);
           closeSourceMenu();
           if (selectedSource !== source.id) {
             selectedSource = source.id;
@@ -346,6 +614,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       closePeer(view.peer);
       view.peer = peer;
       view.candidate = null;
+      audio.attach(peer);
       updateSourceMenu(peer);
       control.disabled = !peer.canControl;
     }
@@ -441,6 +710,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     parser.oninstruction = (opcode, args) => tunnel.oninstruction(opcode, args);
     peer.readGuacamole = data => parser.receive(decoder.decode(data, {stream:true}));
     const client = peer.guacamole = new guac.Client(tunnel);
+    if (peer.audio) client.onaudio = (stream, format) => audio.guacamolePlayer(peer, stream, format);
     client.onclipboard = (stream, mimetype) => {
       const buffer = clipboardBuffer();
       let valid = mimetype === 'text/plain' && view.wantsControl;
@@ -493,6 +763,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     }
     if (view.peer !== peer) return;
     view.peer = null;
+    audio.attach(null);
     view.control = false;
     closeClipboard();
     closeSourceMenu();
@@ -524,9 +795,14 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       peer.sources = sourceList(reply.sources);
       peer.canControl = reply.control === true;
       peer.clipboard = reply.clipboard === true;
+      peer.audio = reply.audio === true;
+      peer.microphone = reply.microphone === true;
       peer.tileSize = reply.tileSize === 96 ? reply.tileSize : 0;
       const candidate = view.candidate === peer;
       if (!candidate) {
+        if (!selectedSource) selectedSource = (await selection.restore(peer.sources))?.id ?? '';
+        if (closed || view.peer !== peer) return;
+        audio.attach(peer);
         setup.hidden = true;
         updateSourceMenu(peer);
         control.disabled = !peer.canControl;
@@ -545,6 +821,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
         view.requestedUpgrade = true;
         send({socket:session.socket}, {type:'desktop-upgrade'});
       }
+    } else if (reply.type === 'desktop-audio-status' || reply.type === 'desktop-audio-pcm') {
+      audio.receive(peer, reply);
     } else if (reply.type === 'desktop-clipboard-data' || reply.type === 'desktop-clipboard-result') {
       receiveClipboard(peer, reply);
     } else if (reply.type === 'desktop-sources' && view.peer === peer) {
@@ -1142,7 +1420,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
   status.textContent = 'Opening desktop…';
   observer.observe(viewport);
-  focus();
+  if (session.panel.dataset.active !== 'false') focus();
   fallback();
   return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey};
 }
