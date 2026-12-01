@@ -246,7 +246,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     allowInput();
     notice.hidden = true;
     const backend = peer.backend ? ' · ' + peer.backend.toUpperCase() : '';
-    const detail = (peer.direct ? 'Cloudflare Tunnel' : 'TTY Relay') + backend + ' · ' + width + ' × ' + height;
+    const detail = (peer.direct ? 'Cloudflare Tunnel' : peer.socket.route || 'TTY Relay') + backend + ' · ' + width + ' × ' + height;
     if (status.textContent !== detail) {
       status.textContent = detail;
       session.desktopButton.title = 'Return to terminal · ' + detail;
@@ -366,7 +366,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
         send(peer, {type:'desktop-select', source:peer.source});
         peer.deadline = setTimeout(() => channelLost(peer), 8000);
       } else selectSource(peer);
-      if (!peer.direct && !view.requestedUpgrade && session.resume.host.startsWith('relay.')) {
+      const relay = !peer.socket.route || peer.socket.route === 'TTY Relay';
+      if (!peer.direct && relay && !view.requestedUpgrade && session.resume.host.startsWith('relay.')) {
         view.requestedUpgrade = true;
         send({socket:session.socket}, {type:'desktop-upgrade'});
       }

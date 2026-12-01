@@ -14,13 +14,14 @@ const engine = process.env.TTY_WEBKIT ? webkit : chromium;
 const mobile = process.env.TTY_TEST_MOBILE === '1';
 const relayOnly = process.env.TTY_TEST_RELAY_ONLY === '1';
 const testFailback = process.env.TTY_TEST_FAILBACK === '1';
+const peerRoute = process.env.TTY_TEST_PEER_ROUTE;
 const browser = await engine.launch({
   executablePath: process.env.TTY_WEBKIT || process.env.TTY_CHROMIUM,
-  ...(engine === chromium ? {args:['--no-sandbox', '--disable-quic']} : {})
+  ...(engine === chromium ? {args:['--no-sandbox', '--disable-quic', ...(peerRoute ? ['--disable-features=WebRtcHideLocalIpsWithMdns'] : [])]} : {})
 });
 
 try {
-  const page = await browser.newPage(mobile ? devices['iPhone 15'] : {});
+  const page = await browser.newPage({...mobile && devices['iPhone 15'], ignoreHTTPSErrors:Boolean(peerRoute)});
   if (process.env.TTY_STAGE) {
     await page.route(site, route => route.fulfill({path:process.env.TTY_STAGE, contentType:'text/html'}));
   }
@@ -56,7 +57,7 @@ try {
   await canvas.waitFor({timeout:15000}).catch(async error => {
     throw new Error('Desktop did not paint: ' + await status.textContent(), {cause:error});
   });
-  const target = relayOnly ? 'TTY Relay' : 'Cloudflare Tunnel';
+  const target = peerRoute || (relayOnly ? 'TTY Relay' : 'Cloudflare Tunnel');
   await page.waitForFunction(name => document.querySelector('.desktop-status').textContent.startsWith(name), target,
     {timeout:65000}).catch(async error => {
     throw new Error(target + ' did not carry the desktop: ' + await status.textContent(), {cause:error});
