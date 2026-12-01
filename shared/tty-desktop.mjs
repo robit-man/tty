@@ -31,7 +31,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const canvas = $('screen');
   const context = canvas.getContext('2d', {alpha:false});
   const sources = $('source'), mode = $('mode'), control = $('control'), right = $('right'), keyboard = $('keyboard');
-  const sourceLabel = $('source-label'), sourceMenu = $('source-menu');
+  const sourceLabel = $('source-label'), sourceMenu = $('source-menu'), touchMode = $('touch-mode');
   const field = $('typing'), notice = $('notice'), status = $('status'), retry = $('retry'), setup = $('setup');
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
@@ -47,15 +47,17 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const sourceItems = new Map();
   let selectedSource = '';
   let rightClick = false, buttons = 0, closed = false, cover = false;
-  let panX = .5, panY = .5;
+  let panX = .5, panY = .5, zoom = 1;
+  let relativeTouch = false, pinch = null, pinched = false;
+  let cursor = {x:.5, y:.5};
   const clamp = value => Math.max(0, Math.min(1, value));
 
   function layout(bounds = viewport.getBoundingClientRect()) {
     const width = bounds.width, height = bounds.height;
     if (canvas.hidden || !width || !height) return null;
     const scale = (cover ? Math.max : Math.min)(width / canvas.width, height / canvas.height);
-    const w = canvas.width * scale, h = canvas.height * scale;
-    const x = (width - w) * (cover ? panX : .5), y = (height - h) * (cover ? panY : .5);
+    const w = canvas.width * scale * zoom, h = canvas.height * scale * zoom;
+    const x = (width - w) * (w > width ? panX : .5), y = (height - h) * (h > height ? panY : .5);
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
     canvas.style.transform = `translate(${x}px, ${y}px)`;
@@ -117,6 +119,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     peer.painted = false;
     if (view.peer === peer) allowInput();
     peer.source = selectedSource;
+    zoom = 1;
+    cursor = {x:.5, y:.5};
     send(peer, {type:'desktop-select', source:peer.source});
   }
 
@@ -444,7 +448,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     const bounds = viewport.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return false;
     const localX = event.clientX - bounds.left, localY = event.clientY - bounds.top;
-    if (cover) {
+    if (cover && zoom === 1) {
       panX = clamp(localX / bounds.width);
       // Leave a quarter of the pane at either end for reaching desktop bars.
       panY = clamp((localY / bounds.height - .25) * 2);
@@ -455,8 +459,13 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     const inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
     if (view.peer.hostCursor) viewport.style.cursor = inside ? 'none' : '';
     if (requireHit && !inside) return false;
-    const position = {x:clamp(x), y:clamp(y)};
     if (takeFocus) focus();
+    movePointer({x:clamp(x), y:clamp(y)}, nextButtons, wheel);
+    return true;
+  }
+
+  function movePointer(position, nextButtons, wheel = 0) {
+    cursor = position;
     buttons = nextButtons;
     const client = view.peer.guacamole;
     if (client) {
@@ -468,39 +477,131 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     } else {
       send(view.peer, {type:'desktop-pointer', ...position, buttons, wheel});
     }
-    return true;
+  }
+
+  function touchPoint() {
+    const [a, b] = fingers.values();
+    return {x:(a.x + b.x) / 2, y:(a.y + b.y) / 2, distance:Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))};
+  }
+
+  function beginPinch() {
+    pinched = true;
+    const bounds = viewport.getBoundingClientRect(), image = layout(bounds);
+    if (!image) return;
+    if (buttons && view.control) movePointer(cursor, 0);
+    const point = touchPoint();
+    pinch = {distance:point.distance, zoom,
+      x:clamp((point.x - bounds.left - image.x) / image.w),
+      y:clamp((point.y - bounds.top - image.y) / image.h)};
+  }
+
+  function zoomTouch() {
+    if (!pinch) return;
+    const bounds = viewport.getBoundingClientRect(), point = touchPoint();
+    zoom = Math.max(1, Math.min(4, pinch.zoom * point.distance / pinch.distance));
+    const image = layout(bounds);
+    if (!image) return;
+    panX = image.w > bounds.width ? clamp((point.x - bounds.left - pinch.x * image.w) / (bounds.width - image.w)) : .5;
+    panY = image.h > bounds.height ? clamp((point.y - bounds.top - pinch.y * image.h) / (bounds.height - image.h)) : .5;
+    layout(bounds);
+  }
+
+  function moveRelative(dx, dy) {
+    const bounds = viewport.getBoundingClientRect(), image = layout(bounds);
+    if (!image) return;
+    const next = {x:clamp(cursor.x + dx / image.w), y:clamp(cursor.y + dy / image.h)};
+    const x = next.x * image.w + image.x, y = next.y * image.h + image.y;
+    const visible = (pos, total, offset, size, pan) => {
+      if (size <= total || (pos >= 12 && pos <= total - 12)) return pan;
+      const edge = Math.max(12, Math.min(total - 12, pos));
+      return clamp((offset + edge - pos) / (total - size));
+    };
+    panX = visible(x, bounds.width, image.x, image.w, panX);
+    panY = visible(y, bounds.height, image.y, image.h, panY);
+    layout(bounds);
+    movePointer(next, 0);
   }
 
   viewport.addEventListener('pointerdown', event => {
-    const touch = event.pointerType === 'touch';
+    if (event.pointerType === 'touch') {
+      if (canvas.hidden) return;
+      event.preventDefault();
+      focus();
+      viewport.setPointerCapture(event.pointerId);
+      const {clientX:x, clientY:y} = event;
+      fingers.set(event.pointerId, {x, y, startX:x, startY:y, dragging:false});
+      if (fingers.size === 2) beginPinch();
+      return;
+    }
     const button = [1, 4, 2][event.button] || 0;
-    const pressed = touch ? (fingers.size ? 0 : rightClick ? 2 : 1) : ((event.buttons | button) & 7);
-    if (!pointer(event, pressed, 0, true, true)) return;
+    if (!pointer(event, (event.buttons | button) & 7, 0, true, true)) return;
     event.preventDefault();
     viewport.setPointerCapture(event.pointerId);
-    if (touch) fingers.set(event.pointerId, event.clientY);
   });
   viewport.addEventListener('pointermove', event => {
     if (event.pointerType !== 'touch') {
       const captured = viewport.hasPointerCapture(event.pointerId);
       pointer(event, captured ? event.buttons & 7 : 0, 0, !captured);
-    } else if (fingers.has(event.pointerId)) {
-      const dy = event.clientY - fingers.get(event.pointerId);
-      if (fingers.size === 1 || Math.abs(dy) > 12) {
-        fingers.set(event.pointerId, event.clientY);
-        pointer(event, buttons, fingers.size > 1 ? (dy > 0 ? -1 : 1) : 0);
+      return;
+    }
+    const finger = fingers.get(event.pointerId);
+    if (!finger) return;
+    const previous = {x:finger.x, y:finger.y};
+    finger.x = event.clientX;
+    finger.y = event.clientY;
+    if (fingers.size >= 2) {
+      zoomTouch();
+      return;
+    }
+    if (pinched || !view.control) return;
+    if (!finger.dragging && Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < 6) return;
+    if (relativeTouch) moveRelative(finger.x - previous.x, finger.y - previous.y);
+    else {
+      if (!finger.dragging) {
+        pointer({clientX:finger.startX, clientY:finger.startY}, rightClick ? 2 : 1, 0, true);
+      }
+      if (buttons) pointer(event, buttons);
+    }
+    finger.dragging = true;
+  });
+
+  function endTouch(event, canceled = false) {
+    const finger = fingers.get(event.pointerId);
+    if (!finger) return;
+    fingers.delete(event.pointerId);
+    if (fingers.size >= 2) {
+      beginPinch();
+      return;
+    }
+    pinch = null;
+    if (view.control && !pinched) {
+      if (buttons) movePointer(cursor, 0);
+      else if (!finger.dragging && !canceled) {
+        if (relativeTouch) {
+          movePointer(cursor, rightClick ? 2 : 1);
+          movePointer(cursor, 0);
+        } else if (pointer(event, rightClick ? 2 : 1, 0, true)) {
+          movePointer(cursor, 0);
+        }
       }
     }
-  });
+    if (!fingers.size) {
+      pinched = false;
+      resetRightClick();
+    }
+  }
+
   viewport.addEventListener('pointerup', event => {
-    if (!viewport.hasPointerCapture(event.pointerId)) return;
-    const touch = event.pointerType === 'touch';
-    if (touch) fingers.delete(event.pointerId);
-    pointer(event, touch ? 0 : event.buttons & 7);
-    if (touch) resetRightClick();
+    if (event.pointerType === 'touch') endTouch(event);
+    else if (viewport.hasPointerCapture(event.pointerId)) pointer(event, event.buttons & 7);
+  });
+  viewport.addEventListener('pointercancel', event => {
+    if (event.pointerType === 'touch') endTouch(event, true);
+    else releaseInput();
   });
   viewport.addEventListener('lostpointercapture', event => {
-    if (buttons || fingers.has(event.pointerId)) releaseInput();
+    if (event.pointerType === 'touch') endTouch(event, true);
+    else if (buttons) releaseInput();
   });
   viewport.addEventListener('contextmenu', event => { if (view.control) event.preventDefault(); });
   viewport.addEventListener('wheel', event => {
@@ -535,6 +636,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     if (view.control) send(view.peer, {type:'desktop-release'});
     buttons = 0;
     fingers.clear();
+    pinch = null;
+    pinched = false;
     resetRightClick();
   }
   viewport.addEventListener('blur', releaseInput);
@@ -634,6 +737,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   }, {capture:true, signal:listeners.signal});
   mode.addEventListener('click', () => {
     cover = !cover;
+    zoom = 1;
     panX = panY = .5;
     mode.textContent = cover ? 'Cover' : 'Fit';
     mode.title = 'Viewport mode: ' + mode.textContent;
@@ -646,6 +750,14 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     control.textContent = view.wantsControl ? 'Control' : 'View';
     control.setAttribute('aria-pressed', String(view.wantsControl));
     allowInput();
+    focus();
+  });
+  touchMode.addEventListener('click', () => {
+    releaseInput();
+    relativeTouch = !relativeTouch;
+    touchMode.textContent = relativeTouch ? 'Relative' : 'Direct';
+    touchMode.title = 'Touch mode: ' + touchMode.textContent;
+    touchMode.setAttribute('aria-label', touchMode.title);
     focus();
   });
   right.addEventListener('click', () => {

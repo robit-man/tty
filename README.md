@@ -32,6 +32,38 @@ The room address comes from a per-user random identity stored on the host. At st
 
 Run the hosted relay tests using `TTY_RELAY_TEST_URL=wss://tty-relay.pointblankllc.com` with the companion tray repo’s `tests/test_relay.py`. The relay Worker configuration is in [relay/wrangler.toml](relay/wrangler.toml).
 
+### Peer signaling for a persistent Relay key
+
+A configured TTY page starts the machine connection over TTY Relay and WebRTC concurrently. Each signaling provider can introduce the same browser and machine independently. On peer routes, TTY verifies an Ed25519 proof against the machine's installed public key pin. The proof ties the challenge to both WebRTC peers and the Relay key's room. TTY selects the first connection that completes the existing Noise handshake, then closes the other attempts before sending SSH authentication. Subsequent terminal, desktop, and file operations use the existing gateway. Reconnect starts a fresh race and uses the existing session resume protocol.
+
+The 64-character Relay key remains the same when routes change or the host restarts. TTY derives separate room and sign-in material from that key. **Cycle Relay address** still rotates the host's private identity and invalidates the old key. Networks can block every route, particularly direct WebRTC across strict NATs. Supply operator-approved TURN endpoints if the network requires relayed WebRTC.
+
+The peer companion uses Trystero for Nostr, MQTT, WebTorrent trackers, its WebSocket relay, Supabase, and Firebase. The NATS adapter uses the existing NATS client. Browser sharing and MCP retain their existing share protocol.
+
+1. On the host, install Node.js 22 or newer and run `npm ci` in this TTY checkout. Use tray v2.9.0 or newer.
+2. Create `~/.config/pointblank-tty/signaling.json` as the account that owns the Relay with the settings below. Use absolute paths to Node and this checkout’s `scripts/tty-peer-host.mjs`.
+3. Stop and start the host’s Relay terminal. On Linux, run `cloudflared-quick-tunnelctl status --json | jq '.relay_peer_pin | {(.room): .public_key}'` to export the public pin. Treat the full unfiltered status as private because it contains the Relay key.
+4. Serve a copy of `index.html` over HTTPS with the same `providers`, `relay` and `iceServers` values in `script#tty-network-config`. Add the public map from step 3 as `hostKeys` in that block. Keep host paths and private credentials out of the HTML. Refresh the public pin after cycling the Relay address.
+5. Paste the existing raw Relay key into the configured TTY page.
+
+```json
+{
+  "node": "/usr/bin/node",
+  "companion": "/opt/tty/scripts/tty-peer-host.mjs",
+  "relay": true,
+  "providers": [
+    {"type":"nats","urls":["wss://nats.example.org"]},
+    {"type":"mqtt","urls":["wss://mqtt.example.org/mqtt"]},
+    {"type":"nostr","urls":["wss://nostr.example.org"]}
+  ],
+  "iceServers": [{"urls":"stun:stun.example.org:3478"}]
+}
+```
+
+Use `torrent` for an approved WebTorrent WebSocket tracker and `websocket` for a Trystero WebSocket relay. Both take a `urls` array. Use `firebase` with a Realtime Database `url`, or `supabase` with a project `url` and a public client `key` scoped by the project's realtime policies. Set `relay` to `false` on both ends for a peer-only deployment. A standard TTY page ships with its existing TTY Relay path active. The peer adapters require explicitly configured endpoints.
+
+The live test in `tests/browser-network-live.mjs` uses Playwright's Chromium, a test HTTPS certificate, isolated signaling services, and a controlled SSH account. Set `TTY_PLAYWRIGHT` to Playwright's module path and `TTY_SIGNALING_FIXTURE` to the fixture directory containing `cert.pem`, `key.pem`, `relay-key`, `peer-pin.json`, `password`, and the host's `home/.config/pointblank-tty/signaling.json`. `TTY_PROVIDER` selects a comma-separated subset from the fixture configuration. `TTY_BLOCK_PORT` simulates an unavailable broker, and `TTY_SWITCH_ROUTE=1` verifies live PTY resume with a second provider and an SSH authentication log in `auth-log`.
+
 Serve `index.html` over HTTPS for a standalone TTY. The standalone page links directly to release downloads. To serve the installers from your own host alongside TTY, run `bash scripts/stage-site.sh site` with an authenticated GitHub CLI and publish the resulting directory. GitHub Pages uses this script and refreshes the installers daily.
 
 ### Relay deployment and verification
@@ -44,9 +76,9 @@ The hosted relay transferred 64 MiB in each direction three times over one authe
 
 ## Remote desktop
 
-Sign in to SSH in TTY and use the monitor icon to switch that pane between the terminal and its desktop. **Fit** shows the whole screen. **Cover** fills the pane and pans over the desktop as the pointer moves. Mouse and keyboard input are enabled when the desktop opens. Use **Control** to switch to View mode. On touch screens, use the pane bar for a right-click tap or to open the on-screen keyboard.
+Sign in to SSH in TTY and use the monitor icon to switch that pane between the terminal and its desktop. **Fit** shows the whole screen. **Cover** fills the pane and pans over the desktop as the pointer moves. Mouse and keyboard input are enabled when the desktop opens. Use **Control** to switch to View mode. Pinch with two fingers to zoom. In **Direct** mode, taps and drags follow the finger. Switch to **Relative** to move the remote cursor with a drag and click at its current position. The pane bar also offers right-click and keyboard controls.
 
-Tray v2.7.2 discovers local GNOME Wayland and X11 desktops. X11 also offers individual windows. RDP and VNC show the session provided by the host, including an enrolled RemoteApp on supported RDP servers. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop)
+Tray v2.9.0 offers individual displays on X11 and GNOME Wayland. X11 also offers individual windows and the full desktop. RDP and VNC show the session provided by the host, including an enrolled RemoteApp on supported RDP servers. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop)
 
 The desktop uses the terminal’s authenticated relay connection to negotiate a temporary Cloudflare Quick Tunnel when the host can start one. TTY can return to the relay if the faster path drops. The desktop channel is encrypted end to end on either path. Native Linux streaming adapts JPEG quality to delivery speed with a fixed request size. The pane keeps its size when the remote desktop or selected window changes resolution. RDP and VNC use the bundled Apache Guacamole 1.6.0 client. [Apache Guacamole](https://guacamole.apache.org/)
 

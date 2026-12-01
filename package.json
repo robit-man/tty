@@ -10,6 +10,19 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@nats-io/nats-core": "3.5.0",
-    "@xterm/headless": "5.5.0"
+    "@trystero-p2p/core": "0.27.0",
+    "@trystero-p2p/firebase": "0.27.0",
+    "@trystero-p2p/mqtt": "0.27.0",
+    "@trystero-p2p/nostr": "0.27.0",
+    "@trystero-p2p/supabase": "0.27.0",
+    "@trystero-p2p/torrent": "0.27.0",
+    "@trystero-p2p/ws-relay": "0.27.0",
+    "@xterm/headless": "5.5.0",
+    "esbuild": "0.28.2",
+    "werift": "0.29.1",
+    "ws": "8.23.1"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "1.13.6"
   }
 }

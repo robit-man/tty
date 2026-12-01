@@ -1,8 +1,22 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import { build } from 'esbuild';
 
 const index = new URL('../index.html', import.meta.url);
 const existing = await readFile(index, 'utf8');
 let rendered = existing;
+{
+  const { outputFiles } = await build({
+    entryPoints:[new URL('../shared/tty-network-browser.mjs', import.meta.url).pathname],
+    bundle:true, format:'iife', platform:'browser', target:'es2022', minify:true,
+    legalComments:'inline', supported:{'template-literal':false}, write:false
+  });
+  const marker = '<script id="tty-network-transport">';
+  const first = rendered.indexOf(marker);
+  const last = rendered.indexOf('</script>', first);
+  if (first < 0 || last < 0) throw new Error('Missing TTY networking script');
+  const source = outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+  rendered = rendered.slice(0, first + marker.length) + '\n' + source + rendered.slice(last);
+}
 {
   const vendor = new URL('../shared/vendor/', import.meta.url);
   const parts = await Promise.all(['guacamole-LICENSE', 'guacamole-NOTICE', 'guacamole-1.6.0.js']

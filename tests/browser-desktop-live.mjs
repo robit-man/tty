@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 
 // The SSH fixture opens the desktop helper on a private Xvfb display. Its two
@@ -66,8 +67,35 @@ try {
   const overlap = await canvas.evaluate(el => [...el.getContext('2d').getImageData(360, 225, 1, 1).data]);
   assert(overlap[0] > 200 && overlap[2] < 70, 'The desktop fixture did not have overlapping windows: ' + overlap);
   const sources = panel.locator('.desktop-source');
-  const menu = panel.getByRole('group', {name:'Desktop or application window'});
+  const menu = panel.getByRole('group', {name:'Desktop, display or application window'});
   const clickSource = button => mobile ? button.tap() : button.click();
+  const mouseLocation = () => {
+    const output = execFileSync('xdotool', ['getmouselocation', '--shell'], {
+      env:{...process.env, DISPLAY:process.env.TTY_TEST_DISPLAY}, encoding:'utf8'
+    });
+    return Number(/^X=(\d+)$/m.exec(output)[1]);
+  };
+  if (process.env.TTY_TEST_DISPLAY) {
+    await clickSource(sources);
+    await menu.getByRole('button', {name:/Display LEFT/}).waitFor();
+    await clickSource(menu.getByRole('button', {name:/Display RIGHT/}));
+    await page.waitForFunction(() => {
+      const screen = document.querySelector('.desktop-screen');
+      return !screen.hidden && screen.width === 512 && screen.height === 700;
+    });
+    assert.deepEqual(await viewport.boundingBox(), before);
+    const sample = await canvas.evaluate(el => [...el.getContext('2d').getImageData(8, 125, 1, 1).data]);
+    assert(sample[0] > 200 && sample[2] < 70, 'Capture did not start at the right display offset.');
+    const point = await canvas.evaluate(el => {
+      const a = el.getBoundingClientRect(), b = el.parentElement.getBoundingClientRect();
+      return {x:a.left - b.left + a.width * .65, y:a.top - b.top + a.height * .65};
+    });
+    if (mobile) await viewport.tap({position:point});
+    else await viewport.click({position:point});
+    for (let attempt = 0; attempt < 20 && mouseLocation() < 512; attempt++) await page.waitForTimeout(50);
+    assert(mouseLocation() >= 512, 'Remote pointer was sent to the wrong display.');
+    console.log('PASS selected the right display, cropped pixels, and mapped pointer into its X11 region');
+  }
   await clickSource(sources);
   await menu.getByRole('button', {name:'Orange application', exact:true}).waitFor();
   await page.waitForTimeout(250);
@@ -106,6 +134,40 @@ try {
   });
   if (mobile) {
     await viewport.tap({position:targetPoint});
+    if (process.env.TTY_TEST_DISPLAY && engine === chromium) {
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints:points.map(([x, y], id) => ({x, y, id}))
+      });
+      const rect = await canvas.boundingBox(), cx = rect.x + rect.width * .5, cy = rect.y + rect.height * .5;
+      // Let the previous direct tap reach the fixture before measuring the pinch.
+      await page.waitForTimeout(250);
+      const beforePinch = (await contents()).length;
+      await touch('touchStart', [[cx - 26, cy]]);
+      await touch('touchStart', [[cx - 26, cy], [cx + 26, cy]]);
+      await touch('touchMove', [[cx - 65, cy], [cx + 65, cy]]);
+      await touch('touchEnd', []);
+      assert((await canvas.boundingBox()).width > rect.width * 1.5);
+      assert.deepEqual(await viewport.boundingBox(), before);
+      assert.doesNotMatch((await contents()).slice(beforePinch), /button/);
+      await mode.click();
+      await mode.click();
+
+      await panel.getByRole('button', {name:'Touch mode: Direct'}).click();
+      await panel.getByRole('button', {name:'Touch mode: Relative'}).waitFor();
+      const x0 = mouseLocation();
+      await touch('touchStart', [[cx + 60, cy]]);
+      await touch('touchMove', [[cx + 84, cy]]);
+      await touch('touchEnd', []);
+      for (let attempt = 0; attempt < 20 && mouseLocation() === x0; attempt++) await page.waitForTimeout(50);
+      const x1 = mouseLocation();
+      assert(x1 - x0 > 8 && x1 - x0 < 80, 'Relative drag moved the cursor to the finger instead of applying a delta.');
+      await viewport.tap({position:targetPoint});
+      await page.waitForTimeout(150);
+      assert.equal(mouseLocation(), x1);
+      await panel.getByRole('button', {name:'Touch mode: Relative'}).click();
+      console.log('PASS two-finger zoom without a click, relative drag, and relative tap at the existing cursor');
+    }
     await panel.locator('.desktop-right').click();
     await viewport.tap({position:targetPoint});
     await panel.locator('.desktop-keyboard').click();
