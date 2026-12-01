@@ -40,6 +40,19 @@ for (const [name, install] of [
   if (first < 0 || last < 0 || source.includes('</script')) throw new Error('Invalid standalone script: ' + name);
   rendered = rendered.slice(0, first + start.length) + '\n(() => {\n' + source + install + '\n})();\n' + rendered.slice(last);
 }
+{
+  const {outputFiles} = await build({
+    entryPoints:[new URL('../shared/tty-device-passkey.mjs', import.meta.url).pathname],
+    bundle:true, format:'iife', globalName:'TTYDevicePasskey', platform:'browser', target:'es2022',
+    minify:true, legalComments:'inline', write:false
+  });
+  const marker = '<script id="tty-device-passkey">';
+  const first = rendered.indexOf(marker);
+  const last = rendered.indexOf('</script>', first);
+  if (first < 0 || last < 0) throw new Error('Missing TTY device passkey script');
+  const source = outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+  rendered = rendered.slice(0, first + marker.length) + '\n' + source + rendered.slice(last);
+}
 if (process.argv.includes('--check')) {
   if (existing !== rendered) throw new Error('Run npm run build to refresh the standalone transport scripts');
 } else if (existing !== rendered) {

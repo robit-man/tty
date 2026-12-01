@@ -1180,6 +1180,8 @@ dialog::backdrop { background: transparent; }
             placeholder="Confirm workspace passphrase" aria-label="Confirm workspace passphrase" maxlength="256" hidden>
       </div>
       <button id="quick-sign-in" class="modal-button primary" type="button">Sign in and save</button>
+      <p id="quick-device-hint" class="quick-hint" hidden>Your passkey verifies you. TTY keeps the encryption key in this browser profile, where the saved logins can be opened.</p>
+      <button id="quick-device-sign-in" class="modal-button" type="button" hidden>Use passkey on this browser</button>
       <button id="quick-switch-key" class="modal-button" type="button" hidden>Use a workspace passphrase</button>
       <button id="quick-sign-in-sso" class="modal-button" type="button" hidden>Sign in and save with SSO</button>
       <button id="quick-sign-in-once" class="modal-button" type="button">Sign in without saving</button>
@@ -21392,6 +21394,9 @@ Guacamole.VideoPlayer.getInstance = function getInstance(stream, layer, mimetype
 };
 
 </script>
+<script id="tty-device-passkey">
+var TTYDevicePasskey=(()=>{var pe=Object.defineProperty;var It=Object.getOwnPropertyDescriptor;var St=Object.getOwnPropertyNames;var vt=Object.prototype.hasOwnProperty;var Nt=(e,t)=>{for(var r in t)pe(e,r,{get:t[r],enumerable:!0})},$t=(e,t,r,n)=>{if(t&&typeof t=="object"||typeof t=="function")for(let o of St(t))!vt.call(e,o)&&o!==r&&pe(e,o,{get:()=>t[o],enumerable:!(n=It(t,o))||n.enumerable});return e};var Mt=e=>$t(pe({},"__esModule",{value:!0}),e);var hr={};Nt(hr,{key:()=>pr,registration:()=>fr,remove:()=>yr,verify:()=>lr});var Ot=["Object","Uint8Array","RegExp","Date","Error","Map","Set","WeakMap","WeakSet","ArrayBuffer","SharedArrayBuffer","DataView","Promise","URL","HTMLElement","Int8Array","Uint8ClampedArray","Int16Array","Uint16Array","Int32Array","Uint32Array","Float32Array","Float64Array","BigInt64Array","BigUint64Array","Tagged","Number","String","Boolean","BigInt","Symbol"];function Te(e){if(e===null)return"null";if(e===void 0)return"undefined";if(e===!0||e===!1)return"boolean";let t=typeof e;if(t==="string"||t==="number"||t==="bigint"||t==="symbol")return t;if(t==="function")return"Function";if(Array.isArray(e))return"Array";if(e instanceof Uint8Array)return"Uint8Array";if(e.constructor===Object)return"Object";let r=jt(e);return r||"Object"}function jt(e){let t=Object.prototype.toString.call(e).slice(8,-1);if(Ot.includes(t))return t}var i=class{constructor(t,r,n){this.major=t,this.majorEncoded=t<<5,this.name=r,this.terminal=n}toString(){return`Type[${this.major}].${this.name}`}compare(t){return this.major<t.major?-1:this.major>t.major?1:0}static equals(t,r){return t===r||t.major===r.major&&t.name===r.name}};i.uint=new i(0,"uint",!0);i.negint=new i(1,"negint",!0);i.bytes=new i(2,"bytes",!0);i.string=new i(3,"string",!0);i.array=new i(4,"array",!1);i.map=new i(5,"map",!1);i.tag=new i(6,"tag",!1);i.float=new i(7,"float",!0);i.false=new i(7,"false",!0);i.true=new i(7,"true",!0);i.null=new i(7,"null",!0);i.undefined=new i(7,"undefined",!0);i.break=new i(7,"break",!0);var u=class{constructor(t,r,n){this.type=t,this.value=r,this.encodedLength=n,this.encodedBytes=void 0,this.byteValue=void 0}toString(){return`Token[${this.type}].${this.value}`}};var V=class{constructor(){this.home=new Uint8Array(2048),this.buf=this.home,this.pos=0,this.start=0,this.segs=[],this.segLen=0}reset(){this.buf.length>this.home.length&&this.buf.length<=65536&&(this.home=this.buf),this.buf=this.home,this.pos=0,this.start=0,this.segs.length>0&&(this.segs=[],this.segLen=0)}grow(t){let r=this.pos-this.start;if(this.buf.length>=262144)r>0&&(this.segs.push(this.buf.subarray(this.start,this.pos)),this.segLen+=r),this.buf=new Uint8Array(t>262144?t:262144),this.pos=0,this.start=0;else{let n=this.buf.length*2;for(;n<r+t;)n*=2;let o=new Uint8Array(n);o.set(this.buf.subarray(this.start,this.pos)),this.buf=o,this.pos=r,this.start=0}}pushByte(t){this.pos>=this.buf.length&&this.grow(1),this.buf[this.pos++]=t}pushArr(t){let r=t.length;this.pos+r>this.buf.length&&this.grow(r);let n=this.buf,o=this.pos;for(let s=0;s<r;s++)n[o++]=t[s];this.pos=o}pushBytes(t){let r=t.length;if(r>=1024){this.pos>this.start&&(this.segs.push(this.buf.subarray(this.start,this.pos)),this.segLen+=this.pos-this.start),this.segs.push(t),this.segLen+=r,this.start=this.pos;return}this.pos+r>this.buf.length&&this.grow(r);let n=this.buf,o=this.pos;if(r<16)for(let s=0;s<r;s++)n[o++]=t[s];else n.set(t,o),o+=r;this.pos=o}push(t){Array.isArray(t)?this.pushArr(t):this.pushBytes(t)}toBytes(t=!1){let r;if(this.segs.length===0)r=new Uint8Array(this.buf.subarray(this.start,this.pos));else{r=new Uint8Array(this.segLen+(this.pos-this.start));let n=0;for(let o of this.segs)r.set(o,n),n+=o.length;r.set(this.buf.subarray(this.start,this.pos),n)}return t&&this.reset(),r}},F=class{constructor(t){this.dest=t,this.cursor=0}reset(){this.cursor=0}pushByte(t){if(this.cursor>=this.dest.length)throw new Error("write out of bounds, destination buffer is too small");this.dest[this.cursor++]=t}push(t){if(this.cursor+t.length>this.dest.length)throw new Error("write out of bounds, destination buffer is too small");this.dest.set(t,this.cursor),this.cursor+=t.length}pushArr(t){let r=t.length;if(this.cursor+r>this.dest.length)throw new Error("write out of bounds, destination buffer is too small");let n=this.dest,o=this.cursor;for(let s=0;s<r;s++)n[o++]=t[s];this.cursor=o}pushBytes(t){this.push(t)}toBytes(t=!1){let r=this.dest.subarray(0,this.cursor);return t&&this.reset(),r}};var f="CBOR decode error:",k="CBOR encode error:",q=[];q[23]=1;q[24]=2;q[25]=3;q[26]=5;q[27]=9;function N(e,t,r){if(e.length-t<r)throw new Error(`${f} not enough data for type`)}var h=[24,256,65536,4294967296,BigInt("18446744073709551616")];function x(e,t,r){N(e,t,1);let n=e[t];if(r.strict===!0&&n<h[0])throw new Error(`${f} integer encoded in more bytes than necessary (strict decode)`);return n}function b(e,t,r){N(e,t,2);let n=e[t]<<8|e[t+1];if(r.strict===!0&&n<h[1])throw new Error(`${f} integer encoded in more bytes than necessary (strict decode)`);return n}function E(e,t,r){N(e,t,4);let n=e[t]*16777216+(e[t+1]<<16)+(e[t+2]<<8)+e[t+3];if(r.strict===!0&&n<h[2])throw new Error(`${f} integer encoded in more bytes than necessary (strict decode)`);return n}function A(e,t,r){N(e,t,8);let n=e[t]*16777216+(e[t+1]<<16)+(e[t+2]<<8)+e[t+3],o=e[t+4]*16777216+(e[t+5]<<16)+(e[t+6]<<8)+e[t+7],s=(BigInt(n)<<BigInt(32))+BigInt(o);if(r.strict===!0&&s<h[3])throw new Error(`${f} integer encoded in more bytes than necessary (strict decode)`);if(s<=Number.MAX_SAFE_INTEGER)return Number(s);if(r.allowBigInt===!0)return s;throw new Error(`${f} integers outside of the safe integer range are not supported`)}function Ue(e,t,r,n){return new u(i.uint,x(e,t+1,n),2)}function _e(e,t,r,n){return new u(i.uint,b(e,t+1,n),3)}function Be(e,t,r,n){return new u(i.uint,E(e,t+1,n),5)}function ke(e,t,r,n){return new u(i.uint,A(e,t+1,n),9)}function I(e,t){return m(e,0,t.value)}function m(e,t,r){if(r<h[0]){let n=Number(r);e.pushByte(t|n)}else if(r<h[1]){let n=Number(r);e.pushArr([t|24,n])}else if(r<h[2]){let n=Number(r);e.pushArr([t|25,n>>>8,n&255])}else if(r<h[3]){let n=Number(r);e.pushArr([t|26,n>>>24&255,n>>>16&255,n>>>8&255,n&255])}else{let n=BigInt(r);if(n<h[4]){let o=[t|27,0,0,0,0,0,0,0],s=Number(n&BigInt(4294967295)),c=Number(n>>BigInt(32)&BigInt(4294967295));o[8]=s&255,s=s>>8,o[7]=s&255,s=s>>8,o[6]=s&255,s=s>>8,o[5]=s&255,o[4]=c&255,c=c>>8,o[3]=c&255,c=c>>8,o[2]=c&255,c=c>>8,o[1]=c&255,e.pushArr(o)}else throw new Error(`${k} encountered BigInt larger than allowable range`)}}I.encodedSize=function(t){return m.encodedSize(t.value)};m.encodedSize=function(t){if(t<h[0])return 1;if(t<h[1])return 2;if(t<h[2])return 3;if(t<h[3])return 5;if(t>=h[4])throw new Error(`${k} encountered BigInt larger than allowable range`);return 9};I.compareTokens=function(t,r){return t.value<r.value?-1:t.value>r.value?1:0};function Ie(e,t,r,n){return new u(i.negint,-1-x(e,t+1,n),2)}function Se(e,t,r,n){return new u(i.negint,-1-b(e,t+1,n),3)}function ve(e,t,r,n){return new u(i.negint,-1-E(e,t+1,n),5)}var ye=BigInt(-1),Ne=BigInt(1);function $e(e,t,r,n){let o=A(e,t+1,n);if(typeof o!="bigint"){let s=-1-o;if(s>=Number.MIN_SAFE_INTEGER)return new u(i.negint,s,9)}if(n.allowBigInt!==!0)throw new Error(`${f} integers outside of the safe integer range are not supported`);return new u(i.negint,ye-BigInt(o),9)}function J(e,t){let r=t.value,n=typeof r=="bigint"?r*ye-Ne:r*-1-1;m(e,t.type.majorEncoded,n)}J.encodedSize=function(t){let r=t.value,n=typeof r=="bigint"?r*ye-Ne:r*-1-1;if(n<h[0])return 1;if(n<h[1])return 2;if(n<h[2])return 3;if(n<h[3])return 5;if(n>=h[4])throw new Error(`${k} encountered BigInt larger than allowable range`);return 9};J.compareTokens=function(t,r){return t.value<r.value?1:t.value>r.value?-1:0};var Oe=globalThis.process&&!globalThis.process.browser&&globalThis.Buffer&&typeof globalThis.Buffer.isBuffer=="function",Ct=new TextEncoder;function he(e){return Oe&&globalThis.Buffer.isBuffer(e)}function je(e){return e instanceof Uint8Array?he(e)?new Uint8Array(e.buffer,e.byteOffset,e.byteLength):e:Uint8Array.from(e)}var Dt=24,Lt=200,ge=Oe?e=>e.length>=Dt?globalThis.Buffer.from(e):Me(e):e=>e.length>=Lt?Ct.encode(e):Me(e),S=e=>Uint8Array.from(e);function L(e,t){if(he(e)&&he(t))return e.compare(t);for(let r=0;r<e.length;r++)if(e[r]!==t[r])return e[r]<t[r]?-1:1;return 0}function Me(e){let t=[],r=0;for(let n=0;n<e.length;n++){let o=e.charCodeAt(n);o<128?t[r++]=o:o<2048?(t[r++]=o>>6|192,t[r++]=o&63|128):(o&64512)===55296&&n+1<e.length&&(e.charCodeAt(n+1)&64512)===56320?(o=65536+((o&1023)<<10)+(e.charCodeAt(++n)&1023),t[r++]=o>>18|240,t[r++]=o>>12&63|128,t[r++]=o>>6&63|128,t[r++]=o&63|128):(o>=55296&&o<=57343&&(o=65533),t[r++]=o>>12|224,t[r++]=o>>6&63|128,t[r++]=o&63|128)}return t}function H(e,t,r,n){N(e,t,r+n);let o=e.slice(t+r,t+r+n);return new u(i.bytes,o,r+n)}function Fe(e,t,r,n){return H(e,t,1,r)}function Ce(e,t,r,n){return H(e,t,2,x(e,t+1,n))}function De(e,t,r,n){return H(e,t,3,b(e,t+1,n))}function Le(e,t,r,n){return H(e,t,5,E(e,t+1,n))}function Re(e,t,r,n){let o=A(e,t+1,n);if(typeof o=="bigint")throw new Error(`${f} 64-bit integer bytes lengths not supported`);return H(e,t,9,o)}function W(e){return e.encodedBytes===void 0&&(e.encodedBytes=i.equals(e.type,i.string)?ge(e.value):e.value),e.encodedBytes}function R(e,t){let r=W(t);m(e,t.type.majorEncoded,r.length),e.push(r)}R.encodedSize=function(t){let r=W(t);return m.encodedSize(r.length)+r.length};R.compareTokens=function(t,r){return Rt(W(t),W(r))};function Rt(e,t){return e.length<t.length?-1:e.length>t.length?1:L(e,t)}var Pe=new TextDecoder("utf-8",{ignoreBOM:!0}),zt=new TextDecoder("utf-8",{ignoreBOM:!0,fatal:!0}),Kt=32;function Vt(e,t,r,n){if(r-t<Kt){let s="";for(let c=t;c<r;c++){let d=e[c];if(d&128)return n.rejectInvalidUtf8===!0?ze(e,t,r):Pe.decode(e.subarray(t,r));s+=String.fromCharCode(d)}return s}return n.rejectInvalidUtf8===!0?ze(e,t,r):Pe.decode(e.subarray(t,r))}function ze(e,t,r){try{return zt.decode(e.subarray(t,r))}catch{throw new Error(`${f} invalid UTF-8 in text string`)}}function G(e,t,r,n,o){let s=r+n;N(e,t,s);let c=new u(i.string,Vt(e,t+r,t+s,o),s);return o.retainStringBytes===!0&&(c.byteValue=e.slice(t+r,t+s)),c}function Ke(e,t,r,n){return G(e,t,1,r,n)}function Ve(e,t,r,n){return G(e,t,2,x(e,t+1,n),n)}function qe(e,t,r,n){return G(e,t,3,b(e,t+1,n),n)}function He(e,t,r,n){return G(e,t,5,E(e,t+1,n),n)}function Ge(e,t,r,n){let o=A(e,t+1,n);if(typeof o=="bigint")throw new Error(`${f} 64-bit integer string lengths not supported`);return G(e,t,9,o,n)}var Je=R;function P(e,t,r,n){return new u(i.array,n,r)}function We(e,t,r,n){return P(e,t,1,r)}function Xe(e,t,r,n){return P(e,t,2,x(e,t+1,n))}function Ye(e,t,r,n){return P(e,t,3,b(e,t+1,n))}function Qe(e,t,r,n){return P(e,t,5,E(e,t+1,n))}function Ze(e,t,r,n){let o=A(e,t+1,n);if(typeof o=="bigint")throw new Error(`${f} 64-bit integer array lengths not supported`);return P(e,t,9,o)}function et(e,t,r,n){if(n.allowIndefinite===!1)throw new Error(`${f} indefinite length items not allowed`);return P(e,t,1,1/0)}function X(e,t){m(e,i.array.majorEncoded,t.value)}X.compareTokens=I.compareTokens;X.encodedSize=function(t){return m.encodedSize(t.value)};function z(e,t,r,n){return new u(i.map,n,r)}function tt(e,t,r,n){return z(e,t,1,r)}function rt(e,t,r,n){return z(e,t,2,x(e,t+1,n))}function nt(e,t,r,n){return z(e,t,3,b(e,t+1,n))}function ot(e,t,r,n){return z(e,t,5,E(e,t+1,n))}function it(e,t,r,n){let o=A(e,t+1,n);if(typeof o=="bigint")throw new Error(`${f} 64-bit integer map lengths not supported`);return z(e,t,9,o)}function st(e,t,r,n){if(n.allowIndefinite===!1)throw new Error(`${f} indefinite length items not allowed`);return z(e,t,1,1/0)}function Y(e,t){m(e,i.map.majorEncoded,t.value)}Y.compareTokens=I.compareTokens;Y.encodedSize=function(t){return m.encodedSize(t.value)};function at(e,t,r,n){return new u(i.tag,r,1)}function ct(e,t,r,n){return new u(i.tag,x(e,t+1,n),2)}function ut(e,t,r,n){return new u(i.tag,b(e,t+1,n),3)}function ft(e,t,r,n){return new u(i.tag,E(e,t+1,n),5)}function dt(e,t,r,n){return new u(i.tag,A(e,t+1,n),9)}function Q(e,t){m(e,i.tag.majorEncoded,t.value)}Q.compareTokens=I.compareTokens;Q.encodedSize=function(t){return m.encodedSize(t.value)};var Z=20,ee=21,te=22,re=23;function pt(e,t,r,n){if(n.allowUndefined===!1)throw new Error(`${f} undefined values are not supported`);return n.coerceUndefinedToNull===!0?new u(i.null,null,1):new u(i.undefined,void 0,1)}function yt(e,t,r,n){if(n.allowIndefinite===!1)throw new Error(`${f} indefinite length items not allowed`);return new u(i.break,void 0,1)}function me(e,t,r){if(r){if(r.allowNaN===!1&&Number.isNaN(e))throw new Error(`${f} NaN values are not supported`);if(r.allowInfinity===!1&&(e===1/0||e===-1/0))throw new Error(`${f} Infinity values are not supported`)}return new u(i.float,e,t)}function ht(e,t,r,n){return me(oe(e,t+1),3,n)}function gt(e,t,r,n){return me(ie(e,t+1),5,n)}function mt(e,t,r,n){return me(bt(e,t+1),9,n)}function ne(e,t,r){let n=t.value;if(n===!1)e.pushByte(i.float.majorEncoded|Z);else if(n===!0)e.pushByte(i.float.majorEncoded|ee);else if(n===null)e.pushByte(i.float.majorEncoded|te);else if(n===void 0)i.equals(t.type,i.break)||e.pushByte(i.float.majorEncoded|re);else{let o,s=!1;(!r||r.float64!==!0)&&(we(n),o=oe(g,1),n===o||Number.isNaN(n)?(g[0]=249,e.pushBytes(g.slice(0,3)),s=!0):(xe(n),o=ie(g,1),n===o&&(g[0]=250,e.pushBytes(g.slice(0,5)),s=!0))),s||(xt(n),o=bt(g,1),g[0]=251,e.pushBytes(g.slice(0,9)))}}ne.encodedSize=function(t,r){let n=t.value;if(n===void 0)return i.equals(t.type,i.break)?0:1;if(n===!1||n===!0||n===null)return 1;if(!r||r.float64!==!0){we(n);let o=oe(g,1);if(n===o||Number.isNaN(n))return 3;if(xe(n),o=ie(g,1),n===o)return 5}return 9};var wt=new ArrayBuffer(9),T=new DataView(wt,1),g=new Uint8Array(wt,0);function we(e){if(e===1/0)T.setUint16(0,31744,!1);else if(e===-1/0)T.setUint16(0,64512,!1);else if(Number.isNaN(e))T.setUint16(0,32256,!1);else{T.setFloat32(0,e);let t=T.getUint32(0),r=(t&2139095040)>>23,n=t&8388607;if(r===255)T.setUint16(0,31744,!1);else if(r===0)T.setUint16(0,(t&2147483648)>>16|n>>13,!1);else{let o=r-127;o<-24?T.setUint16(0,0):o<-14?T.setUint16(0,(t&2147483648)>>16|(8388608|n)>>-1-o,!1):T.setUint16(0,(t&2147483648)>>16|o+15<<10|n>>13,!1)}}}function oe(e,t){if(e.length-t<2)throw new Error(`${f} not enough data for float16`);let r=(e[t]<<8)+e[t+1];if(r===31744)return 1/0;if(r===64512)return-1/0;if(r===32256)return NaN;let n=r>>10&31,o=r&1023,s;return n===0?s=o*2**-24:n!==31?s=(o+1024)*2**(n-25):s=o===0?1/0:NaN,r&32768?-s:s}function xe(e){T.setFloat32(0,e,!1)}function ie(e,t){if(e.length-t<4)throw new Error(`${f} not enough data for float32`);let r=(e.byteOffset||0)+t;return new DataView(e.buffer,r,4).getFloat32(0,!1)}function xt(e){T.setFloat64(0,e,!1)}function bt(e,t){if(e.length-t<8)throw new Error(`${f} not enough data for float64`);let r=(e.byteOffset||0)+t;return new DataView(e.buffer,r,8).getFloat64(0,!1)}function Wt(e,t){let r=e.value;if(r===!1)return Uint8Array.of(i.float.majorEncoded|Z);if(r===!0)return Uint8Array.of(i.float.majorEncoded|ee);if(r===null)return Uint8Array.of(i.float.majorEncoded|te);if(r===void 0)return Uint8Array.of(i.float.majorEncoded|re);if(!t){if(we(r),r===oe(g,1)||Number.isNaN(r))return g[0]=249,g.slice(0,3);if(xe(r),r===ie(g,1))return g[0]=250,g.slice(0,5)}return xt(r),g[0]=251,g.slice(0,9)}function lt(e,t){let r=e,n=t?.float64===!0,o=n?r._keyBytesFloat64:r._keyBytes;if(o!==void 0)return o;let s=Wt(e,n);return n?r._keyBytesFloat64=s:r._keyBytes=s,s}ne.compareTokens=function(t,r,n){let o=lt(t,n),s=lt(r,n);return o.length!==s.length?o.length<s.length?-1:1:L(o,s)};function l(e,t,r){throw new Error(`${f} encountered invalid minor (${r}) for major ${e[t]>>>5}`)}function se(e){return()=>{throw new Error(`${f} ${e}`)}}var a=[];for(let e=0;e<=23;e++)a[e]=l;a[24]=Ue;a[25]=_e;a[26]=Be;a[27]=ke;a[28]=l;a[29]=l;a[30]=l;a[31]=l;for(let e=32;e<=55;e++)a[e]=l;a[56]=Ie;a[57]=Se;a[58]=ve;a[59]=$e;a[60]=l;a[61]=l;a[62]=l;a[63]=l;for(let e=64;e<=87;e++)a[e]=Fe;a[88]=Ce;a[89]=De;a[90]=Le;a[91]=Re;a[92]=l;a[93]=l;a[94]=l;a[95]=se("indefinite length bytes/strings are not supported");for(let e=96;e<=119;e++)a[e]=Ke;a[120]=Ve;a[121]=qe;a[122]=He;a[123]=Ge;a[124]=l;a[125]=l;a[126]=l;a[127]=se("indefinite length bytes/strings are not supported");for(let e=128;e<=151;e++)a[e]=We;a[152]=Xe;a[153]=Ye;a[154]=Qe;a[155]=Ze;a[156]=l;a[157]=l;a[158]=l;a[159]=et;for(let e=160;e<=183;e++)a[e]=tt;a[184]=rt;a[185]=nt;a[186]=ot;a[187]=it;a[188]=l;a[189]=l;a[190]=l;a[191]=st;for(let e=192;e<=215;e++)a[e]=at;a[216]=ct;a[217]=ut;a[218]=ft;a[219]=dt;a[220]=l;a[221]=l;a[222]=l;a[223]=l;for(let e=224;e<=243;e++)a[e]=se("simple values are not supported");a[244]=l;a[245]=l;a[246]=l;a[247]=pt;a[248]=se("simple values are not supported");a[249]=ht;a[250]=gt;a[251]=mt;a[252]=l;a[253]=l;a[254]=l;a[255]=yt;var _=[];for(let e=0;e<24;e++)_[e]=new u(i.uint,e,1);for(let e=-1;e>=-24;e--)_[31-e]=new u(i.negint,e,1);_[64]=new u(i.bytes,new Uint8Array(0),1);_[96]=new u(i.string,"",1);_[128]=new u(i.array,0,1);_[160]=new u(i.map,0,1);_[244]=new u(i.false,!1,1);_[245]=new u(i.true,!0,1);_[246]=new u(i.null,null,1);function Et(e){switch(e.type){case i.false:return S([244]);case i.true:return S([245]);case i.null:return S([246]);case i.bytes:return e.value.length?void 0:S([64]);case i.string:return e.value===""?S([96]):void 0;case i.array:return e.value===0?S([128]):void 0;case i.map:return e.value===0?S([160]):void 0;case i.uint:return e.value<24?S([Number(e.value)]):void 0;case i.negint:if(e.value>=-24)return S([31-Number(e.value)])}}var Tt=Object.freeze({mapSorter:rr,quickEncodeToken:Et});function Yt(){let e=[];return e[i.uint.major]=I,e[i.negint.major]=J,e[i.bytes.major]=R,e[i.string.major]=Je,e[i.array.major]=X,e[i.map.major]=Y,e[i.tag.major]=Q,e[i.float.major]=ne,e}var Qt=Yt(),Zt=new V,er=!1,ae=class e{constructor(t,r){this.obj=t,this.parent=r}includes(t){let r=this;do if(r.obj===t)return!0;while(r=r.parent);return!1}static createCheck(t,r){if(t&&t.includes(r))throw new Error(`${k} object contains circular references`);return new e(r,t)}},$={null:new u(i.null,null),undefined:new u(i.undefined,void 0),true:new u(i.true,!0),false:new u(i.false,!1),emptyArray:new u(i.array,0),emptyMap:new u(i.map,0)},U={number(e,t,r,n){return!Number.isInteger(e)||!Number.isSafeInteger(e)?new u(i.float,e):e>=0?new u(i.uint,e):new u(i.negint,e)},bigint(e,t,r,n){return e>=BigInt(0)?new u(i.uint,e):new u(i.negint,e)},Uint8Array(e,t,r,n){return new u(i.bytes,e)},string(e,t,r,n){return new u(i.string,e)},boolean(e,t,r,n){return e?$.true:$.false},null(e,t,r,n){return $.null},undefined(e,t,r,n){return $.undefined},ArrayBuffer(e,t,r,n){return new u(i.bytes,new Uint8Array(e))},DataView(e,t,r,n){return new u(i.bytes,new Uint8Array(e.buffer,e.byteOffset,e.byteLength))},Array(e,t,r,n){if(!e.length)return r.addBreakTokens===!0?[$.emptyArray,new u(i.break)]:$.emptyArray;n=ae.createCheck(n,e);let o=[],s=0;for(let c of e)o[s++]=D(c,r,n);return r.addBreakTokens?[new u(i.array,e.length),o,new u(i.break)]:[new u(i.array,e.length),o]},Object(e,t,r,n){let o=t!=="Object",s=o?e.keys():Object.keys(e),c=o?e.size:s.length,d;if(c){d=new Array(c),n=ae.createCheck(n,e);let p=!o&&r.ignoreUndefinedProperties,y=0;for(let w of s){let B=o?e.get(w):e[w];p&&B===void 0||(d[y++]=[D(w,r,n),D(B,r,n)])}y<c&&(d.length=y)}return d?.length?(tr(d,r),r.addBreakTokens?[new u(i.map,d.length),d,new u(i.break)]:[new u(i.map,d.length),d]):r.addBreakTokens===!0?[$.emptyMap,new u(i.break)]:$.emptyMap},Tagged(e,t,r,n){return[new u(i.tag,e.tag),D(e.value,r,n)]}};U.Map=U.Object;function ce(e){return(t,r,n,o)=>{let s;try{s=e.call(t)}catch{throw new Error(`${k} unsupported type: ${r} (object only claims the tag via Symbol.toStringTag)`)}return D(s,n,o)}}U.Number=ce(Number.prototype.valueOf);U.String=ce(String.prototype.valueOf);U.Boolean=ce(Boolean.prototype.valueOf);U.BigInt=ce(BigInt.prototype.valueOf);U.Buffer=U.Uint8Array;for(let e of"Uint8Clamped Uint16 Uint32 Int8 Int16 Int32 BigUint64 BigInt64 Float32 Float64".split(" "))U[`${e}Array`]=U.DataView;function D(e,t={},r){let n=Te(e),o=t&&t.typeEncoders&&t.typeEncoders[n]||U[n];if(typeof o=="function"){let c=o(e,n,t,r);if(c!=null)return c}let s=U[n];if(!s)throw new Error(`${k} unsupported type: ${n}`);return s(e,n,t,r)}function tr(e,t){let r=t.mapSorter;r&&e.sort((n,o)=>r(n,o,t))}function rr(e,t){if(e[0]instanceof u&&t[0]instanceof u){let r=e[0],n=t[0];r._keyBytes||(r._keyBytes=At(r.value)),n._keyBytes||(n._keyBytes=At(n.value));let o=L(r._keyBytes,n._keyBytes);if(o===0)throw new Error(`${k} duplicate map key`);return o}throw new Error("rfc8949MapSorter: complex key types are not supported yet")}function At(e){return nr(e,Qt,Tt)}function Ut(e,t,r,n){if(Array.isArray(t))for(let o of t)Ut(e,o,r,n);else r[t.type.major](e,t,n)}var on=i.uint.majorEncoded,sn=i.negint.majorEncoded,an=i.bytes.majorEncoded,cn=i.string.majorEncoded,un=i.array.majorEncoded,fn=i.map.majorEncoded,dn=i.float.majorEncoded|Z,ln=i.float.majorEncoded|ee,pn=i.float.majorEncoded|te,yn=i.float.majorEncoded|re,hn=BigInt(-1),gn=BigInt(1);function nr(e,t,r,n){let o=n!==void 0,s=D(e,r);if(!Array.isArray(s)&&r.quickEncodeToken){let d=r.quickEncodeToken(s);if(d){if(o){let y=new F(n);return y.pushBytes(d),y.toBytes()}return d}let p=t[s.type.major];if(p.encodedSize){let y=p.encodedSize(s,r);if(o){let v=new F(n);return p(v,s,r),v.toBytes()}let w=new Uint8Array(y),B=new F(w);if(p(B,s,r),B.cursor!==y)throw new Error(`Unexpected error: pre-calculated length for ${s} was wrong`);return w}}let c=o?new F(n):er?new V:Zt;return c.reset(),Ut(c,s,t,r),c.toBytes(!0)}var or={strict:!1,allowIndefinite:!0,allowUndefined:!0,allowBigInt:!0},ue=class{constructor(t,r={}){this._pos=0,this.data=t,this.options=r}pos(){return this._pos}done(){return this._pos>=this.data.length}next(){let t=this.data[this._pos],r=_[t];if(r===void 0){let n=a[t];if(!n)throw t===void 0?new Error(`${f} not enough data`):new Error(`${f} no decoder for major type ${t>>>5} (byte 0x${t.toString(16).padStart(2,"0")})`);let o=t&31;r=n(this.data,this._pos,o,this.options)}return this._pos+=r.encodedLength,r}},M=Symbol.for("DONE"),O=Symbol.for("BREAK");function ir(e,t,r){let n=[];for(let o=0;o<e.value;o++){let s=j(t,r);if(s===O){if(e.value===1/0)break;throw new Error(`${f} got unexpected break to lengthed array`)}if(s===M)throw new Error(`${f} found array but not enough entries (got ${o}, expected ${e.value})`);n[o]=s}return n}function sr(e,t,r){let n=r.useMaps===!0,o=r.rejectDuplicateMapKeys===!0,s=n?void 0:{},c=n?new Map:void 0;for(let d=0;d<e.value;d++){let p=j(t,r);if(p===O){if(e.value===1/0)break;throw new Error(`${f} got unexpected break to lengthed map`)}if(p===M)throw new Error(`${f} found map but not enough entries (got ${d} [no key], expected ${e.value})`);if(!n&&typeof p!="string")throw new Error(`${f} non-string keys not supported (got ${typeof p})`);if(o&&(n&&c.has(p)||!n&&Object.hasOwn(s,p)))throw new Error(`${f} found repeat map key "${p}"`);let y=j(t,r);if(y===M)throw new Error(`${f} found map but not enough entries (got ${d} [no value], expected ${e.value})`);if(y===O)throw new Error(`${f} got unexpected break to map value`);n?c.set(p,y):p==="__proto__"?Object.defineProperty(s,p,{value:y,configurable:!0,enumerable:!0,writable:!0}):s[p]=y}return n?c:s}function*ar(e,t,r){let n=e.value>1&&r.rejectDuplicateMapKeys===!0?new Set:void 0;for(let o=0;o<e.value;o++){let s=j(t,r);if(s===O){if(e.value===1/0)break;throw new Error(`${f} got unexpected break to lengthed map`)}if(s===M)throw new Error(`${f} found map but not enough entries (got ${o} [no key], expected ${e.value})`);if(n&&n.add(s).size!==o+1)throw new Error(`${f} found repeat map key`);let c=j(t,r);if(c===M)throw new Error(`${f} found map but not enough entries (got ${o} [no value], expected ${e.value})`);if(c===O)throw new Error(`${f} got unexpected break to map value`);yield[s,c]}}function cr(e,t){let r=function(){if(r._called)throw new Error(`${f} tag decode() may only be called once`);r._called=!0;let n=j(e,t);if(n===M)throw new Error(`${f} tag content missing`);if(n===O)throw new Error(`${f} got unexpected break in tag content`);return n};return r.entries=function(){if(r._called)throw new Error(`${f} tag decode() may only be called once`);if(r._called=!0,e.done())throw new Error(`${f} tag content missing`);let n=e.next();if(!i.equals(n.type,i.map))throw new Error(`${f} entries() requires map content, got ${n.type.name}`);let o=[];for(let s of ar(n,e,t))o.push(s);return o},r._called=!1,r}function j(e,t){if(e.done())return M;let r=e.next();if(i.equals(r.type,i.break))return O;if(r.type.terminal)return r.value;if(i.equals(r.type,i.array))return ir(r,e,t);if(i.equals(r.type,i.map))return sr(r,e,t);if(i.equals(r.type,i.tag)){if(t.tags&&typeof t.tags[r.value]=="function"){let n=cr(e,t),o=t.tags[r.value](n);if(!n._called)throw new Error(`${f} tag decoder must call decode() or entries()`);return o}throw new Error(`${f} tag not supported (${r.value})`)}throw new Error("unsupported")}function fe(e,t){if(!(e instanceof Uint8Array))throw new Error(`${f} data to decode must be a Uint8Array`);t=Object.assign({},or,t);let r=je(e),n=t.tokenizer||new ue(r,t),o=j(n,t);if(o===M)throw new Error(`${f} did not find any content to decode`);if(o===O)throw new Error(`${f} got unexpected break`);return[o,e.subarray(n.pos())]}function be(e,t){let[r,n]=fe(e,t);if(n.length>0)throw new Error(`${f} too many terminals, data makes no sense`);return r}var de=class e{constructor(t,r){if(typeof t!="number"||!Number.isInteger(t)||t<0)throw new TypeError("Tagged: tag must be a non-negative integer");this.tag=t,this.value=r}static decoder(t){return r=>new e(t,r())}static preserve(...t){let r={};for(let n of t)r[n]=e.decoder(n);return r}};Object.defineProperty(de.prototype,Symbol.toStringTag,{value:"Tagged"});var Ee=new Map([[-7,{name:"ECDSA",namedCurve:"P-256",hash:"SHA-256"}],[-257,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"}],[-8,{name:"Ed25519"}]]),_t={useMaps:!0,rejectDuplicateMapKeys:!0,allowIndefinite:!1},le=e=>btoa(String.fromCharCode(...new Uint8Array(e))),K=e=>le(e).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,""),ur=e=>Uint8Array.from(atob(e),t=>t.charCodeAt(0)),Bt=(e,t)=>e.length===t.length&&e.every((r,n)=>r===t[n]);async function fr(e,t){let r=e.getPublicKey?.(),n=e.getPublicKeyAlgorithm?.();if(r&&Ee.has(n))return{algorithm:n,publicKey:le(r)};let o=new Uint8Array(e.attestationObject);if(!o.length||o.length>65536)throw new Error("Invalid passkey attestation.");let s=be(o,_t).get("authData");if(!(s instanceof Uint8Array)||s.length<=55||!(s[32]&64))throw new Error("Missing attested passkey data.");let c=55+(s[53]<<8|s[54]);if(c>=s.length||!Bt(s.subarray(55,c),new Uint8Array(t)))throw new Error("Invalid attested passkey ID.");let[d]=fe(s.subarray(c),_t),p=d.get(3),y=d.get(-1),w=d.get(-2),B=d.get(-3),v;if(p===-7&&d.get(1)===2&&y===1)v={kty:"EC",crv:"P-256",x:K(w),y:K(B)};else if(p===-257&&d.get(1)===3)v={kty:"RSA",n:K(y),e:K(w)};else if(p===-8&&d.get(1)===1&&y===6)v={kty:"OKP",crv:"Ed25519",x:K(w)};else throw new Error("Unsupported passkey public key.");let kt=await crypto.subtle.importKey("jwk",v,Ee.get(p),!0,["verify"]);return{algorithm:p,publicKey:le(await crypto.subtle.exportKey("spki",kt))}}function dr(e){if(e.length<8||e.length>72||e[0]!==48||e[1]!==e.length-2)throw new Error("Invalid passkey signature.");let t=new Uint8Array(64),r=2;for(let n of[32,64]){let o=e[r++],s=e[r++],c=e.subarray(r,r+s);if(o!==2||!s||c.length!==s||c[0]&128)throw new Error("Invalid passkey signature.");if(r+=s,c.length>1&&!c[0]){if(!(c[1]&128))throw new Error("Invalid passkey signature.");c=c.subarray(1)}if(c.length>32)throw new Error("Invalid passkey signature.");t.set(c,n-c.length)}if(r!==e.length)throw new Error("Invalid passkey signature.");return t}async function lr(e,t,r,n=location){let o=Ee.get(e.algorithm);if(!o||t?.type!=="public-key"||!t.rawId||le(t.rawId)!==e.id)throw new Error("The saved passkey did not match.");let s=t.response,c=JSON.parse(new TextDecoder().decode(s.clientDataJSON)),d=new Uint8Array(s.authenticatorData),p=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(n.hostname)));if(c.type!=="webauthn.get"||c.challenge!==K(r)||c.origin!==n.origin||c.crossOrigin||c.topOrigin&&c.topOrigin!==n.origin||d.length<37||!Bt(d.subarray(0,32),p)||(d[32]&5)!==5)throw new Error("Could not verify this passkey request.");let y=new Uint8Array(await crypto.subtle.digest("SHA-256",s.clientDataJSON)),w=new Uint8Array(d.length+y.length);w.set(d),w.set(y,d.length);let B=new Uint8Array(s.signature),v=await crypto.subtle.importKey("spki",ur(e.publicKey),o,!1,["verify"]);if(!await crypto.subtle.verify(o,v,e.algorithm===-7?dr(B):B,w))throw new Error("Could not verify the saved passkey signature.")}async function Ae(e,t){let r=await new Promise((n,o)=>{let s=indexedDB.open("tty-workspace-passkey",1);s.onupgradeneeded=()=>s.result.createObjectStore("keys"),s.onsuccess=()=>n(s.result),s.onerror=()=>o(new Error("This browser could not open its workspace encryption key store.")),s.onblocked=()=>o(new Error("Close other TTY tabs and try again."))});try{return await new Promise((n,o)=>{let s=r.transaction("keys",e),c=t(s.objectStore("keys"));s.oncomplete=()=>n(c.result),s.onabort=()=>o(new Error("This browser could not read or save its workspace encryption key."))})}finally{r.close()}}async function pr(e,t=!1){let{id:r,algorithm:n,publicKey:o,salt:s}=e;if(t){let d=await crypto.subtle.generateKey({name:"AES-GCM",length:256},!1,["encrypt","decrypt"]);return await Ae("readwrite",p=>p.add({id:r,algorithm:n,publicKey:o,key:d},s)),d}let c=await Ae("readonly",d=>d.get(s));if(!c||c.id!==r||c.algorithm!==n||c.publicKey!==o||c.key?.algorithm?.name!=="AES-GCM"||c.key.extractable)throw new Error("This browser is missing its matching workspace encryption key.");return c.key}function yr(e){return Ae("readwrite",t=>t.delete(e))}return Mt(hr);})();
+</script>
 <script id="tty-workspace-sso-transport">
 (() => {
 function createWorkspaceSSO() {
@@ -24707,7 +24712,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const raw = localStorage.getItem(quickStorageKey);
       if (!raw) return null;
       const value = JSON.parse(raw);
-      return ([2, 3].includes(value?.version) || (value?.version === 1 && typeof value.id === 'string')) &&
+      const device = value?.version === 4 && typeof value.id === 'string' &&
+        typeof value.publicKey === 'string' && [-7, -257, -8].includes(value.algorithm);
+      return (device || [2, 3].includes(value?.version) || (value?.version === 1 && typeof value.id === 'string')) &&
         ['salt', 'iv', 'data'].every(key => typeof value[key] === 'string')
         ? {raw, value} : null;
     } catch (_) { return null; }
@@ -24764,29 +24771,46 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return data;
   }
 
-  function unlockQuickWorkspace({enrollment, passphrase, challenge} = {}) {
+  async function deviceWorkspaceKey(vault, create = false, confirmed = false) {
+    if (!confirmed) {
+      const assertion = await workspaceAssertion(vault, false);
+      await window.TTYDevicePasskey.verify(vault, assertion.credential, assertion.challenge);
+    }
+    return window.TTYDevicePasskey.key(vault, create);
+  }
+
+  function removeWorkspaceDeviceKey(vault) {
+    if (vault?.version === 4) void window.TTYDevicePasskey.remove(vault.salt).catch(() => {});
+  }
+
+  function unlockQuickWorkspace({enrollment, passphrase, challenge, deviceConfirmed} = {}) {
     if (quickWorkspace) return Promise.resolve(quickWorkspace);
     if (quickUnlock) return quickUnlock;
     const epoch = quickEpoch;
     const stored = storedQuickWorkspace();
     quickUnlock = (async () => {
-      const {version, id, salt} = stored?.value || enrollment || {};
+      const {version, id, salt, publicKey, algorithm} = stored?.value || enrollment || {};
       if (!version) throw new Error('There is no saved workspace.');
-      const vault = version === 1 ? {version, id, salt} : {version, salt};
+      const vault = version === 4 ? {version, id, salt, publicKey, algorithm}
+        : version === 1 ? {version, id, salt} : {version, salt};
       if (version === 2 && !passphrase) throw new Error('Enter your workspace passphrase.');
       let key;
       if (version === 3) key = await quickSsoKey(salt, !stored);
       else if (version === 2) key = await quickPassphraseKey(passphrase, vault);
-      else key = await vaultCipher(await passkeySecret(vault), quickPurpose);
+      else if (version === 4) key = await deviceWorkspaceKey(vault, !stored, deviceConfirmed);
+      else key = await vaultCipher(await passkeySecret(stored ? vault : enrollment || vault, !stored), quickPurpose);
       await quickWrite;
       const latest = storedQuickWorkspace();
       if (Boolean(stored) !== Boolean(latest) || (latest &&
-          (latest.value.version !== version || latest.value.id !== id || latest.value.salt !== salt))) {
+          (latest.value.version !== version || latest.value.id !== id || latest.value.salt !== salt ||
+           (version === 4 && (latest.value.publicKey !== publicKey || latest.value.algorithm !== algorithm))))) {
+        if (!stored) removeWorkspaceDeviceKey(vault);
         throw new Error('The saved workspace changed. Try again.');
       }
       const data = latest ? await decryptQuickWorkspace(latest.value, key)
         : {panes:[], profiles:[], layout:null, active:null};
       if (epoch !== quickEpoch || (challenge && challenge !== intake?.passwordChallenge)) {
+        if (!stored) removeWorkspaceDeviceKey(vault);
         throw new Error('Workspace locked.');
       }
       quickWorkspace = {key, vault, raw:latest?.raw ?? null, data, loaded:!latest};
@@ -24841,6 +24865,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const state = quickWorkspace;
     if (!workspaceSsoAvailable || !state?.raw || state.vault.version === 3 ||
         quickUnlock || intake?.pending || intake?.resolving) return;
+    const previous = state.vault;
     const vault = {version:3, salt:toBase64(randomBytes(32))};
     quickUnlock = (async () => {
       const key = await quickSsoKey(vault.salt, true);
@@ -24849,6 +24874,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       ));
       quickWrite = write.catch(() => {});
       await write;
+      removeWorkspaceDeviceKey(previous);
       live('Workspace now unlocks with SSO.');
     })().catch(problem => live(problem.message || 'Could not switch workspace to SSO.')).finally(() => {
       quickUnlock = null;
@@ -24944,7 +24970,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function resetQuickWorkspace() {
     if (quickWorkspace || quickUnlock || !confirm('Remove the saved workspace and SSH logins from this browser?')) return;
     try {
+      const vault = storedQuickWorkspace()?.value;
       localStorage.removeItem(quickStorageKey);
+      removeWorkspaceDeviceKey(vault);
       for (const session of sessions) delete session.quickPane;
       updateQuickButtons();
       live('Saved workspace removed.');
@@ -25762,18 +25790,30 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     try { localStorage.setItem(vaultKey, JSON.stringify(vault)); } catch (_) {}
   }
 
-  async function passkeySecret(vault) {
+  async function workspaceAssertion(vault, prf) {
     if (!window.PublicKeyCredential) throw new Error('This browser cannot use passkeys.');
     const id = fromBase64(vault.id);
-    const input = {first:fromBase64(vault.salt)};
-    const encodedId = vault.id.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-    const credential = await requestPasskey('get', {
-      rpId: location.hostname, challenge: randomBytes(32), userVerification: 'required', timeout: 60000,
-      allowCredentials: [{type: 'public-key', id}],
-      extensions: {prf: {eval:input, evalByCredential:{[encodedId]:input}}}
-    });
-    const secret = credential.getClientExtensionResults().prf?.results?.first;
+    const challenge = randomBytes(32);
+    const options = {rpId:location.hostname, challenge, userVerification:'required', timeout:60000,
+      allowCredentials:[{type:'public-key', id}]};
+    if (prf) {
+      const input = {first:fromBase64(vault.salt)};
+      const encodedId = vault.id.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+      options.extensions = {prf:{eval:input, evalByCredential:{[encodedId]:input}}};
+    }
+    return {challenge, credential:await requestPasskey('get', options)};
+  }
+
+  async function passkeySecret(vault, offerDevice = false) {
+    const {credential, challenge} = await workspaceAssertion(vault, true);
+    const secret = credential?.getClientExtensionResults?.()?.prf?.results?.first;
     if (secret?.byteLength !== 32) {
+      if (offerDevice && vault.publicKey && typeof indexedDB !== 'undefined') {
+        await window.TTYDevicePasskey.verify(vault, credential, challenge);
+        throw Object.assign(new Error('This passkey can verify you using a browser-held encryption key.'), {
+          name:'BrowserPasskeyAvailable'
+        });
+      }
       throw new DOMException('The selected passkey did not return a workspace encryption key (WebAuthn PRF).',
         'NotSupportedError');
     }
@@ -25792,8 +25832,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       timeout: 60000,
       extensions: {prf: evaluate ? {eval: {first: salt}} : {}}
     });
-    const prf = credential.getClientExtensionResults().prf;
+    const prf = credential.getClientExtensionResults?.()?.prf;
     const vault = {id: toBase64(credential.rawId), salt: toBase64(salt), entries: {}};
+    if (!evaluate) {
+      try {
+        Object.assign(vault, await window.TTYDevicePasskey.registration(credential.response, credential.rawId));
+      } catch (_) {}
+    }
     const secret = prf?.results?.first;
     return {vault, secret: secret?.byteLength === 32 ? secret : null};
   }
@@ -25863,7 +25908,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function savedSudoProfile(session, line) {
     const state = quickWorkspace, resume = session.resume;
-    if (!state?.raw || state.vault.version !== 1 || !resume?.hostKey ||
+    if (!state?.raw || ![1, 4].includes(state.vault.version) || !resume?.hostKey ||
         session.state !== 'online' || session.guest || session.shares.size ||
         session.panel.dataset.desktop || session.socket?.readyState !== WebSocket.OPEN ||
         line.trimEnd() !== '[sudo] password for ' + session.user + ':') return null;
@@ -25879,7 +25924,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       active === session && visiblePanes.has(session) && resume.offset === offset &&
       resume.acked + resume.pendingBytes === input && savedSudoProfile(session, terminalPasswordLine(session)) === profile;
     if (!current()) throw new Error('The sudo prompt changed.');
-    const key = await vaultCipher(await passkeySecret(state.vault), quickPurpose);
+    const key = state.vault.version === 4 ? await deviceWorkspaceKey(state.vault)
+      : await vaultCipher(await passkeySecret(state.vault), quickPurpose);
     await quickWrite;
     const stored = storedQuickWorkspace();
     if (!current() || stored?.raw !== state.raw) throw new Error('The sudo prompt or saved workspace changed.');
@@ -26311,6 +26357,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return view.quickMethod ? view.quickMethod === 'passphrase' : !window.PublicKeyCredential;
   }
 
+  function browserPasskeyEnrollment(view) {
+    const enrollment = view.quickDeviceOffer?.enrollment || view.quickEnrollment || readVault();
+    return typeof indexedDB !== 'undefined' && enrollment?.publicKey ? enrollment : null;
+  }
+
   function renderQuickPassword() {
     const view = intake;
     if (!view?.passwordChallenge) return;
@@ -26318,6 +26369,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const choosing = !quickWorkspace && !stored;
     const hasPasskey = Boolean(view.quickEnrollment || readVault());
     const usePassphrase = choosing ? usesWorkspacePassphrase(view) : !quickWorkspace && stored?.version === 2;
+    const offerDevice = choosing && !usePassphrase && Boolean(view.quickDeviceOffer);
+    const canUseDevice = choosing && !usePassphrase && browserPasskeyEnrollment(view);
     const busy = Boolean(view.quickBusy || view.passwordSent);
     $('quick-passphrase-fields').hidden = !usePassphrase;
     $('quick-passphrase-confirm').hidden = !choosing;
@@ -26325,13 +26378,16 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     switchKey.hidden = !choosing || !window.PublicKeyCredential;
     switchKey.textContent = usePassphrase ? 'Use a passkey' : 'Use a workspace passphrase';
     const signIn = $('quick-sign-in');
+    signIn.hidden = offerDevice;
+    $('quick-device-hint').hidden = $('quick-device-sign-in').hidden = !canUseDevice;
+    $('quick-device-sign-in').classList.toggle('primary', offerDevice);
     signIn.textContent = !quickWorkspace && stored?.version === 3 ? 'Sign in with SSO'
       : choosing && !usePassphrase ? (hasPasskey ? 'Confirm passkey' : 'Create passkey')
-      : !quickWorkspace && stored?.version === 1 ? 'Unlock with passkey and save'
+      : !quickWorkspace && [1, 4].includes(stored?.version) ? 'Unlock with passkey and save'
       : 'Sign in and save';
     $('quick-sign-in-sso').hidden = !workspaceSsoAvailable || !choosing;
     for (const id of ['quick-password', 'quick-passphrase', 'quick-passphrase-confirm',
-      'quick-sign-in', 'quick-sign-in-once', 'quick-sign-in-sso', 'quick-switch-key']) $(id).disabled = busy;
+      'quick-sign-in', 'quick-device-sign-in', 'quick-sign-in-once', 'quick-sign-in-sso', 'quick-switch-key']) $(id).disabled = busy;
   }
 
   function clearQuickPassphrases() {
@@ -26902,10 +26958,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     view.password = null;
     view.passwordSent = false;
     view.quickEnrollment = null;
+    view.quickDeviceOffer = null;
     view.quickBusy = false;
     $('quick-password').value = '';
     clearQuickPassphrases();
     if (quickWorkspace && !quickWorkspace.raw && !quickWorkspace.data.panes.length) {
+      removeWorkspaceDeviceKey(quickWorkspace.vault);
       quickWorkspace = null;
       clearTimeout(quickIdleTimer);
     }
@@ -26939,7 +26997,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       ? 'The passkey prompt did not complete. Try again or sign in without saving.' : problem.message;
   }
 
-  async function submitQuickPassword(remember = true, sso = false) {
+  async function submitQuickPassword(remember = true, sso = false, device = false) {
     const view = intake;
     const socket = view?.pending?.socket;
     const field = $('quick-password');
@@ -26955,6 +27013,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (sso && (!choosing || !workspaceSsoAvailable)) return;
     const usePassphrase = choosing ? !sso && usesWorkspacePassphrase(view)
       : remember && !quickWorkspace && stored?.version === 2;
+    const browserEnrollment = device ? browserPasskeyEnrollment(view) : null;
+    if (device && (!choosing || usePassphrase || !browserEnrollment)) return;
+    if (choosing && !usePassphrase && !sso && view.quickDeviceOffer && !device) {
+      $('quick-device-sign-in').focus();
+      return;
+    }
     const passphrase = usePassphrase ? $('quick-passphrase').value : undefined;
     if (usePassphrase && !passphrase) {
       reportConnectError('Enter your workspace passphrase.');
@@ -26974,33 +27038,50 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     reportConnectError('');
     renderQuickPassword();
     try {
-      const existing = choosing && !sso && !usePassphrase ? readVault() : null;
+      const existing = choosing && !sso && !usePassphrase && !view.quickEnrollment ? readVault() : null;
       if (choosing && !sso && !usePassphrase && !view.quickEnrollment && !existing) {
         // Let the next button press supply a fresh gesture for PRF evaluation.
         const {vault} = await createVault(false);
         if (intake === view && view.passwordChallenge === challenge) {
-          view.quickEnrollment = {version:1, id:vault.id, salt:vault.salt};
+          const {id, salt, publicKey, algorithm} = vault;
+          view.quickEnrollment = {version:1, id, salt, publicKey, algorithm};
         }
         return;
       }
-      const enrollment = choosing && (sso || usePassphrase)
-        ? {version:sso ? 3 : 2, salt:toBase64(randomBytes(32))}
-        : existing ? {version:1, id:existing.id, salt:existing.salt} : view.quickEnrollment;
-      const state = remember ? await unlockQuickWorkspace({enrollment, passphrase, challenge}) : null;
+      let enrollment = view.quickEnrollment;
+      if (choosing && (sso || usePassphrase)) {
+        enrollment = {version:sso ? 3 : 2, salt:toBase64(randomBytes(32))};
+      } else if (device) {
+        const {id, publicKey, algorithm} = browserEnrollment;
+        enrollment = {id, publicKey, algorithm, version:4, salt:toBase64(randomBytes(32))};
+      } else if (existing) {
+        const {id, salt, publicKey, algorithm} = existing;
+        enrollment = {version:1, id, salt, publicKey, algorithm};
+      }
+      const deviceConfirmed = device && view.quickDeviceOffer?.confirmed;
+      const state = remember ? await unlockQuickWorkspace({enrollment, passphrase, challenge, deviceConfirmed}) : null;
       if ((remember && state !== quickWorkspace) || intake !== view || view.passwordChallenge !== challenge) return;
       if (state?.vault.version === 1 && !readVault()) {
-        writeVault({id:state.vault.id, salt:state.vault.salt, entries:{}});
+        const {publicKey, algorithm} = enrollment || {};
+        writeVault({id:state.vault.id, salt:state.vault.salt, publicKey, algorithm, entries:{}});
       }
       socket.send(JSON.stringify({type:'ssh-password', challenge, password}));
       view.password = remember ? password : null;
       view.passwordSent = true;
       view.quickEnrollment = null;
+      view.quickDeviceOffer = null;
       field.value = '';
       clearQuickPassphrases();
     } catch (problem) {
       if (intake === view && view.passwordChallenge === challenge) {
+        const browserEnrollment = view.quickEnrollment || readVault();
+        if (choosing && !sso && !usePassphrase && !device && browserEnrollment?.publicKey &&
+            typeof indexedDB !== 'undefined' && ['BrowserPasskeyAvailable', 'NotSupportedError'].includes(problem.name)) {
+          const {id, publicKey, algorithm} = browserEnrollment;
+          view.quickDeviceOffer = {enrollment:{id, publicKey, algorithm}, confirmed:problem.name === 'BrowserPasskeyAvailable'};
+          return;
+        }
         const message = quickKeyError(problem);
-        if (choosing && !sso && !usePassphrase && problem.name === 'NotSupportedError') view.quickEnrollment = null;
         reportConnectError(choosing && !sso && !usePassphrase
           ? message + ' You can use a workspace passphrase instead.' : message);
       }
@@ -27409,6 +27490,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (destination && sshUser.test(user)) startConnect(destination, user);
   });
   $('quick-sign-in').addEventListener('click', () => submitQuickPassword());
+  $('quick-device-sign-in').addEventListener('click', () => submitQuickPassword(true, false, true));
   $('quick-sign-in-once').addEventListener('click', () => submitQuickPassword(false));
   $('quick-sign-in-sso').addEventListener('click', () => submitQuickPassword(true, true));
   $('workspace-enable-sso').addEventListener('click', switchWorkspaceToSSO);
@@ -27419,7 +27501,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   $('quick-switch-key').addEventListener('click', () => {
     if (!intake?.passwordChallenge || intake.quickBusy) return;
     intake.quickMethod = usesWorkspacePassphrase(intake) ? 'passkey' : 'passphrase';
-    intake.quickEnrollment = null;
     clearQuickPassphrases();
     reportConnectError('');
     renderQuickPassword();

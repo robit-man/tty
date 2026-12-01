@@ -17,12 +17,14 @@ const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const storageKey = 'tty-passkey-workspace';
 const expires = Number(process.env.TTY_AUTH_EXPIRE_MS ?? 0);
 const prf = process.env.TTY_TEST_NO_PRF !== '1';
+const devicePasskey = !prf && Boolean(process.env.TTY_TEST_BROWSER_PASSKEY);
+const directDevice = process.env.TTY_TEST_BROWSER_PASSKEY === 'direct';
 const passphrase = 'fixture amber library frozen fern';
 const passphraseFirst = process.env.TTY_TEST_PASSPHRASE === '1';
 const passphraseFallback = process.env.TTY_TEST_PASSPHRASE === 'fallback';
 const reusePasskey = process.env.TTY_TEST_REUSE_PASSKEY === '1';
 const testOverlay = process.env.TTY_TEST_PASSKEY_OVERLAY === '1';
-const save = prf || passphraseFirst || passphraseFallback;
+const save = prf || devicePasskey || passphraseFirst || passphraseFallback;
 const native = !passphraseFirst;
 assert.ok(engine === 'chromium' || !native, 'The native authenticator fixture uses Chromium DevTools');
 const browser = await playwright[engine].launch(engine === 'chromium' ? {
@@ -31,6 +33,12 @@ const browser = await playwright[engine].launch(engine === 'chromium' ? {
 
 try {
   const page = await browser.newPage(process.env.TTY_DEVICE ? playwright.devices[process.env.TTY_DEVICE] : {});
+  if (process.env.TTY_TEST_RAW_ATTESTATION === '1') {
+    await page.addInitScript(() => {
+      delete AuthenticatorAttestationResponse.prototype.getPublicKey;
+      delete AuthenticatorAttestationResponse.prototype.getPublicKeyAlgorithm;
+    });
+  }
   if (testOverlay) {
     await page.addInitScript(() => {
       const get = navigator.credentials.get.bind(navigator.credentials);
@@ -122,7 +130,9 @@ try {
       assert.equal(assertions, 0);
       assert.equal(await authCount(host.root), host.before);
       assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null);
-      if (testOverlay) {
+      if (directDevice) {
+        await page.getByRole('button', {name:'Use passkey on this browser'}).click();
+      } else if (testOverlay) {
         const provider = page.getByRole('button', {name:'Approve in test password manager'});
         const dialog = page.locator('#connect-dialog');
         const wait = page.locator('#connect-passkey-wait');
@@ -149,12 +159,16 @@ try {
         console.log('PASS in-page password-manager prompt was clickable and cancel preserved the SSH sign-in');
       } else await submit.click();
     }
-    if (index === 0 && native && !prf) {
-      await page.getByText(/did not return a workspace encryption key/).waitFor();
+    if (index === 0 && native && !prf && !directDevice) {
+      await page.waitForFunction(() => document.querySelector('#quick-sign-in').hidden &&
+        !document.querySelector('#quick-device-sign-in').hidden);
       assert.equal(registrations, 1);
       assert.equal(await page.locator('#quick-password').inputValue(), host.password);
       assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null);
-      if (!passphraseFallback) {
+      if (devicePasskey) {
+        assert.equal(assertions, 1);
+        await page.getByRole('button', {name:'Use passkey on this browser'}).click();
+      } else if (!passphraseFallback) {
         await page.locator('#quick-sign-in-once').click();
         await page.getByText('TTY_AUTH_OK',{exact:true}).waitFor();
         assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null);
@@ -180,6 +194,7 @@ try {
     await page.waitForFunction(([key, count]) => JSON.parse(localStorage.getItem(key) || '{}').count === count,
       [storageKey, index + 1]);
     assert.equal(registrations, native ? 1 : 0);
+    if (devicePasskey) assert.equal(assertions, 1);
     await page.locator('#connect-dialog').waitFor({state:'hidden'});
     assert.equal(await authCount(host.root), host.before + 1);
   }
@@ -203,7 +218,7 @@ try {
   const usePassphrase = passphraseFirst || passphraseFallback;
   if (save) {
     const envelope = JSON.parse(JSON.parse(stored)[storageKey]);
-    assert.equal(envelope.version, usePassphrase ? 2 : 1);
+    assert.equal(envelope.version, devicePasskey ? 4 : usePassphrase ? 2 : 1);
     assert.equal(Object.hasOwn(envelope, 'id'), !usePassphrase);
   }
   artifact = process.env.TTY_STAGE;
@@ -252,6 +267,7 @@ try {
   assert.deepEqual(browserErrors, []);
   if (save) console.log('PASS', engine, browser.version(), process.env.TTY_DEVICE || 'desktop',
     usePassphrase ? 'Web Crypto passphrase (including wrong passphrase rejection)'
+      : devicePasskey ? 'native WebAuthn without PRF and a browser-held encryption key'
       : 'native WebAuthn PRF via virtual ' + (process.env.TTY_AUTH_TRANSPORT || 'internal') + ' authenticator',
     'with OpenSSH, encrypted storage, workspace lock and reconnect for', hosts.length,
     'host(s), restored layout, and', expires ? 'fresh password login after expiry' : 'PTY resume');
