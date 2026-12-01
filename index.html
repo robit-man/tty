@@ -24780,6 +24780,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const [kind, name = ''] = data.split(';');
       if (kind !== 'qtty' || (name && !qttyName.test(name))) return true;
       session.qtty = name || null;
+      if (session.rejoinName && name === session.rejoinName) completeRejoin(session, true);
       changeSessionLabel(session, session.user, session.host);
       saveWorkspace();
       return true;
@@ -25497,6 +25498,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function detachSocket(session) {
     const socket = session.socket;
     session.socket = null;
+    clearTimeout(session.rejoinTimer);
+    session.rejoinName = null;
     if (session.quickPane) session.passwordPill.hidden = true;
     if (!socket) return;
     socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
@@ -25558,6 +25561,24 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return session.liveLogin || quickWorkspace?.data.profiles.find(item => item.id === profile);
   }
 
+  function completeRejoin(session, matched) {
+    clearTimeout(session.rejoinTimer);
+    session.rejoinName = null;
+    if (matched) {
+      for (const bytes of session.resume.pending) session.socket.send(bytes);
+    } else {
+      session.resume.pending = [];
+      session.resume.pendingBytes = 0;
+    }
+    session.state = 'online';
+    captureQuickResume(session);
+    scheduleQuickSave();
+    updateStatus();
+    if (session === active) live(matched ? 'Session ' + session.id + ' reconnected after the host restarted.'
+      : 'Host reconnected. Choose a running terminal session.');
+    fitTerminal(session);
+  }
+
   function resumeSession(session) {
     const resume = session.resume;
     if (!resume || session.state !== 'reconnecting' || session.socket) return;
@@ -25595,7 +25616,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (session.socket !== socket) return;
       sawTraffic(session);
       if (data instanceof ArrayBuffer) {
-        if (session.state === 'online') receiveOutput(session, data);
+        if (session.state === 'online' || session.rejoinName) receiveOutput(session, data);
         return;
       }
       let message;
@@ -25610,14 +25631,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
                    quickResumeSecret.test(message.resume)) {
           clearTimeout(timer);
           stopResume(session);
+          session.rejoinName = session.qtty;
           session.term.reset();
           startResume(session, resume.host, resume.key, message);
-          session.state = 'online';
-          captureQuickResume(session);
-          scheduleQuickSave();
-          updateStatus();
-          if (session === active) live('Session ' + session.id + ' reconnected after the host restarted.');
-          fitTerminal(session);
+          if (session.rejoinName) {
+            session.resume.since = resume.since;
+            session.rejoinTimer = setTimeout(() => completeRejoin(session, false), 8000);
+          } else completeRejoin(session, true);
         } else {
           clearTimeout(timer);
           finishResume(session, 'Couldn’t verify the SSH login after restart. Sign in again.');
@@ -25650,6 +25670,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     socket.onclose = () => {
       if (session.socket !== socket) return;
       clearTimeout(timer);
+      if (session.rejoinName) {
+        detachSocket(session);
+        linkLost(session);
+        return;
+      }
       if (session.state === 'online') closedOnline(session);
       else { session.socket = null; scheduleResume(session); }
     };
@@ -26481,6 +26506,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       sendGoodbye(session);
     }
     stopResume(session);
+    clearTimeout(session.rejoinTimer);
+    session.rejoinName = null;
     delete session.liveLogin;
     delete session.restartProfile;
     session.socket = null;
