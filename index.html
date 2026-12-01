@@ -282,6 +282,15 @@ button:not(:disabled):active { transform: scale(.96); }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative;
+}
+.terminal-panel[data-file-drop]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid #8b8b8b;
+  pointer-events: none;
+  z-index: 8;
 }
 .pane-body {
   display: flex;
@@ -26573,6 +26582,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   let filesView = null;
   let fileDetailRecord = null;
   let previewUrl = '';
+  let fileDropPane = null;
+  let fileDropLeave = 0;
 
   function fileStatus(text) {
     $('files-status').textContent = text;
@@ -26799,6 +26810,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         }
         renderFiles(view);
         updateFileControls(view);
+        if (view.uploads.length && !view.uploadFolder) {
+          view.uploadFolder = view.location.ref;
+          nextFileUpload(view);
+        }
       } else if (op.type === 'upload') nextFileUpload(view);
       else if (op.type === 'info') showFileInfo(view, op.record, op.info);
       else if (op.received !== op.size) {
@@ -26906,9 +26921,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!filesList.childElementCount) filesList.textContent = 'This folder is empty.';
   }
 
-  function openFiles(session, trigger) {
+  function openFiles(session, trigger, uploads = []) {
     if (filesView || session.state !== 'online' || !session.resume) return;
-    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), uploads: [], op: null};
+    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), uploads, op: null};
     filesView = view;
     $('files-path').textContent = '';
     filesList.replaceChildren();
@@ -26942,6 +26957,52 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       updateFileControls(view);
       if (!view.failed) fileStatus(secureError || 'The file connection closed. Open Files again to reconnect.');
     };
+  }
+
+  function setFileDropPane(session = null) {
+    clearTimeout(fileDropLeave);
+    if (fileDropPane === session) return;
+    if (fileDropPane) delete fileDropPane.panel.dataset.fileDrop;
+    fileDropPane = session;
+    if (session) session.panel.dataset.fileDrop = '';
+  }
+
+  function fileDrag(event) {
+    return Array.from(event.dataTransfer?.types || []).includes('Files');
+  }
+
+  function fileDropTarget(event) {
+    const panel = event.target instanceof Element && event.target.closest('.terminal-panel');
+    if (!panel || filesView || document.querySelector('dialog[open]')) return null;
+    return sessions.find(session => session.panel === panel && visiblePanes.has(session) &&
+      !session.guest && session.state === 'online' && session.resume && session.fileAccess) || null;
+  }
+
+  function wirePaneFileDrops() {
+    const hover = event => {
+      if (!fileDrag(event)) return;
+      event.preventDefault();
+      const session = fileDropTarget(event);
+      event.dataTransfer.dropEffect = session ? 'copy' : 'none';
+      setFileDropPane(session);
+    };
+    for (const type of ['dragenter', 'dragover']) document.addEventListener(type, hover, {capture:true});
+    document.addEventListener('dragleave', () => {
+      if (!fileDropPane) return;
+      clearTimeout(fileDropLeave);
+      fileDropLeave = setTimeout(setFileDropPane, 40);
+    }, {capture:true});
+    document.addEventListener('drop', event => {
+      const files = [...event.dataTransfer?.files || []];
+      if (!files.length && !fileDrag(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const session = fileDropTarget(event);
+      setFileDropPane();
+      if (session && files.length) openFiles(session, session.fileButton, files);
+    }, {capture:true});
+    document.addEventListener('dragend', () => setFileDropPane(), {capture:true});
+    window.addEventListener('blur', () => setFileDropPane());
   }
 
   function wireFileExplorer() {
@@ -27515,6 +27576,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   wireSharing();
   wireBrowserPeer();
   wireFileExplorer();
+  wirePaneFileDrops();
   $('keep-session').addEventListener('click', dismissClose);
   $('close-session').addEventListener('click', async () => {
     const session = closingSession;
