@@ -33,10 +33,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const sources = $('source'), mode = $('mode'), control = $('control'), right = $('right'), keyboard = $('keyboard');
   const sourceLabel = $('source-label'), sourceMenu = $('source-menu'), touchMode = $('touch-mode');
   const field = $('typing'), notice = $('notice'), status = $('status'), retry = $('retry'), setup = $('setup');
-  const clipboard = $('clipboard'), clipboardPanel = $('clipboard-panel'), clipboardText = $('clipboard-text');
-  const clipboardStatus = $('clipboard-status'), clipboardSend = $('clipboard-send'), clipboardGet = $('clipboard-get');
-  const clipboardSendText = $('clipboard-send-text'), clipboardCopyText = $('clipboard-copy-text');
-  const clipboardButtons = [clipboardSend, clipboardGet, clipboardSendText, clipboardCopyText];
+  const clipboardStatus = $('clipboard-status');
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
@@ -54,7 +51,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   let rightClick = false, buttons = 0, closed = false, cover = false;
   let panX = .5, panY = .5, zoom = 1;
   let relativeTouch = false, pinch = null, pinched = false;
-  let clipboardNumber = 0, clipboardRequest = null, clipboardAction = null;
+  let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
+  const shortcutKeys = new Set();
   let cursor = {x:.5, y:.5};
   const clamp = value => Math.max(0, Math.min(1, value));
 
@@ -84,11 +82,11 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   }
 
   function closeClipboard() {
-    clipboardPanel.hidden = true;
-    clipboard.setAttribute('aria-expanded', 'false');
-    clipboardText.value = clipboardStatus.textContent = '';
-    clipboardAction = null;
-    for (const button of clipboardButtons) button.disabled = false;
+    inputEpoch++;
+    shortcutKeys.clear();
+    if (view.peer) view.peer.inputTail = view.peer.pendingCopy = null;
+    clearTimeout(clipboardTimer);
+    clipboardStatus.hidden = true;
     finishClipboard('Clipboard transfer cancelled.');
   }
 
@@ -149,29 +147,24 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     stream.sendEnd();
   }
 
-  async function getClipboard(peer) {
-    if (!peer.guacamole) return nativeClipboard(peer);
-    if (peer.clipboardText === undefined) throw new Error('Copy some text on the remote desktop first.');
-    return peer.clipboardText;
+  function inputActive(peer) {
+    const epoch = inputEpoch;
+    return () => view.control && view.peer === peer && inputEpoch === epoch;
   }
 
-  async function useClipboard(run) {
-    const peer = view.peer;
-    if (!view.control || !peer?.clipboard || clipboardPanel.hidden || clipboardAction) return;
-    const active = () => clipboardAction === active && view.control && view.peer === peer;
-    clipboardAction = active;
-    for (const button of clipboardButtons) button.disabled = true;
-    clipboardStatus.textContent = '';
-    try {
-      await run(peer, active);
-    } catch (error) {
-      if (active()) clipboardStatus.textContent = error.message;
-    } finally {
-      if (active()) {
-        clipboardAction = null;
-        for (const button of clipboardButtons) button.disabled = false;
-      }
-    }
+  function queueInput(peer, run) {
+    const active = inputActive(peer);
+    const work = (peer.inputTail ?? Promise.resolve()).then(() => active() ? run(active) : undefined);
+    const tail = peer.inputTail = work.catch(() => {});
+    void tail.then(() => { if (peer.inputTail === tail) peer.inputTail = null; });
+    return work;
+  }
+
+  function clipboardNotice(message) {
+    clipboardStatus.textContent = message;
+    clipboardStatus.hidden = false;
+    clearTimeout(clipboardTimer);
+    clipboardTimer = setTimeout(() => { clipboardStatus.hidden = true; }, 2800);
   }
 
   function closePeer(peer) {
@@ -206,11 +199,9 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function allowInput() {
     const enabled = Boolean(view.wantsControl && view.peer?.canControl && view.peer.painted);
-    clipboard.hidden = !enabled || !view.peer.clipboard;
     if (view.control && !enabled) releaseInput();
     if (view.control === enabled) return;
     view.control = enabled;
-    viewport.style.cursor = enabled && view.peer.hostCursor ? 'none' : '';
     send(view.peer, {type:'desktop-control', enabled});
     right.disabled = keyboard.disabled = !enabled;
     if (!enabled) {
@@ -411,7 +402,10 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       };
       stream.onend = () => {
         if (!valid || !view.wantsControl) return;
-        try { peer.clipboardText = buffer.text + buffer.decoder.decode(); } catch (_) {}
+        try {
+          peer.clipboardText = buffer.text + buffer.decoder.decode();
+          peer.clipboardRevision = (peer.clipboardRevision || 0) + 1;
+        } catch (_) {}
       };
     };
     const display = client.getDisplay();
@@ -448,9 +442,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     if (view.peer !== peer) return;
     view.peer = null;
     view.control = false;
-    clipboard.hidden = true;
     closeClipboard();
-    viewport.style.cursor = '';
     closeSourceMenu();
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
     if (!peer.problem && peer.direct && session.socket?.readyState === WebSocket.OPEN) {
@@ -476,7 +468,6 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     if (reply.type === 'desktop-ready') {
       clearTimeout(peer.deadline);
       peer.ready = true;
-      peer.hostCursor = reply.cursor === true;
       peer.backend = reply.backend;
       peer.sources = sourceList(reply.sources);
       peer.canControl = reply.control === true;
@@ -590,7 +581,6 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     if (!view.control) return false;
     const x = (localX - picture.x) / picture.w, y = (localY - picture.y) / picture.h;
     const inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
-    if (view.peer.hostCursor) viewport.style.cursor = inside ? 'none' : '';
     if (requireHit && !inside) return false;
     if (takeFocus) focus();
     movePointer({x:clamp(x), y:clamp(y)}, nextButtons, wheel);
@@ -746,18 +736,29 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   function key(event) {
     if (!view.control || !event.code || view.peer.guacamole) return;
     event.preventDefault();
-    send(view.peer, {type:'desktop-key', code:event.code, down:event.type === 'keydown'});
+    const peer = view.peer, code = event.code, down = event.type === 'keydown';
+    void queueInput(peer, () => physicalKey(peer, code, down));
   }
   viewport.addEventListener('keydown', key);
   viewport.addEventListener('keyup', key);
+  // Guacamole also listens in capture phase. Clipboard chords go through once.
+  for (const target of [viewport, field]) {
+    target.addEventListener('keydown', clipboardKey, true);
+    target.addEventListener('keyup', clipboardKey, true);
+    target.addEventListener('paste', clipboardPaste);
+  }
   const guacKeyboard = new window.Guacamole.Keyboard(viewport);
   guacKeyboard.onkeydown = keysym => {
     if (!view.control || !view.peer.guacamole) return true;
-    view.peer.guacamole.sendKeyEvent(1, keysym);
+    const peer = view.peer;
+    void queueInput(peer, () => physicalKey(peer, modifierSymbols.get(keysym), true, keysym));
     return false;
   };
   guacKeyboard.onkeyup = keysym => {
-    if (view.control) view.peer.guacamole?.sendKeyEvent(0, keysym);
+    const peer = view.peer;
+    if (view.control && peer.guacamole) {
+      void queueInput(peer, () => physicalKey(peer, modifierSymbols.get(keysym), false, keysym));
+    }
   };
 
   function resetRightClick() {
@@ -767,6 +768,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function releaseInput() {
     if (view.control) send(view.peer, {type:'desktop-release'});
+    view.peer?.heldModifiers?.clear();
+    shortcutKeys.clear();
     buttons = 0;
     fingers.clear();
     pinch = null;
@@ -779,17 +782,20 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function flushText(event) {
     if (!view.control || event.isComposing || !field.value) return;
-    if (view.peer.guacamole) {
-      for (const character of Array.from(field.value)) {
-        const code = character.codePointAt(0);
-        const keysym = code < 256 ? code : code | 0x01000000;
-        view.peer.guacamole.sendKeyEvent(1, keysym);
-        view.peer.guacamole.sendKeyEvent(0, keysym);
-      }
-    } else {
-      for (const part of field.value.match(/[\s\S]{1,256}/gu) || []) send(view.peer, {type:'desktop-text', text:part});
-    }
+    const peer = view.peer, value = field.value;
     field.value = '';
+    void queueInput(peer, () => {
+      if (peer.guacamole) {
+        for (const character of Array.from(value)) {
+          const code = character.codePointAt(0);
+          const keysym = code < 256 ? code : code | 0x01000000;
+          peer.guacamole.sendKeyEvent(1, keysym);
+          peer.guacamole.sendKeyEvent(0, keysym);
+        }
+      } else {
+        for (const part of value.match(/[\s\S]{1,256}/gu) || []) send(peer, {type:'desktop-text', text:part});
+      }
+    });
   }
   field.addEventListener('input', flushText);
   field.addEventListener('compositionend', flushText);
@@ -797,111 +803,166 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const special = {
     Backspace:0xff08, Tab:0xff09, Enter:0xff0d, Escape:0xff1b, Home:0xff50, ArrowLeft:0xff51,
     ArrowUp:0xff52, ArrowRight:0xff53, ArrowDown:0xff54, PageUp:0xff55, PageDown:0xff56,
-    End:0xff57, Insert:0xff63, Delete:0xffff, ShiftLeft:0xffe1, ControlLeft:0xffe3, AltLeft:0xffe9
+    End:0xff57, Insert:0xff63, Delete:0xffff,
+    ShiftLeft:0xffe1, ShiftRight:0xffe2, ControlLeft:0xffe3, ControlRight:0xffe4,
+    AltLeft:0xffe9, AltRight:0xffea, MetaLeft:0xffeb, MetaRight:0xffec
   };
-  function sendKey(code, modifiers = {}) {
-    if (!view.control) return;
-    const keys = [];
-    if (modifiers.Ctrl) keys.push('ControlLeft');
-    if (modifiers.Shift) keys.push('ShiftLeft');
-    if (modifiers.Alt) keys.push('AltLeft');
-    keys.push(code);
-    function sendKeyState(code, down) {
-      if (view.peer.guacamole) {
-        const symbol = special[code] ?? (code.startsWith('F') ? 0xffbd + Number(code.slice(1)) : 0);
-        if (symbol) view.peer.guacamole.sendKeyEvent(Number(down), symbol);
-      } else send(view.peer, {type:'desktop-key', code, down});
+
+  const modifierCodes = {
+    Ctrl:['ControlLeft', 'ControlRight'], Shift:['ShiftLeft', 'ShiftRight'],
+    Alt:['AltLeft', 'AltRight'], Meta:['MetaLeft', 'MetaRight']
+  };
+  const modifierNames = new Map(Object.entries(modifierCodes).flatMap(([name, codes]) => codes.map(code => [code, name])));
+  const modifierSymbols = new Map([...modifierNames.keys()].map(code => [special[code], code]));
+  modifierSymbols.set(0xffe7, 'MetaLeft');
+  modifierSymbols.set(0xffe8, 'MetaRight');
+
+  function emitKey(peer, code, down, symbol) {
+    if (peer.guacamole) {
+      const keysym = symbol ?? special[code] ?? (code?.startsWith('F') ? 0xffbd + Number(code.slice(1)) : 0);
+      if (keysym) peer.guacamole.sendKeyEvent(Number(down), keysym);
+    } else send(peer, {type:'desktop-key', code, down});
+  }
+
+  function physicalKey(peer, code, down, symbol) {
+    if (modifierNames.has(code)) {
+      const held = peer.heldModifiers ??= new Map();
+      if (down) held.set(code, symbol);
+      else held.delete(code);
     }
-    for (const key of keys) sendKeyState(key, true);
-    for (const key of keys.reverse()) sendKeyState(key, false);
+    emitKey(peer, code, down, symbol);
+  }
+
+  function chord(peer, code, modifiers) {
+    const held = peer.heldModifiers ?? new Map();
+    const released = [...held].filter(([key]) => !modifiers[modifierNames.get(key)]);
+    const added = Object.entries(modifierCodes).filter(([name, codes]) =>
+      modifiers[name] && !codes.some(key => held.has(key))).map(([, codes]) => codes[0]);
+    for (const [key, symbol] of released) emitKey(peer, key, false, symbol);
+    for (const key of added) emitKey(peer, key, true);
+    const letter = code.startsWith('Key') ? code[3] : '';
+    const symbol = letter ? (modifiers.Shift ? letter : letter.toLowerCase()).charCodeAt(0) : undefined;
+    emitKey(peer, code, true, symbol);
+    emitKey(peer, code, false, symbol);
+    for (const key of added.reverse()) emitKey(peer, key, false);
+    for (const [key, symbol] of released) emitKey(peer, key, true, symbol);
+  }
+
+  function sendKey(code, modifiers = {}) {
+    if (view.control) {
+      const peer = view.peer;
+      void queueInput(peer, () => chord(peer, code, modifiers));
+    }
   }
   field.addEventListener('keydown', event => {
     if (view.control && !event.isComposing && Object.hasOwn(special, event.code) &&
-        !['ControlLeft', 'ShiftLeft', 'AltLeft'].includes(event.code)) {
+        !modifierNames.has(event.code)) {
       event.preventDefault();
       sendKey(event.code, {Ctrl:event.ctrlKey, Shift:event.shiftKey, Alt:event.altKey});
     }
   });
 
-  clipboardPanel.id = 'desktop-clipboard-panel-' + session.id;
-  clipboard.setAttribute('aria-controls', clipboardPanel.id);
-  clipboard.addEventListener('click', () => {
-    if (!clipboardPanel.hidden) {
-      closeClipboard();
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function readDesktopCopy(peer, code, modifiers, active) {
+    if (peer.guacamole) {
+      const revision = peer.clipboardRevision;
+      chord(peer, code, modifiers);
+      for (let elapsed = 0; active() && elapsed < 2400; elapsed += 60) {
+        await wait(60);
+        if (peer.clipboardRevision !== revision) return peer.clipboardText;
+      }
       return;
     }
-    closeSourceMenu();
-    clipboardPanel.hidden = false;
-    clipboard.setAttribute('aria-expanded', 'true');
-    clipboardSend.focus({preventScroll:true});
-  });
-  function dismissClipboard() {
-    closeClipboard();
-    clipboard.focus({preventScroll:true});
+    // A Ctrl+C that interrupts a terminal should leave the browser clipboard alone.
+    const baseline = nativeClipboard(peer).catch(() => undefined);
+    chord(peer, code, modifiers);
+    const previous = await baseline;
+    for (const delay of [90, 150, 240]) {
+      await wait(delay);
+      if (!active()) return;
+      const text = await nativeClipboard(peer).catch(() => undefined);
+      if (text && text !== previous) return text;
+    }
   }
-  $('clipboard-close').addEventListener('click', dismissClipboard);
-  clipboardPanel.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    dismissClipboard();
-  });
-  clipboardSend.addEventListener('click', () => useClipboard(async (peer, active) => {
-    let text;
+
+  function copyShortcut(peer, code, modifiers) {
+    const active = inputActive(peer);
+    const previous = peer.pendingCopy;
+    const copied = queueInput(peer, async current => {
+      if (previous) await previous;
+      if (current()) return {text:readDesktopCopy(peer, code, modifiers, current)};
+    }).then(result => result?.text)
+      .catch(error => { if (active()) clipboardNotice(error.message); });
+    peer.pendingCopy = copied;
+    void copied.then(() => { if (peer.pendingCopy === copied) peer.pendingCopy = null; });
+    const data = copied.then(text => {
+      if (!text || !active()) throw new DOMException('No new desktop clipboard text.', 'AbortError');
+      return new Blob([text], {type:'text/plain'});
+    });
+    void data.catch(() => {});
+    let write;
     try {
-      text = await navigator.clipboard.readText();
+      // Use the key press for browser permission, then resolve the item after the remote copy.
+      write = navigator.clipboard.write([new ClipboardItem({'text/plain':data})]).then(() => true, () => false);
     } catch (_) {
-      if (active()) {
-        clipboardText.focus();
-        clipboardStatus.textContent = 'Paste into the text box, then choose Send text.';
+      write = Promise.resolve(false);
+    }
+    void copied.then(async text => {
+      if (text && !await write && active()) clipboardNotice('Browser blocked clipboard copy.');
+    });
+  }
+
+  function pasteShortcut(peer, code, modifiers, read, preferCopy = true) {
+    const active = inputActive(peer);
+    const pendingCopy = peer.pendingCopy;
+    void queueInput(peer, async current => {
+      const copied = await pendingCopy;
+      const text = (preferCopy && copied) || await read;
+      if (!current()) return;
+      if (!text) {
+        clipboardNotice(text === null ? 'Browser blocked clipboard paste.' : 'Clipboard has no text.');
+        return;
+      }
+      await setClipboard(peer, text);
+      if (current()) chord(peer, code, modifiers);
+    }).catch(error => { if (active()) clipboardNotice(error.message); });
+  }
+
+  function clipboardKey(event) {
+    const peer = view.peer;
+    if (!event.isTrusted || event.isComposing || !view.control || !peer?.clipboard || event.altKey) return;
+    const code = event.code;
+    if (event.type === 'keyup') {
+      if (shortcutKeys.delete(code)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
       }
       return;
     }
-    if (!active()) return;
-    if (!text) throw new Error('The browser clipboard has no text.');
-    await setClipboard(peer, text);
-    if (active()) clipboardStatus.textContent = 'Sent to desktop clipboard.';
-  }));
-  clipboardSendText.addEventListener('click', () => useClipboard(async (peer, active) => {
-    await setClipboard(peer, clipboardText.value);
-    if (active()) clipboardStatus.textContent = 'Sent to desktop clipboard.';
-  }));
-  clipboardGet.addEventListener('click', () => useClipboard(async (peer, active) => {
-    const text = getClipboard(peer);
-    let written = Promise.resolve(false);
-    if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
-      // Start the write before waiting for the host, while the click is active.
-      const blob = text.then(value => {
-        if (!active()) throw new Error('Clipboard transfer cancelled.');
-        return new Blob([value], {type:'text/plain'});
-      });
-      // Some browsers may reject ClipboardItem before consuming its data promise.
-      blob.catch(() => {});
-      try {
-        written = navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]).then(() => true, () => false);
-      } catch (_) {}
+    const command = event.ctrlKey || event.metaKey;
+    const copy = (command && code === 'KeyC') || (event.ctrlKey && code === 'Insert' && !event.shiftKey);
+    const paste = (command && code === 'KeyV') || (event.shiftKey && code === 'Insert' && !event.ctrlKey);
+    if (!copy && !paste) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return;
+    shortcutKeys.add(code);
+    const modifiers = {Ctrl:event.ctrlKey, Shift:event.shiftKey, Meta:event.metaKey};
+    if (copy) copyShortcut(peer, code, modifiers);
+    else {
+      // Browser policy can prompt as soon as the user pastes.
+      const read = navigator.clipboard?.readText?.().catch(() => null) ?? Promise.resolve(null);
+      pasteShortcut(peer, code, modifiers, read);
     }
-    const value = await text;
-    if (!active()) return;
-    clipboardText.value = value;
-    if (await written) {
-      if (active()) clipboardStatus.textContent = 'Copied from desktop.';
-    } else if (active()) {
-      clipboardText.select();
-      clipboardStatus.textContent = 'Use Copy text or copy the selected text.';
-    }
-  }));
-  clipboardCopyText.addEventListener('click', () => useClipboard(async (_, active) => {
-    try {
-      await navigator.clipboard.writeText(clipboardText.value);
-      if (active()) clipboardStatus.textContent = 'Copied text.';
-    } catch (_) {
-      if (active()) {
-        clipboardText.select();
-        clipboardStatus.textContent = 'Copy the selected text.';
-      }
-    }
-  }));
+  }
+
+  function clipboardPaste(event) {
+    const peer = view.peer;
+    if (!event.isTrusted || !view.control || !peer?.clipboard) return;
+    event.preventDefault();
+    pasteShortcut(peer, 'KeyV', {Ctrl:true}, Promise.resolve(event.clipboardData?.getData('text/plain')), false);
+  }
 
   sourceMenu.id = 'desktop-source-menu-' + session.id;
   sources.setAttribute('aria-controls', sourceMenu.id);

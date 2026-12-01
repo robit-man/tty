@@ -72,6 +72,10 @@ try {
     throw new Error(target + ' did not carry the desktop: ' + await status.textContent(), {cause:error});
   });
   assert.equal(await control.getAttribute('aria-pressed'), 'true');
+  if (!mobile) {
+    await viewport.hover();
+    assert.notEqual(await viewport.evaluate(el => getComputedStyle(el).cursor), 'none');
+  }
   if (process.env.TTY_TEST_XCLIP) await verifyClipboard(page, {browserClipboard:engine === chromium});
   assert.equal(await canvas.evaluate(el => el.width), 1024);
   assert.deepEqual(await viewport.boundingBox(), before);

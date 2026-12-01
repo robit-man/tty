@@ -90,9 +90,11 @@ The hosted relay transferred 64 MiB in each direction three times over one authe
 
 Sign in to SSH in TTY and use the monitor icon to switch that pane between the terminal and its desktop. **Fit** shows the whole screen. **Cover** fills the pane and pans over the desktop as the pointer moves. Mouse and keyboard input are enabled when the desktop opens. Use **Control** to switch to View mode. Pinch with two fingers to zoom. In **Direct** mode, taps and drags follow the finger. Switch to **Relative** to move the remote cursor with a drag and click at its current position. The pane bar also offers right-click and keyboard controls.
 
+The browser pointer stays visible over the desktop and moves at local speed while remote input travels to the host.
+
 Tray v2.9.0 offers individual displays on X11 and GNOME Wayland. X11 also offers individual windows and the full desktop. RDP and VNC show the session provided by the host, including an enrolled RemoteApp on supported RDP servers. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop)
 
-With tray v2.9.2, open **Clipboard** in the desktop pane. **Send clipboard** copies browser clipboard text to the remote desktop, where you can paste it into an app. **Copy from desktop** brings remote text back. If the browser prompts for access, allow it or use the text box to paste, edit, and copy manually. Clipboard transfer requires Control mode and supports up to 1 MiB of plain text on native Linux desktops and 256 KiB over RDP or VNC.
+With tray v2.9.2, focus the remote desktop and use its copy and paste shortcuts. **Ctrl+C** and **Ctrl+V** work in desktop apps, and **Ctrl+Shift+C** and **Ctrl+Shift+V** work in terminals that use those shortcuts. TTY requests browser clipboard access when you press the shortcut and sends the original chord to the remote app. Clipboard transfer requires Control mode and supports up to 1 MiB of plain text on native Linux desktops and 256 KiB over RDP or VNC.
 
 The desktop uses the terminal’s authenticated relay connection to negotiate a temporary Cloudflare Quick Tunnel when the host can start one. TTY can return to the relay if the faster path drops. The desktop channel is encrypted end to end on either path. Native Linux streaming adapts JPEG quality to delivery speed with a fixed request size. The pane keeps its size when the remote desktop or selected window changes resolution. RDP and VNC use the bundled Apache Guacamole 1.6.0 client. [Apache Guacamole](https://guacamole.apache.org/)
 
