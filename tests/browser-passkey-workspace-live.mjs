@@ -20,6 +20,7 @@ const prf = process.env.TTY_TEST_NO_PRF !== '1';
 const passphrase = 'fixture amber library frozen fern';
 const passphraseFirst = process.env.TTY_TEST_PASSPHRASE === '1';
 const passphraseFallback = process.env.TTY_TEST_PASSPHRASE === 'fallback';
+const reusePasskey = process.env.TTY_TEST_REUSE_PASSKEY === '1';
 const save = prf || passphraseFirst || passphraseFallback;
 const native = !passphraseFirst;
 assert.ok(engine === 'chromium' || !native, 'The native authenticator fixture uses Chromium DevTools');
@@ -55,6 +56,21 @@ try {
   let ratio;
   await page.goto(site);
 
+  if (reusePasskey) {
+    const host = hosts[0];
+    await page.locator('#endpoint').fill(host.link);
+    await page.locator('#username').fill('roko');
+    await page.locator('#connect').click();
+    await page.getByRole('button', {name:'Save password with Face ID', exact:true}).click({timeout:20000});
+    await page.getByLabel('SSH password for roko').fill(host.password);
+    await page.getByRole('button', {name:'Save and sign in', exact:true}).click();
+    await page.getByText('TTY_AUTH_OK', {exact:true}).waitFor();
+    assert.equal(registrations, 1);
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null);
+    host.before = await authCount(host.root);
+    await page.reload();
+  }
+
   for (const [index, host] of hosts.entries()) {
     if (index > 0) {
       const button = await page.locator('#add-session').boundingBox();
@@ -76,7 +92,7 @@ try {
     await page.locator('#quick-password').fill(host.password);
     const submit = page.locator('#quick-sign-in');
     if (native || index > 0) await submit.click();
-    if (index === 0 && native && !process.env.TTY_LEGACY_PAGE) {
+    if (index === 0 && native && !process.env.TTY_LEGACY_PAGE && !reusePasskey) {
       await page.getByRole('button', {name:'Confirm passkey', exact:true}).waitFor();
       assert.equal(assertions, 0);
       assert.equal(await authCount(host.root), host.before);
@@ -148,15 +164,18 @@ try {
       await page.locator('#unlock-workspace').waitFor();
       for (const host of hosts) assert.equal(await authCount(host.root), host.before + 1);
       if (expires) await page.waitForTimeout(expires);
-      await page.locator('#unlock-workspace').click();
+      if (process.env.TTY_LEGACY_PAGE) await page.locator('#unlock-workspace').click();
+      else {
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'unlock-workspace');
+        await page.keyboard.press('Enter');
+      }
     } else {
       const status = page.locator('#session-status');
       await status.click();
       await page.locator('#stats-workspace').click();
       await page.getByText('Workspace locked.', {exact:true}).first().waitFor();
       if (expires) await page.waitForTimeout(expires);
-      await status.click();
-      await page.locator('#stats-workspace').click();
+      await page.locator('.terminal-panel[data-active="true"] .xterm-helper-textarea').press('Enter');
     }
     if (usePassphrase) {
       const field = page.locator('#unlock-passphrase');

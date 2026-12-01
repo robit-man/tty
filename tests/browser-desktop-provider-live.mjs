@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
+import {verifyClipboard} from './desktop-clipboard-live.mjs';
 
 const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
@@ -83,6 +84,7 @@ try {
   }, point);
   let offset = (await contents()).length;
   assert.equal(await control.getAttribute('aria-pressed'), 'true');
+  if (process.env.TTY_TEST_XCLIP) await verifyClipboard(page, {provider:backend, browserClipboard:engine === chromium});
   await control.click();
   if (mobile) await viewport.tap({position});
   else await viewport.click({position});

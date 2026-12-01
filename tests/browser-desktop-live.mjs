@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {verifyClipboard} from './desktop-clipboard-live.mjs';
 
 // The SSH fixture opens the desktop helper on a private Xvfb display. Its two
 // overlapping apps are Blue application and Orange application.
@@ -44,6 +45,14 @@ try {
   await page.getByText('TTY_RELAY_SSH_READY', {exact:true}).waitFor({timeout:15000}).catch(async error => {
     throw new Error('SSH did not open: ' + await page.locator('#connect-error').textContent(), {cause:error});
   });
+  const tab = page.getByRole('tab', {selected:true});
+  const tabUser = tab.locator('.tab-user'), tabAddress = tab.locator('.tab-address');
+  assert.equal(await tabUser.textContent(), 'roko');
+  assert.equal(await tabAddress.textContent(), fixture.hash.split('.')[1].slice(0, 4));
+  await tabUser.evaluate(el => { el.textContent = 'very_long_fixture_username'; });
+  assert(await tabUser.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+  assert(await tabAddress.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right));
+  await tabUser.evaluate(el => { el.textContent = 'roko'; });
   const desktopButton = page.getByRole('button', {name:/Open desktop for terminal pane/});
   const panel = page.locator('.terminal-panel[data-active="true"]');
   const body = panel.locator('.pane-body');
@@ -63,6 +72,7 @@ try {
     throw new Error(target + ' did not carry the desktop: ' + await status.textContent(), {cause:error});
   });
   assert.equal(await control.getAttribute('aria-pressed'), 'true');
+  if (process.env.TTY_TEST_XCLIP) await verifyClipboard(page, {browserClipboard:engine === chromium});
   assert.equal(await canvas.evaluate(el => el.width), 1024);
   assert.deepEqual(await viewport.boundingBox(), before);
   const overlap = await canvas.evaluate(el => [...el.getContext('2d').getImageData(360, 225, 1, 1).data]);

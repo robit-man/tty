@@ -33,10 +33,15 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   const sources = $('source'), mode = $('mode'), control = $('control'), right = $('right'), keyboard = $('keyboard');
   const sourceLabel = $('source-label'), sourceMenu = $('source-menu'), touchMode = $('touch-mode');
   const field = $('typing'), notice = $('notice'), status = $('status'), retry = $('retry'), setup = $('setup');
+  const clipboard = $('clipboard'), clipboardPanel = $('clipboard-panel'), clipboardText = $('clipboard-text');
+  const clipboardStatus = $('clipboard-status'), clipboardSend = $('clipboard-send'), clipboardGet = $('clipboard-get');
+  const clipboardSendText = $('clipboard-send-text'), clipboardCopyText = $('clipboard-copy-text');
+  const clipboardButtons = [clipboardSend, clipboardGet, clipboardSendText, clipboardCopyText];
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const maxFrame = 4 * 1024 * 1024;
+  const maxClipboard = 1024 * 1024, clipboardChunk = 2048;
   const view = {peer:null, candidate:null, attempts:0, control:false, wantsControl:true};
   const listeners = new AbortController();
   const observer = new ResizeObserver(() => {
@@ -49,6 +54,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   let rightClick = false, buttons = 0, closed = false, cover = false;
   let panX = .5, panY = .5, zoom = 1;
   let relativeTouch = false, pinch = null, pinched = false;
+  let clipboardNumber = 0, clipboardRequest = null, clipboardAction = null;
   let cursor = {x:.5, y:.5};
   const clamp = value => Math.max(0, Math.min(1, value));
 
@@ -68,6 +74,106 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     if (peer?.socket?.readyState === WebSocket.OPEN) peer.socket.send(JSON.stringify(message));
   }
 
+  function finishClipboard(error, text) {
+    if (!clipboardRequest) return;
+    const request = clipboardRequest;
+    clipboardRequest = null;
+    clearTimeout(request.timer);
+    if (error) request.reject(new Error(error));
+    else request.resolve(text);
+  }
+
+  function closeClipboard() {
+    clipboardPanel.hidden = true;
+    clipboard.setAttribute('aria-expanded', 'false');
+    clipboardText.value = clipboardStatus.textContent = '';
+    clipboardAction = null;
+    for (const button of clipboardButtons) button.disabled = false;
+    finishClipboard('Clipboard transfer cancelled.');
+  }
+
+  function collectClipboard(buffer, encoded) {
+    if (typeof encoded !== 'string' || encoded.length > 8192) throw new Error('Invalid clipboard data.');
+    const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+    buffer.size += bytes.length;
+    if (buffer.size > maxClipboard) throw new Error('Clipboard text exceeds 1 MiB.');
+    buffer.text += buffer.decoder.decode(bytes, {stream:true});
+  }
+
+  function clipboardBuffer() {
+    return {size:0, text:'', decoder:new TextDecoder('utf-8', {fatal:true, ignoreBOM:true})};
+  }
+
+  function receiveClipboard(peer, reply) {
+    const request = clipboardRequest;
+    if (request?.peer !== peer || request.id !== reply.id) return;
+    if (reply.type === 'desktop-clipboard-result') {
+      finishClipboard(reply.ok && !request.buffer ? null : reply.message || 'Desktop clipboard unavailable.');
+    } else if (request.buffer) {
+      try {
+        collectClipboard(request.buffer, reply.data);
+        if (!reply.more) finishClipboard(null, request.buffer.text + request.buffer.decoder.decode());
+      } catch (error) {
+        finishClipboard(error.message);
+      }
+    }
+  }
+
+  function nativeClipboard(peer, data) {
+    return new Promise((resolve, reject) => {
+      const id = (clipboardNumber++ % 0xffffffff) + 1;
+      clipboardRequest = {peer, id, resolve, reject, buffer:data ? null : clipboardBuffer(),
+        timer:setTimeout(() => finishClipboard('Desktop clipboard timed out.'), 12000)};
+      if (data) {
+        clipboardChunks(data, (part, more) => send(peer, {type:'desktop-clipboard-set', id, data:part, more}));
+      } else send(peer, {type:'desktop-clipboard-get', id});
+    });
+  }
+
+  function clipboardChunks(bytes, each) {
+    for (let offset = 0; offset < Math.max(1, bytes.length); offset += clipboardChunk) {
+      const data = btoa(String.fromCharCode(...bytes.subarray(offset, offset + clipboardChunk)));
+      each(data, offset + clipboardChunk < bytes.length);
+    }
+  }
+
+  function setClipboard(peer, text) {
+    if (!text) throw new Error('Enter some clipboard text.');
+    const data = new TextEncoder().encode(text);
+    if (peer.guacamole && data.length > 256 * 1024) throw new Error('This desktop supports up to 256 KiB of clipboard text.');
+    if (data.length > maxClipboard) throw new Error('Clipboard text exceeds 1 MiB.');
+    if (text.includes('\0')) throw new Error('Clipboard text contains a null character.');
+    if (!peer.guacamole) return nativeClipboard(peer, data);
+    const stream = peer.guacamole.createClipboardStream('text/plain');
+    if (data.length) clipboardChunks(data, part => stream.sendBlob(part));
+    stream.sendEnd();
+  }
+
+  async function getClipboard(peer) {
+    if (!peer.guacamole) return nativeClipboard(peer);
+    if (peer.clipboardText === undefined) throw new Error('Copy some text on the remote desktop first.');
+    return peer.clipboardText;
+  }
+
+  async function useClipboard(run) {
+    const peer = view.peer;
+    if (!view.control || !peer?.clipboard || clipboardPanel.hidden || clipboardAction) return;
+    const active = () => clipboardAction === active && view.control && view.peer === peer;
+    clipboardAction = active;
+    for (const button of clipboardButtons) button.disabled = true;
+    clipboardStatus.textContent = '';
+    try {
+      await run(peer, active);
+    } catch (error) {
+      if (active()) clipboardStatus.textContent = error.message;
+    } finally {
+      if (active()) {
+        clipboardAction = null;
+        for (const button of clipboardButtons) button.disabled = false;
+      }
+    }
+  }
+
   function closePeer(peer) {
     if (!peer) return;
     clearTimeout(peer.timer);
@@ -80,6 +186,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
   function close() {
     closed = true;
     releaseInput();
+    closeClipboard();
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     closePeer(view.peer);
     closePeer(view.candidate);
@@ -99,6 +206,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
 
   function allowInput() {
     const enabled = Boolean(view.wantsControl && view.peer?.canControl && view.peer.painted);
+    clipboard.hidden = !enabled || !view.peer.clipboard;
     if (view.control && !enabled) releaseInput();
     if (view.control === enabled) return;
     view.control = enabled;
@@ -106,6 +214,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     send(view.peer, {type:'desktop-control', enabled});
     right.disabled = keyboard.disabled = !enabled;
     if (!enabled) {
+      closeClipboard();
+      delete view.peer?.clipboardText;
       field.value = '';
       field.blur();
     }
@@ -224,6 +334,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       // A successful handshake can still end before the desktop sends pixels.
       // Keep the authenticated Relay viewer until the candidate paints.
       releaseInput();
+      closeClipboard();
       view.control = false;
       closePeer(view.peer);
       view.peer = peer;
@@ -287,6 +398,22 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     parser.oninstruction = (opcode, args) => tunnel.oninstruction(opcode, args);
     peer.readGuacamole = data => parser.receive(decoder.decode(data, {stream:true}));
     const client = peer.guacamole = new guac.Client(tunnel);
+    client.onclipboard = (stream, mimetype) => {
+      const buffer = clipboardBuffer();
+      let valid = mimetype === 'text/plain' && view.wantsControl;
+      stream.onblob = data => {
+        try {
+          if (valid) collectClipboard(buffer, data);
+        } catch (_) {
+          valid = false;
+        }
+        stream.sendAck(valid ? 'OK' : 'Clipboard data rejected', valid ? 0 : 0x030f);
+      };
+      stream.onend = () => {
+        if (!valid || !view.wantsControl) return;
+        try { peer.clipboardText = buffer.text + buffer.decoder.decode(); } catch (_) {}
+      };
+    };
     const display = client.getDisplay();
     let paint = 0;
     client.onsync = () => {
@@ -321,6 +448,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
     if (view.peer !== peer) return;
     view.peer = null;
     view.control = false;
+    clipboard.hidden = true;
+    closeClipboard();
     viewport.style.cursor = '';
     closeSourceMenu();
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
@@ -351,6 +480,7 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       peer.backend = reply.backend;
       peer.sources = sourceList(reply.sources);
       peer.canControl = reply.control === true;
+      peer.clipboard = reply.clipboard === true;
       const candidate = view.candidate === peer;
       if (!candidate) {
         setup.hidden = true;
@@ -371,6 +501,8 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
         view.requestedUpgrade = true;
         send({socket:session.socket}, {type:'desktop-upgrade'});
       }
+    } else if (reply.type === 'desktop-clipboard-data' || reply.type === 'desktop-clipboard-result') {
+      receiveClipboard(peer, reply);
     } else if (reply.type === 'desktop-sources' && view.peer === peer) {
       const previous = selectedSource;
       peer.sources = sourceList(reply.sources);
@@ -690,6 +822,86 @@ function mountDesktop(TerminalSocket, template, session, unmount) {
       sendKey(event.code, {Ctrl:event.ctrlKey, Shift:event.shiftKey, Alt:event.altKey});
     }
   });
+
+  clipboardPanel.id = 'desktop-clipboard-panel-' + session.id;
+  clipboard.setAttribute('aria-controls', clipboardPanel.id);
+  clipboard.addEventListener('click', () => {
+    if (!clipboardPanel.hidden) {
+      closeClipboard();
+      return;
+    }
+    closeSourceMenu();
+    clipboardPanel.hidden = false;
+    clipboard.setAttribute('aria-expanded', 'true');
+    clipboardSend.focus({preventScroll:true});
+  });
+  function dismissClipboard() {
+    closeClipboard();
+    clipboard.focus({preventScroll:true});
+  }
+  $('clipboard-close').addEventListener('click', dismissClipboard);
+  clipboardPanel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismissClipboard();
+  });
+  clipboardSend.addEventListener('click', () => useClipboard(async (peer, active) => {
+    let text;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch (_) {
+      if (active()) {
+        clipboardText.focus();
+        clipboardStatus.textContent = 'Paste into the text box, then choose Send text.';
+      }
+      return;
+    }
+    if (!active()) return;
+    if (!text) throw new Error('The browser clipboard has no text.');
+    await setClipboard(peer, text);
+    if (active()) clipboardStatus.textContent = 'Sent to desktop clipboard.';
+  }));
+  clipboardSendText.addEventListener('click', () => useClipboard(async (peer, active) => {
+    await setClipboard(peer, clipboardText.value);
+    if (active()) clipboardStatus.textContent = 'Sent to desktop clipboard.';
+  }));
+  clipboardGet.addEventListener('click', () => useClipboard(async (peer, active) => {
+    const text = getClipboard(peer);
+    let written = Promise.resolve(false);
+    if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+      // Start the write before waiting for the host, while the click is active.
+      const blob = text.then(value => {
+        if (!active()) throw new Error('Clipboard transfer cancelled.');
+        return new Blob([value], {type:'text/plain'});
+      });
+      // Some browsers may reject ClipboardItem before consuming its data promise.
+      blob.catch(() => {});
+      try {
+        written = navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]).then(() => true, () => false);
+      } catch (_) {}
+    }
+    const value = await text;
+    if (!active()) return;
+    clipboardText.value = value;
+    if (await written) {
+      if (active()) clipboardStatus.textContent = 'Copied from desktop.';
+    } else if (active()) {
+      clipboardText.select();
+      clipboardStatus.textContent = 'Use Copy text or copy the selected text.';
+    }
+  }));
+  clipboardCopyText.addEventListener('click', () => useClipboard(async (_, active) => {
+    try {
+      await navigator.clipboard.writeText(clipboardText.value);
+      if (active()) clipboardStatus.textContent = 'Copied text.';
+    } catch (_) {
+      if (active()) {
+        clipboardText.select();
+        clipboardStatus.textContent = 'Copy the selected text.';
+      }
+    }
+  }));
 
   sourceMenu.id = 'desktop-source-menu-' + session.id;
   sources.setAttribute('aria-controls', sourceMenu.id);
