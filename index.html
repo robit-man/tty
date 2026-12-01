@@ -25824,7 +25824,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function finishResume(session, message) {
-    desktop.disconnect(session);
     endSocket(session);
     session.term.writeln('\r\n' + message);
     if (!session.guest) reconnectHint(session);
