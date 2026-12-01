@@ -146,7 +146,7 @@ try {
   const contents = async () => events ? readFile(events, 'utf8').catch(() => '') : '';
   let offset = (await contents()).length;
   await mode.click();
-  assert.equal(await mode.textContent(), 'Cover');
+  assert.equal(await mode.getAttribute('aria-label'), 'Viewport mode: Cover');
   assert.deepEqual(await viewport.boundingBox(), before);
   if (!mobile) {
     const rect = await viewport.boundingBox();
@@ -156,7 +156,7 @@ try {
     assert.notEqual(await canvas.evaluate(el => el.style.transform), first);
   }
   await mode.click();
-  assert.equal(await mode.textContent(), 'Fit');
+  assert.equal(await mode.getAttribute('aria-label'), 'Viewport mode: Fit');
   const targetPoint = await canvas.evaluate(el => {
     const rect = el.getBoundingClientRect();
     const parent = el.parentElement.getBoundingClientRect();

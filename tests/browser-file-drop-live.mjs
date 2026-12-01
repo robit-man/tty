@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 
-const {chromium} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const {chromium, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox']});
 try {
-  const page = await browser.newPage({viewport:{width:1280, height:780}});
+  const page = await browser.newPage(process.env.TTY_TEST_MOBILE ? devices['iPhone 15'] : {viewport:{width:1280, height:780}});
   const errors = [];
+  let filePickers = 0;
+  page.on('filechooser', () => filePickers++);
   page.on('pageerror', error => errors.push(error.message));
   if (!process.env.TTY_LIVE) {
     await page.route(site, route => route.fulfill({path:resolve('index.html'), contentType:'text/html'}));
@@ -15,6 +19,7 @@ try {
   await page.addInitScript(() => {
     let terminalCount = 0;
     window.uploads = [];
+    window.folderUploads = [];
     const ready = () => ({
       type:'ready', v:1, session:String(++terminalCount).repeat(32), resume:'A'.repeat(43), files:true, desktop:true
     });
@@ -38,8 +43,10 @@ try {
       }
       send(data) {
         if (typeof data !== 'string') {
-          window.uploads.at(-1).bytes.push(...data);
-          this.reply({type:'done'});
+          const file = this.treeFile || window.uploads.at(-1);
+          file.bytes.push(...data);
+          this.reply({type:this.treeFile ? 'tree-entry-done' : 'done'});
+          this.treeFile = null;
           return;
         }
         const request = JSON.parse(data);
@@ -48,16 +55,37 @@ try {
         if (request.type === 'files') {
           this.destination = request.session;
           this.ref = btoa('/pane/' + request.session[0]);
-          this.reply({type:'files-ready', cwd:this.ref});
+          this.reply({type:'files-ready', cwd:this.ref, folders:true});
         }
         if (request.type === 'list') {
-          this.reply({type:'directory', path:atob(this.ref), ref:this.ref, parent:btoa('/')});
+          const path = atob(request.ref);
+          const parent = path.slice(0, path.lastIndexOf('/')) || '/';
+          this.reply({type:'directory', path, ref:request.ref, parent:btoa(parent)});
+          if (path === atob(this.ref)) {
+            this.reply({type:'entry', entry:{kind:'folder', name:'target', ref:btoa(path + '/target')}});
+            this.reply({type:'entry', entry:{kind:'file', name:'existing.txt', ref:btoa(path + '/existing.txt')}});
+          }
           this.reply({type:'done'});
         }
         if (request.type === 'upload') {
           window.uploads.push({session:this.destination, ref:request.ref, name:request.name, bytes:[]});
           this.reply({type:'upload-ready'});
         }
+        if (request.type === 'upload-tree') {
+          this.tree = {ref:request.ref, name:request.name, entries:[]};
+          window.folderUploads.push(this.tree);
+          this.reply({type:'tree-ready'});
+        }
+        if (request.type === 'tree-entry') {
+          const entry = {path:request.path.join('/'), kind:request.kind};
+          this.tree.entries.push(entry);
+          if (request.kind === 'file' && request.size) {
+            this.treeFile = entry;
+            entry.bytes = [];
+            this.reply({type:'upload-ready'});
+          } else this.reply({type:'tree-entry-done'});
+        }
+        if (request.type === 'tree-finish') this.reply({type:'done'});
         if (request.type === 'desktop') this.reply({type:'desktop-ready', backend:'x11', control:true,
           sources:[{id:'desktop', title:'Full desktop'}]});
         if (request.type === 'desktop-select') this.reply({type:'desktop-selected', source:request.source});
@@ -89,15 +117,24 @@ try {
   await desktop.click();
   await page.locator('.desktop-screen').waitFor();
   const terminal = page.locator('.terminal-panel').nth(0);
+  const desktopPane = page.locator('.terminal-panel').nth(1);
   const screen = page.locator('.desktop-viewport');
-  const drag = (target, type, file = true) => target.evaluate((element, {type, file}) => {
+  await desktopPane.getByRole('button', {name:'Viewport mode: Fit'}).click();
+  const cover = desktopPane.getByRole('button', {name:'Viewport mode: Cover'});
+  assert.equal((await cover.textContent()).trim(), '');
+  await cover.locator('.desktop-icon-on').waitFor();
+  await cover.click();
+  await desktopPane.getByRole('button', {name:'Desktop input: Control'}).click();
+  await desktopPane.getByRole('button', {name:'Desktop input: View only'}).locator('.desktop-icon-off').waitFor();
+  await desktopPane.getByRole('button', {name:'Desktop input: View only'}).click();
+  const drag = (target, type, files = ['drop.txt']) => target.evaluate((element, {type, files}) => {
     const dataTransfer = new DataTransfer();
-    if (file) dataTransfer.items.add(new File(['payload'], 'drop.txt'));
+    if (files) for (const file of files) dataTransfer.items.add(new File(['payload'], file));
     else dataTransfer.setData('text/plain', 'ordinary text');
     const event = new DragEvent(type, {dataTransfer, bubbles:true, cancelable:true});
     element.dispatchEvent(event);
     return event.defaultPrevented;
-  }, {type, file});
+  }, {type, files});
   assert.equal(await drag(terminal, 'dragover', false), false);
   assert.equal(await page.locator('[data-file-drop]').count(), 0);
   assert.equal(await drag(terminal, 'dragover'), true);
@@ -111,14 +148,87 @@ try {
   await outlined.waitFor({state:'detached'});
   await drag(screen, 'dragover');
   assert.equal(await drag(screen, 'drop'), true);
-  await page.locator('#files-dialog').waitFor();
-  await page.waitForFunction(() => window.uploads[0]?.bytes.length === 7);
-  const uploads = await page.evaluate(() => window.uploads);
-  assert.deepEqual(uploads, [{session:'2'.repeat(32), ref:btoa('/pane/2'), name:'drop.txt',
-    bytes:Array.from(new TextEncoder().encode('payload'))}]);
+  const dialog = page.locator('#files-dialog');
+  const upload = dialog.getByRole('button', {name:'Upload to selected directory'});
+  const cancel = dialog.getByRole('button', {name:'Cancel'});
+  const path = value => dialog.getByText(value, {exact:true}).waitFor();
+  const uploads = () => page.evaluate(() => window.uploads);
+  await dialog.waitFor();
+  await path('/pane/2');
+  await dialog.getByText('drop.txt', {exact:true}).waitFor();
+  assert(await upload.isEnabled());
+  assert(await cancel.isVisible());
+  assert.equal(await dialog.getByRole('button', {name:'Upload', exact:true}).count(), 0);
+  assert.equal(await dialog.getByText('existing.txt').count(), 0);
+  assert.deepEqual(await uploads(), []);
   assert.equal(await outlined.count(), 0);
+  await cancel.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(await uploads(), []);
+  assert.equal(filePickers, 0);
+
+  const payload = Array.from(new TextEncoder().encode('payload'));
+  await drag(screen, 'drop');
+  await upload.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(await uploads(), [{session:'2'.repeat(32), ref:btoa('/pane/2'), name:'drop.txt', bytes:payload}]);
+  assert.equal(filePickers, 0);
+
+  await drag(terminal, 'drop', ['one.txt', 'two.txt']);
+  await dialog.getByText('2 files', {exact:true}).waitFor();
+  await dialog.getByRole('button', {name:'target', exact:true}).click();
+  await path('/pane/1/target');
+  assert.equal((await uploads()).length, 1);
+  await dialog.getByRole('button', {name:'Up', exact:true}).click();
+  await path('/pane/1');
+  await dialog.getByRole('button', {name:'target', exact:true}).click();
+  await path('/pane/1/target');
+  await upload.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual((await uploads()).slice(1), ['one.txt', 'two.txt'].map(name => ({
+    session:'1'.repeat(32), ref:btoa('/pane/1/target'), name, bytes:payload
+  })));
+  assert.equal(filePickers, 0);
+
+  await desktopPane.getByRole('button', {name:/Browse files/}).click();
+  await dialog.getByText('existing.txt', {exact:true}).waitFor();
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'), dialog.getByRole('button', {name:'Upload', exact:true}).click()
+  ]);
+  await picker.setFiles({name:'picked.txt', mimeType:'text/plain', buffer:Buffer.from('picker')});
+  await page.waitForFunction(() => window.uploads.at(-1)?.bytes.length === 6);
+  assert.equal(filePickers, 1);
+  await dialog.getByRole('button', {name:'Close file explorer'}).click();
+  await dialog.waitFor({state:'hidden'});
+
+  const folder = await mkdtemp(tmpdir() + '/tty-drop-tree-');
+  try {
+    await mkdir(folder + '/nested/empty', {recursive:true});
+    await writeFile(folder + '/nested/source.txt', 'payload');
+    const cdp = await page.context().newCDPSession(page);
+    const {x, y} = await terminal.boundingBox();
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await cdp.send('Input.dispatchDragEvent', {type, x:x + 35, y:y + 80,
+        data:{items:[], files:[folder], dragOperationsMask:1}});
+    }
+    await dialog.getByText(folder.split('/').pop(), {exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.folderUploads), []);
+    await upload.click();
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(await page.evaluate(() => window.folderUploads.map(tree => ({
+      ...tree, entries:tree.entries.sort((a, b) => a.path.localeCompare(b.path))
+    }))), [{
+      ref:btoa('/pane/1'), name:folder.split('/').pop(), entries:[
+        {path:'nested', kind:'folder'}, {path:'nested/empty', kind:'folder'},
+        {path:'nested/source.txt', kind:'file', bytes:payload}
+      ]
+    }]);
+    assert.equal(filePickers, 1);
+  } finally {
+    await rm(folder, {recursive:true, force:true});
+  }
   assert.deepEqual(errors, []);
-  console.log('PASS Chromium outlined only the hovered pane, removed it on leave and drop, and uploaded the File to the desktop pane’s SSH directory.');
+  console.log('PASS Chromium staged files and a native folder drop, preserved nested paths, and exposed the desktop Files and mode icons.');
 } finally {
   await browser.close();
 }

@@ -1374,15 +1374,16 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     cover = !cover;
     zoom = 1;
     panX = panY = .5;
-    mode.textContent = cover ? 'Cover' : 'Fit';
-    mode.title = 'Viewport mode: ' + mode.textContent;
+    mode.setAttribute('aria-pressed', String(cover));
+    mode.title = 'Viewport mode: ' + (cover ? 'Cover' : 'Fit');
     mode.setAttribute('aria-label', mode.title);
     layout();
     focus();
   });
   control.addEventListener('click', () => {
     view.wantsControl = !view.wantsControl;
-    control.textContent = view.wantsControl ? 'Control' : 'View';
+    control.title = 'Desktop input: ' + (view.wantsControl ? 'Control' : 'View only');
+    control.setAttribute('aria-label', control.title);
     control.setAttribute('aria-pressed', String(view.wantsControl));
     allowInput();
     focus();
@@ -1390,8 +1391,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   touchMode.addEventListener('click', () => {
     releaseInput();
     relativeTouch = !relativeTouch;
-    touchMode.textContent = relativeTouch ? 'Relative' : 'Direct';
-    touchMode.title = 'Touch mode: ' + touchMode.textContent;
+    touchMode.setAttribute('aria-pressed', String(relativeTouch));
+    touchMode.title = 'Touch mode: ' + (relativeTouch ? 'Relative' : 'Direct');
     touchMode.setAttribute('aria-label', touchMode.title);
     focus();
   });

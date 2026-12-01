@@ -880,11 +880,13 @@ dialog::backdrop { background: transparent; }
 #share-stop { color: var(--error); }
 .files-panel { inline-size: min(100%, 640px); min-block-size: 0; gap: 5px; }
 .files-header, .files-controls { display: flex; align-items: center; gap: 10px; }
+#files-drop-controls { flex-wrap: wrap; }
+#files-drop-controls .modal-button { inline-size: auto; }
 .files-header h1 { flex: 1; margin: 0; font-size: 1rem; }
 .files-panel button:not(.modal-button),
 .files-panel button:not(.modal-button):hover:not(:disabled) { padding: 0; border: 0; background: none; }
 .files-panel button:not(.modal-button):hover:not(:disabled) { text-decoration: underline; }
-#files-path, #files-status { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: .8125rem; }
+#files-path, #files-status, #files-drop-summary { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: .8125rem; }
 #files-list { overflow: auto; max-block-size: 55dvh; overscroll-behavior: contain; }
 .file-row {
   display: flex;
@@ -921,7 +923,7 @@ dialog::backdrop { background: transparent; }
 .terminal-panel[data-desktop] .pane-bar { touch-action: auto; }
 .terminal-panel[data-desktop] .pane-label { touch-action: none; }
 .terminal-panel[data-desktop] .pane-actions { flex: 0 1 auto; min-inline-size: 0; }
-.terminal-panel[data-desktop] .pane-share:not(.pane-desktop) { display: none; }
+.terminal-panel[data-desktop] .pane-share:not(.pane-desktop, .pane-files) { display: none; }
 .pane-desktop[aria-pressed="true"] { background: var(--hover); }
 .desktop-actions {
   display: flex;
@@ -943,6 +945,9 @@ dialog::backdrop { background: transparent; }
 }
 .desktop-actions button:hover, .desktop-actions button[aria-pressed="true"],
 .desktop-source[aria-expanded="true"] { background: var(--hover); }
+.desktop-actions .desktop-mode, .desktop-actions .desktop-control { display: grid; place-items: center; min-inline-size: 25px; }
+.desktop-actions button[aria-pressed="true"] .desktop-icon-off,
+.desktop-actions button[aria-pressed="false"] .desktop-icon-on { display: none; }
 .desktop-source {
   display: flex;
   align-items: center;
@@ -1218,15 +1223,24 @@ dialog::backdrop { background: transparent; }
       <span class="desktop-source-label">Desktop</span>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
-    <button class="desktop-mode" type="button" aria-label="Viewport mode: Fit" title="Viewport mode: Fit">Fit</button>
-    <button class="desktop-control" type="button" aria-label="Mouse and keyboard passthrough" title="Mouse and keyboard passthrough" aria-pressed="true">Control</button>
+    <button class="desktop-mode" type="button" aria-label="Viewport mode: Fit" title="Viewport mode: Fit" aria-pressed="false">
+      <svg class="control-icon desktop-icon-off" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="4" width="10" height="8" rx="1"/><path d="M1 6V2h4m6 0h4v4M1 10v4h4m6 0h4v-4"/></svg>
+      <svg class="control-icon desktop-icon-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 6 2 2m0 4V2h4m4 4 4-4m-4 0h4v4M6 10l-4 4m0-4v4h4m4-4 4 4m0-4v4h-4"/></svg>
+    </button>
+    <button class="desktop-control" type="button" aria-label="Desktop input: Control" title="Desktop input: Control" aria-pressed="true">
+      <svg class="control-icon desktop-icon-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v11l3-3 2 4 2-1-2-4 4-1z"/></svg>
+      <svg class="control-icon desktop-icon-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/></svg>
+    </button>
     <button class="desktop-audio" type="button" aria-label="Remote audio" title="Remote audio" aria-pressed="false" hidden>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10L5 10H2zM11 5a4.5 4.5 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/></svg>
     </button>
     <button class="desktop-microphone" type="button" aria-label="Share microphone" title="Share microphone" aria-pressed="false" hidden>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M4 7v1a4 4 0 0 0 8 0V7M8 12v2m-2 0h4"/></svg>
     </button>
-    <button class="desktop-touch desktop-touch-mode" type="button" aria-label="Touch mode: Direct" title="Touch mode: Direct">Direct</button>
+    <button class="desktop-touch desktop-touch-mode" type="button" aria-label="Touch mode: Direct" title="Touch mode: Direct" aria-pressed="false">
+      <svg class="control-icon desktop-icon-off" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M6 5v5l-1.5-1A1 1 0 0 0 3 10.5L6 14h5l2-4-4-2V5a1.5 1.5 0 0 0-3 0z"/></svg>
+      <svg class="control-icon desktop-icon-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v14M1 8h14M6 3l2-2 2 2M6 13l2 2 2-2M3 6 1 8l2 2m10-4 2 2-2 2"/></svg>
+    </button>
     <button class="desktop-touch desktop-right" type="button" aria-label="Right click on next tap" title="Right click on next tap" aria-pressed="false">
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="2" width="8" height="12" rx="4"/><path d="M8 2v5m0 0h4"/></svg>
     </button>
@@ -1253,6 +1267,11 @@ dialog::backdrop { background: transparent; }
       <h1 id="files-title">Files</h1>
       <button id="files-close" class="icon-button" type="button" aria-label="Close file explorer"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-close" /></svg></button>
     </header>
+    <div id="files-drop-controls" class="files-controls" hidden>
+      <button id="files-drop-upload" class="modal-button" type="button" disabled>Upload to selected directory</button>
+      <button id="files-drop-cancel" class="modal-button" type="button">Cancel</button>
+    </div>
+    <p id="files-drop-summary" hidden></p>
     <div class="files-controls">
       <button id="files-up" class="modal-button" type="button" disabled>Up</button>
       <button id="files-upload" class="modal-button" type="button" disabled>Upload</button>
@@ -22885,15 +22904,16 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     cover = !cover;
     zoom = 1;
     panX = panY = .5;
-    mode.textContent = cover ? 'Cover' : 'Fit';
-    mode.title = 'Viewport mode: ' + mode.textContent;
+    mode.setAttribute('aria-pressed', String(cover));
+    mode.title = 'Viewport mode: ' + (cover ? 'Cover' : 'Fit');
     mode.setAttribute('aria-label', mode.title);
     layout();
     focus();
   });
   control.addEventListener('click', () => {
     view.wantsControl = !view.wantsControl;
-    control.textContent = view.wantsControl ? 'Control' : 'View';
+    control.title = 'Desktop input: ' + (view.wantsControl ? 'Control' : 'View only');
+    control.setAttribute('aria-label', control.title);
     control.setAttribute('aria-pressed', String(view.wantsControl));
     allowInput();
     focus();
@@ -22901,8 +22921,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   touchMode.addEventListener('click', () => {
     releaseInput();
     relativeTouch = !relativeTouch;
-    touchMode.textContent = relativeTouch ? 'Relative' : 'Direct';
-    touchMode.title = 'Touch mode: ' + touchMode.textContent;
+    touchMode.setAttribute('aria-pressed', String(relativeTouch));
+    touchMode.title = 'Touch mode: ' + (relativeTouch ? 'Relative' : 'Direct');
     touchMode.setAttribute('aria-label', touchMode.title);
     focus();
   });
@@ -24927,7 +24947,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     forkButton.setAttribute('aria-label', 'Fork terminal pane ' + id);
     forkButton.append(controlIcon('fork'));
     forkButton.hidden = true;
-    fileButton.className = 'pane-share';
+    fileButton.className = 'pane-share pane-files';
     fileButton.type = 'button';
     fileButton.title = 'Browse files';
     fileButton.setAttribute('aria-label', 'Browse files for terminal pane ' + id);
@@ -26957,7 +26977,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const available = view?.location && view.socket?.readyState === WebSocket.OPEN && !view.op;
     $('files-up').disabled = !available || view.location.ref === view.location.parent;
     $('files-upload').disabled = $('files-refresh').disabled = !available;
+    $('files-drop-upload').disabled = !available || !view.dropped?.length ||
+      (!view.folders && view.dropped.some(item => item.isDirectory));
     filesList.setAttribute('aria-busy', String(Boolean(view?.op)));
+  }
+
+  function updateDroppedFiles(view) {
+    const {dropped} = view;
+    const label = dropped.some(item => item.isDirectory) ? ' items' : ' files';
+    $('files-drop-summary').textContent = dropped.length === 1 ? dropped[0].name : dropped.length + label;
   }
 
   function closeFileDetail() {
@@ -26993,7 +27021,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     view.op = {type: command.type, entries: [], ...fields};
     updateFileControls(view);
     fileStatus({list: 'Loading…', info: 'Loading details…', preview: 'Loading preview…',
-      upload: 'Uploading…', download: 'Downloading…'}[command.type]);
+      upload: 'Uploading…', 'upload-tree': 'Uploading folder…', download: 'Downloading…'}[command.type]);
     sendFiles(view, command);
     return true;
   }
@@ -27012,13 +27040,51 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function nextFileUpload(view) {
     if (view !== filesView) return;
-    const file = view.uploads.shift();
-    if (file) {
+    const file = view.dropped ? view.dropped[0] : view.uploads.shift();
+    if (file?.isDirectory) {
+      fileOperation(view, {type: 'upload-tree', ref: view.uploadFolder, name: file.name}, {walk: droppedFolder(file)});
+    } else if (file) {
       fileOperation(view, {type: 'upload', ref: view.uploadFolder, name: file.name, size: file.size},
         {file, offset: 0});
+    } else if (view.dropped) {
+      closeFiles();
+      live('Upload complete.');
     } else {
       listFiles(view, view.location.ref);
     }
+  }
+
+  async function* droppedFolder(directory, parent = []) {
+    const reader = directory.createReader();
+    while (true) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) return;
+      for (const entry of batch) {
+        const path = [...parent, entry.name];
+        if (entry.isDirectory) {
+          yield {path, kind: 'folder'};
+          yield* droppedFolder(entry, path);
+        } else if (entry.isFile) {
+          const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+          yield {path, kind: 'file', file};
+        } else {
+          throw new Error('Unsupported dropped entry');
+        }
+      }
+    }
+  }
+
+  async function nextTreeEntry(view, op) {
+    const {done, value} = await op.walk.next();
+    if (view !== filesView || view.op !== op) return;
+    if (done) {
+      sendFiles(view, {type: 'tree-finish'});
+      return;
+    }
+    op.file = value.file;
+    op.offset = 0;
+    fileStatus('Uploading ' + value.path.join('/'));
+    sendFiles(view, {type: 'tree-entry', kind: value.kind, path: value.path, size: value.file?.size});
   }
 
   async function sendFileWindow(view, op) {
@@ -27137,6 +27203,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const reply = JSON.parse(data);
     if (reply.type === 'files-ready') {
       clearTimeout(view.timer);
+      view.folders = reply.folders === true;
       listFiles(view, reply.cwd);
       return;
     }
@@ -27158,6 +27225,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     else if (reply.type === 'download') Object.assign(op, {name: reply.name, size: reply.size, truncated: reply.truncated,
       received: 0, threshold: fileWindow, chunks: []});
     else if (reply.type === 'upload-ready' || reply.type === 'upload-continue') await sendFileWindow(view, op);
+    else if ((reply.type === 'tree-ready' || reply.type === 'tree-entry-done') && op.type === 'upload-tree') {
+      await nextTreeEntry(view, op);
+    }
     else if (reply.type === 'done') {
       view.op = null;
       updateFileControls(view);
@@ -27174,12 +27244,16 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         }
         renderFiles(view);
         updateFileControls(view);
-        if (view.uploads.length && !view.uploadFolder) {
-          view.uploadFolder = view.location.ref;
-          nextFileUpload(view);
+        if (!view.folders && view.dropped?.some(item => item.isDirectory)) {
+          fileStatus('Update the tray to v2.11.0 or later to upload folders.');
         }
-      } else if (op.type === 'upload') nextFileUpload(view);
-      else if (op.type === 'info') showFileInfo(view, op.record, op.info);
+      } else if (op.type === 'upload' || op.type === 'upload-tree') {
+        if (view.dropped) {
+          view.dropped.shift();
+          if (view.dropped.length) updateDroppedFiles(view);
+        }
+        nextFileUpload(view);
+      } else if (op.type === 'info') showFileInfo(view, op.record, op.info);
       else if (op.received !== op.size) {
         await op.writer?.abort();
         fileStatus('The file changed during transfer. Try again.');
@@ -27218,7 +27292,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function renderFiles(view) {
     function rows(ref, depth) {
-      return [...(view.tree.get(ref) || [])].sort((a, b) =>
+      return (view.tree.get(ref) || []).filter(item => !view.dropped || item.kind === 'folder').sort((a, b) =>
         Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.name.localeCompare(b.name)).flatMap(item => {
         const row = document.createElement('div');
         const expand = document.createElement('button');
@@ -27247,6 +27321,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         size.className = 'file-size';
         size.textContent = !folder && item.size != null ? formatBytes(item.size) : '';
         row.append(expand, name, size);
+        const visible = expanded ? [row, ...rows(item.ref, depth + 1)] : [row];
+        if (view.dropped) {
+          name.addEventListener('click', () => listFiles(view, item.ref));
+          return visible;
+        }
         let press = null;
         let suppress = 0;
         const cancel = () => { if (press) clearTimeout(press.timer); press = null; };
@@ -27278,17 +27357,22 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           if (folder) listFiles(view, item.ref);
           else showFileMenu(view, item, row);
         });
-        return expanded ? [row, ...rows(item.ref, depth + 1)] : [row];
+        return visible;
       });
     }
     filesList.replaceChildren(...rows(view.location.ref, 0));
-    if (!filesList.childElementCount) filesList.textContent = 'This folder is empty.';
+    if (!filesList.childElementCount) filesList.textContent = view.dropped ? 'No subdirectories.' : 'This folder is empty.';
   }
 
-  function openFiles(session, trigger, uploads = []) {
+  function openFiles(session, trigger, dropped = null) {
     if (filesView || session.state !== 'online' || !session.resume) return;
-    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), uploads, op: null};
+    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), uploads: [], dropped, op: null};
     filesView = view;
+    $('files-title').textContent = dropped ? 'Upload dropped files' : 'Files';
+    $('files-drop-controls').hidden = $('files-drop-summary').hidden = !dropped;
+    $('files-close').hidden = $('files-upload').hidden = $('files-refresh').hidden = Boolean(dropped);
+    filesList.setAttribute('aria-label', dropped ? 'Directories' : 'Files and folders');
+    if (dropped) updateDroppedFiles(view);
     $('files-path').textContent = '';
     filesList.replaceChildren();
     updateFileControls(view);
@@ -27309,6 +27393,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     socket.onopen = () => sendFiles(view, {type: 'files', v: 1, session: id, resume: secret,
       qtty: session.qtty, cwd: session.cwd});
     socket.onmessage = ({data}) => fileReply(view, data).catch(() => {
+      if (view !== filesView) return;
       view.failed = true;
       fileStatus('The file action was interrupted.');
       socket.close();
@@ -27335,6 +27420,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return Array.from(event.dataTransfer?.types || []).includes('Files');
   }
 
+  function droppedItems(data) {
+    const items = Array.from(data?.items || []).filter(item => item.kind === 'file');
+    if (!items.length) return Array.from(data?.files || []);
+    return items.map(item => {
+      const entry = item.getAsEntry?.() ?? item.webkitGetAsEntry?.();
+      return entry?.isDirectory ? entry : item.getAsFile();
+    }).filter(Boolean);
+  }
+
   function fileDropTarget(event) {
     const panel = event.target instanceof Element && event.target.closest('.terminal-panel');
     if (!panel || filesView || document.querySelector('dialog[open]')) return null;
@@ -27357,7 +27451,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       fileDropLeave = setTimeout(setFileDropPane, 40);
     }, {capture:true});
     document.addEventListener('drop', event => {
-      const files = [...event.dataTransfer?.files || []];
+      const files = droppedItems(event.dataTransfer);
       if (!files.length && !fileDrag(event)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -27373,6 +27467,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     dismissOnOutside(filesDialog, closeFiles);
     dismissOnOutside(fileDetail, closeFileDetail);
     $('files-close').addEventListener('click', closeFiles);
+    $('files-drop-cancel').addEventListener('click', closeFiles);
+    $('files-drop-upload').addEventListener('click', () => {
+      const view = filesView;
+      if (!view?.dropped?.length || !view.location || view.op || $('files-drop-upload').disabled) return;
+      view.uploadFolder = view.location.ref;
+      nextFileUpload(view);
+    });
     $('files-detail-close').addEventListener('click', closeFileDetail);
     $('files-up').addEventListener('click', () => listFiles(filesView, filesView.location.parent));
     $('files-refresh').addEventListener('click', () => listFiles(filesView, filesView.location.ref));
