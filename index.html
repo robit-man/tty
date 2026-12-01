@@ -1089,6 +1089,7 @@ dialog::backdrop { background: transparent; }
       <button id="stats-connect" class="modal-button" type="button">Connect to SSH</button>
       <button id="stats-scan" class="modal-button" type="button">Scan invite</button>
       <button id="stats-workspace" class="modal-button" type="button" hidden>Unlock and reconnect</button>
+      <button id="workspace-enable-sso" class="modal-button" type="button" hidden>Switch workspace to SSO</button>
       <button id="reset-workspace" class="modal-button" type="button" hidden>Reset saved workspace</button>
     </div>
   </section>
@@ -1141,6 +1142,7 @@ dialog::backdrop { background: transparent; }
       </div>
       <button id="quick-sign-in" class="modal-button primary" type="button">Sign in and save</button>
       <button id="quick-switch-key" class="modal-button" type="button" hidden>Use a workspace passphrase</button>
+      <button id="quick-sign-in-sso" class="modal-button" type="button" hidden>Sign in and save with SSO</button>
       <button id="quick-sign-in-once" class="modal-button" type="button">Sign in without saving</button>
     </div>
     <p id="connect-error" role="alert" hidden></p>
@@ -21337,6 +21339,118 @@ Guacamole.VideoPlayer.getInstance = function getInstance(stream, layer, mimetype
 };
 
 </script>
+<script id="tty-workspace-sso-transport">
+(() => {
+function createWorkspaceSSO() {
+  const supported = location.protocol === 'https:' &&
+    window.isSecureContext && crypto.subtle && typeof BroadcastChannel === 'function' && typeof indexedDB !== 'undefined';
+  const endpoint = '/v1/workspace-sso';
+  const base64url = value => value.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const noCache = {cache:'no-store', credentials:'same-origin', mode:'same-origin', redirect:'error'};
+
+  async function available() {
+    if (!supported) return false;
+    try {
+      return (await fetch(endpoint + '-enabled', {...noCache, signal:AbortSignal.timeout(4000)})).status === 204;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function signIn(signal) {
+    if (!supported) throw new Error('Workspace SSO is unavailable on this site.');
+    signal.throwIfAborted();
+    const flow = base64url(btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))));
+    const channel = new BroadcastChannel('tty-workspace-sso:' + flow);
+    const popup = window.open('about:blank', '_blank', 'popup,width=510,height=650');
+    if (!popup) {
+      channel.close();
+      throw new Error('Allow the TTY sign-in window, then try again.');
+    }
+    // Use a same-origin BroadcastChannel so the identity provider has no opener.
+    popup.opener = null;
+    return new Promise((resolve, reject) => {
+      function complete(problem) {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', canceled);
+        channel.close();
+        try { popup.close(); } catch (_) {}
+        if (problem) reject(problem);
+        else resolve();
+      }
+      const canceled = () => complete(new Error('Workspace sign-in canceled.'));
+      const timer = setTimeout(() => complete(new Error('Workspace sign-in expired. Try again.')), 65000);
+      signal.addEventListener('abort', canceled, {once:true});
+      channel.onmessage = ({data}) => { if (data === 'ready') complete(); };
+      try { popup.location.replace(endpoint + '/sign-in?flow=' + flow); } catch (problem) { complete(problem); }
+    });
+  }
+
+  async function deviceKey(create) {
+    const candidate = create
+      ? await crypto.subtle.generateKey({name:'HMAC', hash:'SHA-256', length:256}, false, ['sign'])
+      : null;
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('tty-workspace-sso', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('device');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new Error('Could not open the workspace device key store.'));
+    });
+    try {
+      const result = await new Promise((resolve, reject) => {
+        const transaction = db.transaction('device', create ? 'readwrite' : 'readonly');
+        const store = transaction.objectStore('device');
+        const request = store.get('key');
+        let key;
+        request.onsuccess = () => {
+          key = request.result;
+          if (!key && candidate) {
+            store.add(candidate, 'key');
+            key = candidate;
+          }
+        };
+        transaction.oncomplete = () => resolve(key);
+        transaction.onabort = () => reject(new Error('Could not read or save the workspace device key.'));
+      });
+      if (!result) throw new Error('This browser is missing the device key for the saved workspace.');
+      return result;
+    } finally {
+      db.close();
+    }
+  }
+
+  async function key(salt, signal, create = false) {
+    await signIn(signal);
+    let response;
+    try {
+      response = await fetch(endpoint + '/key', {...noCache, method:'POST', referrerPolicy:'same-origin',
+        headers:{'X-TTY-Workspace-Salt':base64url(salt)},
+        signal:AbortSignal.any([signal, AbortSignal.timeout(5000)])
+      });
+    } catch (_) {
+      throw new Error('Could not reach workspace SSO. Check your connection and sign in again.');
+    }
+    if (!response.ok) throw new Error('Workspace SSO could not verify the signed-in account.');
+    const {share} = await response.json();
+    if (typeof share !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(share)) throw new Error('Invalid workspace key share.');
+    const raw = Uint8Array.from(atob(share.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0));
+    let derived;
+    try {
+      const local = await deviceKey(create);
+      signal.throwIfAborted();
+      derived = new Uint8Array(await crypto.subtle.sign('HMAC', local, raw));
+      return await crypto.subtle.importKey('raw', derived, {name:'AES-GCM'}, false, ['encrypt', 'decrypt']);
+    } finally {
+      raw.fill(0);
+      derived?.fill(0);
+    }
+  }
+
+  return {available, key};
+}
+window.TTYWorkspaceSSO = createWorkspaceSSO();
+})();
+</script>
 <script id="tty-desktop-transport">
 (() => {
 function createTTYDesktop(TerminalSocket) {
@@ -24300,13 +24414,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const quickResumeSecret = /^[A-Za-z0-9_-]{43}$/;
   const quickPurpose = 'tty passkey workspace v1';
   let quickSaveTimer = 0;
+  let workspaceSsoAvailable = false;
+  let quickSsoAbort;
 
   function storedQuickWorkspace() {
     try {
       const raw = localStorage.getItem(quickStorageKey);
       if (!raw) return null;
       const value = JSON.parse(raw);
-      return (value?.version === 2 || (value?.version === 1 && typeof value.id === 'string')) &&
+      return ([2, 3].includes(value?.version) || (value?.version === 1 && typeof value.id === 'string')) &&
         ['salt', 'iv', 'data'].every(key => typeof value[key] === 'string')
         ? {raw, value} : null;
     } catch (_) { return null; }
@@ -24321,7 +24437,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('unlock-passphrase').disabled = $('unlock-workspace').disabled;
     $('stats-workspace').hidden = !available && !quickWorkspace;
     $('stats-workspace').disabled = Boolean(quickUnlock);
-    $('stats-workspace').textContent = quickWorkspace ? 'Lock Workspace' : 'Unlock and reconnect';
+    const unlockLabel = stored?.version === 3 ? 'Unlock with SSO and reconnect' : 'Unlock and reconnect';
+    $('unlock-workspace').textContent = unlockLabel;
+    $('stats-workspace').textContent = quickWorkspace ? 'Lock Workspace' : unlockLabel;
+    $('workspace-enable-sso').hidden = !workspaceSsoAvailable || !quickWorkspace?.raw || quickWorkspace.vault.version === 3;
+    $('workspace-enable-sso').disabled = Boolean(quickUnlock || intake?.pending || intake?.resolving);
     $('reset-workspace').hidden = !stored || Boolean(quickWorkspace);
     $('reset-workspace').disabled = Boolean(quickUnlock);
   }
@@ -24335,6 +24455,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }, material, {name:'AES-GCM', length:256}, false, ['encrypt', 'decrypt']);
   }
 
+  async function quickSsoKey(salt, create) {
+    const abort = quickSsoAbort = new AbortController();
+    try {
+      return await window.TTYWorkspaceSSO.key(salt, abort.signal, create);
+    } finally {
+      if (quickSsoAbort === abort) quickSsoAbort = null;
+    }
+  }
+
   function unlockQuickWorkspace({enrollment, passphrase, challenge} = {}) {
     if (quickWorkspace) return Promise.resolve(quickWorkspace);
     if (quickUnlock) return quickUnlock;
@@ -24345,8 +24474,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (!version) throw new Error('There is no saved workspace.');
       const vault = version === 1 ? {version, id, salt} : {version, salt};
       if (version === 2 && !passphrase) throw new Error('Enter your workspace passphrase.');
-      const key = version === 2 ? await quickPassphraseKey(passphrase, vault)
-        : await vaultCipher(await passkeySecret(vault), quickPurpose);
+      let key;
+      if (version === 3) key = await quickSsoKey(salt, !stored);
+      else if (version === 2) key = await quickPassphraseKey(passphrase, vault);
+      else key = await vaultCipher(await passkeySecret(vault), quickPurpose);
       await quickWrite;
       const latest = storedQuickWorkspace();
       if (Boolean(stored) !== Boolean(latest) || (latest &&
@@ -24361,8 +24492,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
             name:'AES-GCM', iv:fromBase64(latest.value.iv), additionalData:encoder.encode(quickPurpose)
           }, key, fromBase64(latest.value.data));
         } catch (_) {
-          throw new Error(version === 2 ? 'Could not unlock the workspace with that passphrase.'
-            : 'Could not unlock the workspace with that passkey.');
+          const method = version === 3 ? 'SSO account' : version === 2 ? 'passphrase' : 'passkey';
+          throw new Error('Could not unlock the workspace with that ' + method + '.');
         }
         data = JSON.parse(new TextDecoder().decode(clear));
         if (!Array.isArray(data.panes) || !Array.isArray(data.profiles)) throw new Error('The saved workspace is unreadable.');
@@ -24395,6 +24526,49 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return first && second ? {axis:node.axis, ratio:node.ratio, first, second} : first || second;
   }
 
+  async function writeQuickWorkspace(state, data, key = state.key, vault = state.vault, switching = false) {
+    function check() {
+      if (switching && state !== quickWorkspace) throw new Error('Workspace locked.');
+      if (localStorage.getItem(quickStorageKey) !== state.raw) throw new Error('Saved workspace changed in another tab.');
+    }
+    check();
+    const iv = randomBytes(12);
+    const sealed = await crypto.subtle.encrypt({
+      name:'AES-GCM', iv, additionalData:encoder.encode(quickPurpose)
+    }, key, encoder.encode(JSON.stringify(data)));
+    check();
+    const raw = JSON.stringify({...vault, count:data.panes.length, iv:toBase64(iv), data:toBase64(sealed)});
+    localStorage.setItem(quickStorageKey, raw);
+    state.raw = raw;
+    state.vault = vault;
+    state.key = key;
+    updateQuickButtons();
+  }
+
+  function withWorkspaceLock(write) {
+    return navigator.locks ? navigator.locks.request(quickStorageKey, write) : write();
+  }
+
+  function switchWorkspaceToSSO() {
+    const state = quickWorkspace;
+    if (!workspaceSsoAvailable || !state?.raw || state.vault.version === 3 ||
+        quickUnlock || intake?.pending || intake?.resolving) return;
+    const vault = {version:3, salt:toBase64(randomBytes(32))};
+    quickUnlock = (async () => {
+      const key = await quickSsoKey(vault.salt, true);
+      const write = quickWrite.then(() => withWorkspaceLock(
+        () => writeQuickWorkspace(state, state.data, key, vault, true)
+      ));
+      quickWrite = write.catch(() => {});
+      await write;
+      live('Workspace now unlocks with SSO.');
+    })().catch(problem => live(problem.message || 'Could not switch workspace to SSO.')).finally(() => {
+      quickUnlock = null;
+      renderForm();
+    });
+    renderForm();
+  }
+
   function saveQuickWorkspace() {
     clearTimeout(quickSaveTimer);
     const state = quickWorkspace;
@@ -24408,21 +24582,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       .map(profile => ({...profile}));
     const layout = waiting.length ? state.data.layout ?? quickLayout(paneLayout) : quickLayout(paneLayout);
     const data = state.data = {profiles, panes, layout, active:active?.quickPane?.id ?? null};
-    async function write() {
-      if (localStorage.getItem(quickStorageKey) !== state.raw) throw new Error('Saved workspace changed in another tab.');
-      const iv = randomBytes(12);
-      const sealed = await crypto.subtle.encrypt({
-        name:'AES-GCM', iv, additionalData:encoder.encode(quickPurpose)
-      }, state.key, encoder.encode(JSON.stringify(data)));
-      if (localStorage.getItem(quickStorageKey) !== state.raw) throw new Error('Saved workspace changed in another tab.');
-      const raw = JSON.stringify({...state.vault, count:panes.length, iv:toBase64(iv), data:toBase64(sealed)});
-      localStorage.setItem(quickStorageKey, raw);
-      state.raw = raw;
-      updateQuickButtons();
-    }
-    quickWrite = quickWrite.then(() => navigator.locks
-      ? navigator.locks.request(quickStorageKey, write)
-      : write()).catch(problem => { live(problem.message || 'Could not save the workspace.'); });
+    quickWrite = quickWrite.then(() => withWorkspaceLock(() => writeQuickWorkspace(state, data)))
+      .catch(problem => { live(problem.message || 'Could not save the workspace.'); });
   }
 
   function scheduleQuickSave() {
@@ -24432,6 +24593,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function lockQuickWorkspace(persist = true) {
+    quickSsoAbort?.abort();
     if (persist) saveQuickWorkspace();
     else clearTimeout(quickSaveTimer);
     quickEpoch++;
@@ -25783,10 +25945,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     switchKey.hidden = !choosing || !window.PublicKeyCredential;
     switchKey.textContent = usePassphrase ? 'Use a passkey' : 'Use a workspace passphrase';
     const signIn = $('quick-sign-in');
-    signIn.textContent = choosing && !usePassphrase
-      ? (view.quickEnrollment ? 'Confirm passkey' : 'Create passkey') : 'Sign in and save';
+    signIn.textContent = !quickWorkspace && stored?.version === 3 ? 'Sign in with SSO'
+      : choosing && !usePassphrase ? (view.quickEnrollment ? 'Confirm passkey' : 'Create passkey')
+      : 'Sign in and save';
+    $('quick-sign-in-sso').hidden = !workspaceSsoAvailable || !choosing;
     for (const id of ['quick-password', 'quick-passphrase', 'quick-passphrase-confirm',
-      'quick-sign-in', 'quick-sign-in-once', 'quick-switch-key']) $(id).disabled = busy;
+      'quick-sign-in', 'quick-sign-in-once', 'quick-sign-in-sso', 'quick-switch-key']) $(id).disabled = busy;
   }
 
   function clearQuickPassphrases() {
@@ -26320,6 +26484,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function undoAttempt(view) {
+    if (view.passwordChallenge) quickSsoAbort?.abort();
     const session = view.pending;
     if (!session) return;
     view.pending = null;
@@ -26344,6 +26509,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   async function dismissConnect(connected = false) {
     if (!intake) return;
+    if (!connected) quickSsoAbort?.abort();
     stopConnectScan();
     intake.resolving?.abort();
     if (!connected) undoAttempt(intake);
@@ -26363,7 +26529,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       ? 'The passkey prompt did not complete. Try again or sign in without saving.' : problem.message;
   }
 
-  async function submitQuickPassword(remember = true) {
+  async function submitQuickPassword(remember = true, sso = false) {
     const view = intake;
     const socket = view?.pending?.socket;
     const field = $('quick-password');
@@ -26376,7 +26542,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     const stored = storedQuickWorkspace()?.value;
     const choosing = remember && !quickWorkspace && !stored;
-    const usePassphrase = choosing ? usesWorkspacePassphrase(view)
+    if (sso && (!choosing || !workspaceSsoAvailable)) return;
+    const usePassphrase = choosing ? !sso && usesWorkspacePassphrase(view)
       : remember && !quickWorkspace && stored?.version === 2;
     const passphrase = usePassphrase ? $('quick-passphrase').value : undefined;
     if (usePassphrase && !passphrase) {
@@ -26397,7 +26564,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     reportConnectError('');
     renderQuickPassword();
     try {
-      if (choosing && !usePassphrase && !view.quickEnrollment) {
+      if (choosing && !sso && !usePassphrase && !view.quickEnrollment) {
         // Let the next button press supply a fresh gesture for PRF evaluation.
         const {vault} = await createVault(false);
         if (intake === view && view.passwordChallenge === challenge) {
@@ -26405,8 +26572,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         }
         return;
       }
-      const enrollment = choosing && usePassphrase ? {version:2, salt:toBase64(randomBytes(32))}
-        : view.quickEnrollment;
+      const enrollment = choosing && (sso || usePassphrase)
+        ? {version:sso ? 3 : 2, salt:toBase64(randomBytes(32))} : view.quickEnrollment;
       const state = remember ? await unlockQuickWorkspace({enrollment, passphrase, challenge}) : null;
       if ((remember && state !== quickWorkspace) || intake !== view || view.passwordChallenge !== challenge) return;
       socket.send(JSON.stringify({type:'ssh-password', challenge, password}));
@@ -26418,8 +26585,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     } catch (problem) {
       if (intake === view && view.passwordChallenge === challenge) {
         const message = quickKeyError(problem);
-        if (choosing && !usePassphrase && problem.name === 'NotSupportedError') view.quickEnrollment = null;
-        reportConnectError(choosing && !usePassphrase
+        if (choosing && !sso && !usePassphrase && problem.name === 'NotSupportedError') view.quickEnrollment = null;
+        reportConnectError(choosing && !sso && !usePassphrase
           ? message + ' You can use a workspace passphrase instead.' : message);
       }
     } finally {
@@ -26824,6 +26991,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   });
   $('quick-sign-in').addEventListener('click', () => submitQuickPassword());
   $('quick-sign-in-once').addEventListener('click', () => submitQuickPassword(false));
+  $('quick-sign-in-sso').addEventListener('click', () => submitQuickPassword(true, true));
+  $('workspace-enable-sso').addEventListener('click', switchWorkspaceToSSO);
+  void window.TTYWorkspaceSSO.available().then(available => {
+    workspaceSsoAvailable = available;
+    renderForm();
+  });
   $('quick-switch-key').addEventListener('click', () => {
     if (!intake?.passwordChallenge || intake.quickBusy) return;
     intake.quickMethod = usesWorkspacePassphrase(intake) ? 'passkey' : 'passphrase';
@@ -26854,7 +27027,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   document.addEventListener('visibilitychange', () => {
     if (quickWorkspace && !document.hidden && Date.now() - quickLastActivity >= 10 * 60 * 1000) lockQuickWorkspace();
   });
-  addEventListener('pagehide', () => { if (quickWorkspace) lockQuickWorkspace(); });
+  addEventListener('pagehide', () => {
+    quickSsoAbort?.abort();
+    if (quickWorkspace) lockQuickWorkspace();
+  });
   addEventListener('storage', event => {
     if (event.key !== quickStorageKey) return;
     if (quickWorkspace && event.newValue !== quickWorkspace.raw) lockQuickWorkspace(false);

@@ -30,6 +30,7 @@ let rendered = existing;
 }
 for (const [name, install] of [
   ['tty-share', 'window.TTYShare = createTTYShare(window.TTYShareVendor.connect, location);'],
+  ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
   ['tty-desktop', 'window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);']
 ]) {
   const source = (await readFile(new URL('../shared/' + name + '.mjs', import.meta.url), 'utf8')).replace(/^export /, '');

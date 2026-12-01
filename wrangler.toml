@@ -11,7 +11,7 @@ command = "node scripts/stage-worker.mjs"
 [assets]
 directory = "./cloudflare/assets"
 binding = "ASSETS"
-run_worker_first = ["/mcp", "/v1/resolve", "/v1/browser/*", "/v1/terminal/*"]
+run_worker_first = ["/mcp", "/v1/resolve", "/v1/browser/*", "/v1/terminal/*", "/v1/workspace-sso-enabled", "/v1/workspace-sso/*"]
 
 [[services]]
 binding = "TTY_RELAY"

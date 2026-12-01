@@ -24,6 +24,16 @@ On return, choose **Unlock and reconnect** and verify the enrolled passkey or en
 
 Use **Lock Workspace** in Connections to detach its panes and clear their terminal displays. The workspace also locks after ten minutes without input. Use the trash icon next to a saved login in Connections to forget it. If you lose access to the enrolled passkey or forget the workspace passphrase, **Reset saved workspace** in Connections clears the encrypted record so you can enroll again. The standard Connect flow accepts manual SSH authentication.
 
+#### Optional account sign-in
+
+On a host with workspace SSO configured, choose **Sign in and save with SSO** when saving the first SSH login. An existing workspace can switch methods in **Connections** after it has been unlocked. The browser authenticates to Cloudflare Access in a separate window. The same signed-in account can then use **Unlock with SSO and reconnect**.
+
+The browser keeps the encrypted workspace, SSH credentials and session data in its local storage. The Worker verifies the signed Access application token and derives an account-bound key share from its secret, site origin, application audience, account subject and a browser-generated salt. The browser combines that share with a non-exportable device key in IndexedDB to derive the AES key. The Worker never receives the device key, SSH credentials or saved workspace. SSO unlock needs the original browser profile, the identity service and the Worker. Keep the Worker secret across deployments and plan for access to the original account before changing the sign-in provider.
+
+The same `index.html` is served on any HTTPS host. Passkeys and workspace passphrases work without this endpoint. The SSO controls appear only if the same-origin availability endpoint reports that SSO is configured.
+
+To enable it on a Worker deployment, configure a Cloudflare Access self-hosted application that protects only `/v1/workspace-sso/*` on the TTY hostname. Use an identity-based policy for the intended accounts. Put the team URL in `TTY_WORKSPACE_ACCESS_ISSUER` and the application's audience tag in `TTY_WORKSPACE_ACCESS_AUD`. Set the Worker secret `TTY_WORKSPACE_SSO_KEY` to a cryptographically random 32-byte key encoded as unpadded base64url. On a custom mirror set `TTY_WORKSPACE_ORIGIN` to its exact HTTPS origin. The public probe at `/v1/workspace-sso-enabled` remains outside the protected paths. Keep the secret in Worker settings and out of HTML or repository files.
+
 Relay mode is included in tray v2.1.0 and later. **Copy Relay key** requires v2.2.0 or later. [Download the tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest) for Linux, macOS, or Windows.
 
 The tray uses the rendezvous relay at `tty-relay.pointblankllc.com` for persistent machine links. The browser connects through `tty.pointblankllc.com`, which forwards to the same relay. Both peers connect outbound over HTTPS WebSocket on port 443. TTY uses the tray’s existing end-to-end Noise encryption and leaves SSH login to the host. The relay has a routing credential and carries encrypted frames. The link fragment contains a separate Noise secret. Sharing with trusted people grants them access to the SSH login prompt.
