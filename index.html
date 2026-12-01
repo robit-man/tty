@@ -24379,6 +24379,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function writeBytes(session, bytes) {
     if (!bytes.length) return;
+    if (session.quickPane && !session.passwordPill.hidden) {
+      session.dismissedSudoPrompt = session.sudoPromptOffset;
+      session.passwordPill.hidden = true;
+    }
     if (session.state === 'reconnecting' && session.resume) {
       // Queue keystrokes while the network changes; they're resent after resume.
       trackInput(session, bytes);
@@ -24725,6 +24729,21 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
+  async function decryptQuickWorkspace(vault, key) {
+    let clear;
+    try {
+      clear = await crypto.subtle.decrypt({
+        name:'AES-GCM', iv:fromBase64(vault.iv), additionalData:encoder.encode(quickPurpose)
+      }, key, fromBase64(vault.data));
+    } catch (_) {
+      const method = vault.version === 3 ? 'SSO account' : vault.version === 2 ? 'passphrase' : 'passkey';
+      throw new Error('Could not unlock the workspace with that ' + method + '.');
+    }
+    const data = JSON.parse(new TextDecoder().decode(clear));
+    if (!Array.isArray(data.panes) || !Array.isArray(data.profiles)) throw new Error('The saved workspace is unreadable.');
+    return data;
+  }
+
   function unlockQuickWorkspace({enrollment, passphrase, challenge} = {}) {
     if (quickWorkspace) return Promise.resolve(quickWorkspace);
     if (quickUnlock) return quickUnlock;
@@ -24745,20 +24764,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           (latest.value.version !== version || latest.value.id !== id || latest.value.salt !== salt))) {
         throw new Error('The saved workspace changed. Try again.');
       }
-      let data = {panes:[], profiles:[], layout:null, active:null};
-      if (latest) {
-        let clear;
-        try {
-          clear = await crypto.subtle.decrypt({
-            name:'AES-GCM', iv:fromBase64(latest.value.iv), additionalData:encoder.encode(quickPurpose)
-          }, key, fromBase64(latest.value.data));
-        } catch (_) {
-          const method = version === 3 ? 'SSO account' : version === 2 ? 'passphrase' : 'passkey';
-          throw new Error('Could not unlock the workspace with that ' + method + '.');
-        }
-        data = JSON.parse(new TextDecoder().decode(clear));
-        if (!Array.isArray(data.panes) || !Array.isArray(data.profiles)) throw new Error('The saved workspace is unreadable.');
-      }
+      const data = latest ? await decryptQuickWorkspace(latest.value, key)
+        : {panes:[], profiles:[], layout:null, active:null};
       if (epoch !== quickEpoch || (challenge && challenge !== intake?.passwordChallenge)) {
         throw new Error('Workspace locked.');
       }
@@ -25226,9 +25233,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.fileAccess = message.files === true;
     session.desktopAccess = message.desktop === true;
     session.cwd = null;
+    session.sudoPromptOffset = session.dismissedSudoPrompt = null;
     if (typeof message.session !== 'string' || typeof message.resume !== 'string') return;
     session.resume = {
       host, key, id: message.session, secret: message.resume, offset: 0,
+      hostKey:message.auth === 'password' && quickHostKey.test(message.hostKey) ? message.hostKey : null,
+      passwordInputEnd:0,
       pending: [], pendingBytes: 0, acked: 0, lastSeen: performance.now(), awaiting: 0, limit: resumeTiming.answer,
       since: 0, attempt: 0, retry: 0, heartbeat: setInterval(() => heartbeat(session), 1000)
     };
@@ -25306,6 +25316,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function detachSocket(session) {
     const socket = session.socket;
     session.socket = null;
+    if (session.quickPane) session.passwordPill.hidden = true;
     if (!socket) return;
     socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
     // A plain close leaves the gateway's PTY waiting for this tab to return.
@@ -25314,6 +25325,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function linkLost(session) {
     const resume = session.resume;
+    if (resume.acked < resume.passwordInputEnd) {
+      finishResume(session, 'Connection interrupted while entering the saved password.');
+      return;
+    }
     detachSocket(session);
     if (session.state !== 'reconnecting') {
       session.state = 'reconnecting';
@@ -25814,15 +25829,69 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
   }
 
+  function terminalPasswordLine(session) {
+    const buffer = session.term.buffer.active;
+    let row = buffer.baseY + buffer.cursorY;
+    let line = buffer.getLine(row);
+    let text = line?.translateToString(true) || '';
+    while (line?.isWrapped && row > 0 && text.length < 100) {
+      line = buffer.getLine(--row);
+      text = (line?.translateToString(false) || '') + text;
+    }
+    return text;
+  }
+
+  function savedSudoProfile(session, line) {
+    const state = quickWorkspace, resume = session.resume;
+    if (!state?.raw || state.vault.version !== 1 || !resume?.hostKey ||
+        session.state !== 'online' || session.guest || session.shares.size ||
+        session.panel.dataset.desktop || session.socket?.readyState !== WebSocket.OPEN ||
+        line.trimEnd() !== '[sudo] password for ' + session.user + ':') return null;
+    return state.data.profiles.find(profile => profile.id === session.quickPane?.profile &&
+      profile.user === session.user && profile.hostKey === resume.hostKey &&
+      parseLink(profile.link)?.host === resume.host);
+  }
+
+  async function useSavedSudoPassword(session, profile, offset) {
+    const state = quickWorkspace, socket = session.socket, resume = session.resume;
+    const input = resume.acked + resume.pendingBytes;
+    const current = () => quickWorkspace === state && session.socket === socket && session.resume === resume &&
+      active === session && visiblePanes.has(session) && resume.offset === offset &&
+      resume.acked + resume.pendingBytes === input && savedSudoProfile(session, terminalPasswordLine(session)) === profile;
+    if (!current()) throw new Error('The sudo prompt changed.');
+    const key = await vaultCipher(await passkeySecret(state.vault), quickPurpose);
+    await quickWrite;
+    const stored = storedQuickWorkspace();
+    if (!current() || stored?.raw !== state.raw) throw new Error('The sudo prompt or saved workspace changed.');
+    const data = await decryptQuickWorkspace(stored.value, key);
+    const verified = data.profiles.find(entry => entry.id === profile.id);
+    if (!current() || verified?.hostKey !== profile.hostKey || verified.user !== profile.user ||
+        verified.link !== profile.link || verified.password !== profile.password) {
+      throw new Error('The saved login changed.');
+    }
+    const bytes = encoder.encode(verified.password + '\r');
+    // Track the acknowledged length without adding the password to the replay queue.
+    resume.passwordInputEnd = input + bytes.length;
+    trackInput(session, new Uint8Array(bytes.length));
+    socket.send(bytes);
+    socket.send(JSON.stringify({type:'ping'}));
+    recordTraffic(session, 'tx', bytes.length);
+  }
+
   function checkPasswordPrompt(session) {
     const pill = session.passwordPill;
     if (!pill) return;
+    const line = terminalPasswordLine(session);
     if (session.quickPane) {
-      pill.hidden = true;
+      const profile = savedSudoProfile(session, line);
+      const offset = session.resume?.offset;
+      if (!profile || offset === session.dismissedSudoPrompt) pill.hidden = true;
+      else if (pill.hidden || session.sudoPromptOffset !== offset) {
+        session.sudoPromptOffset = offset;
+        renderPasswordPill(session, 'sudo');
+      }
       return;
     }
-    const buffer = session.term.buffer.active;
-    const line = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) || '';
     const prompting = session.state === 'online' && passwordPrompt.test(line.trimStart());
     if (!prompting) {
       if (!pill.hidden && !pill.contains(document.activeElement)) pill.hidden = true;
@@ -25856,6 +25925,28 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!supported) {
       note ||= 'This browser can’t save passwords with a passkey.';
       error = true;
+    } else if (mode === 'sudo') {
+      const resume = session.resume;
+      const offset = session.sudoPromptOffset;
+      const dismiss = () => {
+        session.dismissedSudoPrompt = offset;
+        pill.hidden = true;
+        if (!mobile.matches) session.term.focus();
+      };
+      const use = button('Use saved password', async event => {
+        if (!event.isTrusted) return;
+        const profile = savedSudoProfile(session, terminalPasswordLine(session));
+        if (!profile || session.resume !== resume || resume.offset !== offset) return;
+        use.disabled = later.disabled = true;
+        try {
+          await useSavedSudoPassword(session, profile, offset);
+          dismiss();
+        } catch (problem) {
+          if (use.isConnected && !pill.hidden) fail(problem);
+        }
+      }, true);
+      const later = button('Not now', dismiss);
+      note ||= 'Use for a sudo command you started in this pane.';
     } else if (mode === 'unlock') {
       button('Enter saved password', async () => {
         try {

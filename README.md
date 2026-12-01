@@ -22,6 +22,8 @@ Passkey encryption requires WebAuthn PRF from both the browser and the selected 
 
 Additional SSH logins reuse the workspace passkey. On return, choose **Unlock and reconnect** or press Enter from a saved terminal. TTY restores opted-in tabs, splits, and the active pane after you verify the enrolled passkey or enter the workspace passphrase. It resumes live terminal sessions and signs back into expired sessions, rejoining the recorded `qtty` session when available. A saved login is bound to its Relay or tunnel destination, SSH username, and verified SSH host key. The browser encrypts the workspace, saved passwords, Relay keys, and resume tokens locally.
 
+When a private, passkey-backed terminal shows the standard sudo prompt for its signed-in user, TTY offers **Use saved password**. Choose it to verify the same passkey and enter the saved SSH password. Use it when you started the sudo command and that account uses the same password for sudo.
+
 Use **Lock Workspace** in Connections to detach its panes and clear their terminal displays. The workspace also locks after ten minutes without input. Use the trash icon next to a saved login in Connections to forget it. If you lose access to the enrolled passkey or forget the workspace passphrase, **Reset saved workspace** in Connections clears the encrypted record so you can enroll again. The standard Connect flow accepts manual SSH authentication.
 
 #### Optional account sign-in
