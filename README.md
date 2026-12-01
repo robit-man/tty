@@ -74,7 +74,7 @@ Use `torrent` for an approved WebTorrent WebSocket tracker and `websocket` for a
 
 The live test in `tests/browser-network-live.mjs` uses Playwright's Chromium, a test HTTPS certificate, isolated signaling services, and a controlled SSH account. Set `TTY_PLAYWRIGHT` to Playwright's module path and `TTY_SIGNALING_FIXTURE` to the fixture directory containing `cert.pem`, `key.pem`, `relay-key`, `peer-pin.json`, `password`, and the host's `home/.config/pointblank-tty/signaling.json`. `TTY_PROVIDER` selects a comma-separated subset from the fixture configuration. `TTY_BLOCK_PORT` simulates an unavailable broker, and `TTY_SWITCH_ROUTE=1` verifies live PTY resume with a second provider and an SSH authentication log in `auth-log`.
 
-Serve `index.html` over HTTPS for a standalone TTY. The standalone page links directly to release downloads. To serve the installers from your own host alongside TTY, run `bash scripts/stage-site.sh site` with an authenticated GitHub CLI and publish the resulting directory. GitHub Pages uses this script and refreshes the installers daily.
+Serve `index.html` over HTTPS for a standalone TTY. The standalone page links directly to release downloads. To serve the installers from your own host alongside TTY, run `npm ci` followed by `bash scripts/stage-site.sh site` with an authenticated GitHub CLI and publish the resulting directory. GitHub Pages uses this script and refreshes the installers daily.
 
 ### Relay deployment and verification
 
