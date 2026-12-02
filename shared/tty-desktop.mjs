@@ -490,6 +490,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     const enabled = Boolean(view.wantsControl && view.peer?.canControl && view.peer.painted);
     if (view.control && !enabled) releaseInput();
     if (view.control === enabled) return;
+    if (enabled) guacKeyboard.reset?.();
     view.control = enabled;
     send(view.peer, {type:'desktop-control', enabled});
     right.disabled = keyboard.disabled = !enabled;
@@ -846,6 +847,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       peer.backend = reply.backend;
       peer.sources = sourceList(reply.sources);
       peer.canControl = reply.control === true;
+      peer.keyboardTap = reply.keyboardTap === true;
       peer.clipboard = reply.clipboard === true;
       peer.audio = reply.audio === true;
       peer.microphone = reply.microphone === true;
@@ -1136,7 +1138,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     if (!view.control || !event.code || view.peer.guacamole) return;
     event.preventDefault();
     const peer = view.peer, code = event.code, down = event.type === 'keydown';
-    void queueInput(peer, () => physicalKey(peer, code, down));
+    const keys = peer.pressedKeys ??= new Set();
+    if (down) {
+      if (Boolean(event.repeat) !== keys.has(code)) return;
+      keys.add(code);
+    } else if (!keys.delete(code)) return;
+    if (modifierNames.has(code)) {
+      if (!event.repeat) void queueInput(peer, () => physicalKey(peer, code, down));
+    } else if (down) void queueInput(peer, () => tapKey(peer, code));
   }
   viewport.addEventListener('keydown', key);
   viewport.addEventListener('keyup', key);
@@ -1150,13 +1159,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   guacKeyboard.onkeydown = keysym => {
     if (!view.control || !view.peer.guacamole) return true;
     const peer = view.peer;
-    void queueInput(peer, () => physicalKey(peer, modifierSymbols.get(keysym), true, keysym));
+    const code = modifierSymbols.get(keysym);
+    void queueInput(peer, () => code ? physicalKey(peer, code, true, keysym) : tapKey(peer, code, keysym));
     return false;
   };
   guacKeyboard.onkeyup = keysym => {
-    const peer = view.peer;
-    if (view.control && peer.guacamole) {
-      void queueInput(peer, () => physicalKey(peer, modifierSymbols.get(keysym), false, keysym));
+    const peer = view.peer, code = modifierSymbols.get(keysym);
+    if (code && view.control && peer.guacamole) {
+      void queueInput(peer, () => physicalKey(peer, code, false, keysym));
     }
   };
 
@@ -1166,8 +1176,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   }
 
   function releaseInput() {
+    inputEpoch++;
     if (view.control) send(view.peer, {type:'desktop-release'});
     view.peer?.heldModifiers?.clear();
+    view.peer?.pressedKeys?.clear();
+    guacKeyboard.reset?.();
     shortcutKeys.clear();
     buttons = 0;
     fingers.clear();
@@ -1193,8 +1206,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
         for (const character of Array.from(value)) {
           const code = character.codePointAt(0);
           const keysym = code < 256 ? code : code | 0x01000000;
-          peer.guacamole.sendKeyEvent(1, keysym);
-          peer.guacamole.sendKeyEvent(0, keysym);
+          tapKey(peer, undefined, keysym);
         }
       } else {
         for (const part of value.match(/[\s\S]{1,256}/gu) || []) send(peer, {type:'desktop-text', text:part});
@@ -1220,12 +1232,27 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   const modifierSymbols = new Map([...modifierNames.keys()].map(code => [special[code], code]));
   modifierSymbols.set(0xffe7, 'MetaLeft');
   modifierSymbols.set(0xffe8, 'MetaRight');
+  modifierSymbols.set(0xfe03, 'AltRight'); // ISO_Level3_Shift (AltGr)
+
+  const keySymbol = (code, symbol) => symbol ?? special[code] ??
+    (code?.startsWith('F') ? 0xffbd + Number(code.slice(1)) : 0);
 
   function emitKey(peer, code, down, symbol) {
     if (peer.guacamole) {
-      const keysym = symbol ?? special[code] ?? (code?.startsWith('F') ? 0xffbd + Number(code.slice(1)) : 0);
+      const keysym = keySymbol(code, symbol);
       if (keysym) peer.guacamole.sendKeyEvent(Number(down), keysym);
     } else send(peer, {type:'desktop-key', code, down});
+  }
+
+  function tapKey(peer, code, symbol) {
+    // Deliver both edges together so a lost connection can't strand a typing key down.
+    if (!peer.keyboardTap) {
+      emitKey(peer, code, true, symbol);
+      emitKey(peer, code, false, symbol);
+    } else if (peer.guacamole) {
+      const keysym = keySymbol(code, symbol);
+      if (keysym) send(peer, {type:'desktop-guac', parts:['key', String(keysym), '1'], tap:true});
+    } else send(peer, {type:'desktop-key', code, down:true, tap:true});
   }
 
   function physicalKey(peer, code, down, symbol) {
@@ -1246,8 +1273,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     for (const key of added) emitKey(peer, key, true);
     const letter = code.startsWith('Key') ? code[3] : '';
     const symbol = letter ? (modifiers.Shift ? letter : letter.toLowerCase()).charCodeAt(0) : undefined;
-    emitKey(peer, code, true, symbol);
-    emitKey(peer, code, false, symbol);
+    tapKey(peer, code, symbol);
     for (const key of added.reverse()) emitKey(peer, key, false);
     for (const [key, symbol] of released) emitKey(peer, key, true, symbol);
   }

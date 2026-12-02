@@ -14,8 +14,11 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     remove() {}
     getContext() { return {drawImage() {}, clearRect() {}}; }
     getBoundingClientRect() { return {left:0, top:0, width:240, height:120}; }
-    addEventListener(type, handler) { this.handlers.set(type, handler); }
-    emit(type, event = {}) { this.handlers.get(type)({preventDefault(){}, ...event}); }
+    addEventListener(type, handler) { this.handlers.set(type, [...this.handlers.get(type) ?? [], handler]); }
+    emit(type, event = {}) {
+      const detail = {preventDefault(){}, ...event};
+      for (const handler of this.handlers.get(type) ?? []) handler(detail);
+    }
     setPointerCapture() {}
     setAttribute(name, value) { this.attributes.set(name, value); }
     focus() {}
@@ -54,7 +57,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     id:1, frame:new Element(), panel:new Element(), body:new Element(), paneActions:new Element(), desktopButton:new Element()};
   const ready = {type:'desktop-ready', backend:'x11', sources:[
     {id:'desktop', title:'Full desktop'}, {id:'blue', title:'Blue application'}
-  ], control:true};
+  ], control:true, keyboardTap:true};
   const offer = {type:'desktop-offer', host:'fixture.trycloudflare.com', key:'A'.repeat(43)};
   const frame = {type:'desktop-frame', bytes:1};
   const label = () => elements.get('.desktop-status').textContent;
@@ -79,6 +82,14 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.deepEqual(relay.sent.at(-1), {type:'desktop-control', enabled:true});
     const viewport = elements.get('.desktop-viewport');
     const screen = elements.get('.desktop-screen');
+    const key = (type, repeat = false) => viewport.emit(type, {type, code:'KeyL', repeat});
+    key('keydown');
+    key('keydown');
+    key('keyup');
+    await Promise.resolve();
+    assert.deepEqual(relay.sent.filter(message => message.type === 'desktop-key'), [
+      {type:'desktop-key', code:'KeyL', down:true, tap:true}
+    ]);
     assert.equal(screen.style.width, '120px');
     assert.equal(screen.style.transform, 'translate(60px, 0px)');
     elements.get('.desktop-mode').emit('click');
@@ -166,6 +177,10 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     await reconnected.message(frame);
     await reconnected.pixels();
     assert.match(label(), /^TTY Relay/);
+    key('keydown', true);
+    key('keyup');
+    await Promise.resolve();
+    assert.equal(reconnected.sent.some(message => message.type === 'desktop-key'), false);
     assert.equal(elements.get('.desktop-mode').attributes.get('aria-pressed'), 'true');
 
     desktop.suspend(session);
