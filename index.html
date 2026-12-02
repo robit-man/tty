@@ -25328,6 +25328,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       } catch (_) {}
       return true;
     });
+    if (!guest) {
+      for (const type of ['keydown', 'input', 'pointerdown']) {
+        term.element.addEventListener(type, event => {
+          if (event.isTrusted && session.state === 'online') session.clipboardInteracted = true;
+        }, true);
+      }
+      term.parser.registerOscHandler(52, data => {
+        void terminalClipboardRequest(session, data);
+        return true;
+      });
+    }
     if (!guest) term.parser.registerOscHandler(5379, data => {
       const [kind, name = ''] = data.split(';');
       if (kind !== 'qtty' || (name && !qttyName.test(name))) return true;
@@ -25342,11 +25353,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
     term.attachCustomKeyEventHandler(event => {
       if (event.type !== 'keydown') return true;
-      const clipboard = navigator.clipboard;
-      const shortcut = (event.ctrlKey || event.metaKey) && event.shiftKey;
-      if (shortcut && event.code === 'KeyC' && term.hasSelection() && clipboard?.writeText) {
+      const shortcut = event.metaKey || (event.ctrlKey && event.shiftKey);
+      if (shortcut && !event.altKey && event.code === 'KeyC' && terminalCopyText(session)) {
         event.preventDefault();
-        clipboard.writeText(term.getSelection()).catch(() => {});
+        void copyTerminalText(session);
         return false;
       }
       // Let xterm receive the browser's clipboard event without a separate clipboard read.
@@ -26091,6 +26101,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function detachSocket(session) {
     const socket = session.socket;
     session.socket = null;
+    clearTerminalClipboard(session);
     clearTimeout(session.rejoinTimer);
     session.rejoinName = null;
     if (session.quickPane) session.passwordPill.hidden = true;
@@ -26318,6 +26329,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // dragging extends the selection, and lifting the finger opens the menu.
   const termMenu = $('term-menu');
   const pasteField = $('term-paste-field');
+  const terminalClipboardLimit = 1024 * 1024;
+  const clipboardDecoder = new TextDecoder('utf-8', {fatal:true});
   let menuSession = null;
 
   function canType(session) {
@@ -26328,7 +26341,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     menuSession = session;
     pasteField.hidden = true;
     pasteField.value = '';
-    $('term-copy').disabled = !session.term.hasSelection();
+    $('term-copy').disabled = !terminalCopyText(session);
     $('term-paste').disabled = !canType(session);
     termMenu.hidden = false;
     const {width, height} = termMenu.getBoundingClientRect();
@@ -26347,25 +26360,81 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch (_) {
       const scratch = document.createElement('textarea');
       scratch.value = text;
       scratch.setAttribute('readonly', '');
       scratch.style.cssText = 'position:fixed;opacity:0;inset:0 auto auto 0';
       document.body.append(scratch);
-      scratch.select();
-      document.execCommand('copy');
-      scratch.remove();
+      try {
+        scratch.select();
+        return document.execCommand('copy');
+      } catch (_) { return false; }
+      finally { scratch.remove(); }
+    }
+  }
+
+  function terminalCopyText(session) {
+    return session.term.hasSelection() ? session.term.getSelection() : session.pendingClipboard?.text;
+  }
+
+  async function copyTerminalText(session) {
+    const pending = session.pendingClipboard;
+    const text = terminalCopyText(session);
+    if (!text) return;
+    const copied = await copyText(text);
+    if (copied && pending?.text === text && session.pendingClipboard === pending) {
+      delete session.pendingClipboard;
+      if (menuSession === session) hideTermMenu();
+    }
+    live(copied ? 'Copied to the clipboard.' : 'Browser blocked clipboard copy.');
+    return copied;
+  }
+
+  function clearTerminalClipboard(session) {
+    if (session.pendingClipboard && menuSession === session) hideTermMenu();
+    delete session.pendingClipboard;
+    delete session.clipboardInteracted;
+  }
+
+  function focusedTerminal(session) {
+    return session === active && session.state === 'online' && !document.hidden && document.hasFocus() &&
+      session.term.element.contains(document.activeElement);
+  }
+
+  async function terminalClipboardRequest(session, data) {
+    // Ignore startup replay and expose only the write side of OSC 52.
+    if (!session.clipboardInteracted || !focusedTerminal(session)) return;
+    const separator = data.indexOf(';');
+    if (separator < 0 || !/^[cps]*$/.test(data.slice(0, separator))) return;
+    const encoded = data.slice(separator + 1);
+    if (!encoded || encoded.length > 4 * Math.ceil(terminalClipboardLimit / 3) ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return;
+    let text;
+    try {
+      const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+      if (bytes.length > terminalClipboardLimit) return;
+      text = clipboardDecoder.decode(bytes);
+    } catch (_) { return; }
+    const pending = session.pendingClipboard = {text};
+    try {
+      await navigator.clipboard.writeText(text);
+      if (session.pendingClipboard === pending) delete session.pendingClipboard;
+      live('Copied to the clipboard.');
+    } catch (_) {
+      if (session.pendingClipboard !== pending || !focusedTerminal(session) || !termMenu.hidden) return;
+      const {left, top, width, height} = session.term.element.getBoundingClientRect();
+      showTermMenu(session, left + width / 2, top + height / 2);
+      live('Choose Copy to put the terminal text on your clipboard.');
     }
   }
 
   $('term-copy').addEventListener('click', async () => {
     const session = menuSession;
-    if (!session?.term.hasSelection()) return;
-    await copyText(session.term.getSelection());
+    if (!session || !await copyTerminalText(session)) return;
     session.term.clearSelection();
-    hideTermMenu();
-    live('Copied to the clipboard.');
+    if (menuSession === session) hideTermMenu();
   });
   $('term-paste').addEventListener('click', async () => {
     const session = menuSession;
@@ -27093,6 +27162,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function endSocket(session) {
     session.cancelQuick?.();
+    clearTerminalClipboard(session);
     desktop.disconnect(session);
     const socket = session.socket;
     if (!session.ended && session.resume && socket?.readyState === WebSocket.OPEN) {
