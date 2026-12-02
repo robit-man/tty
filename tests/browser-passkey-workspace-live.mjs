@@ -26,6 +26,8 @@ const reusePasskey = process.env.TTY_TEST_REUSE_PASSKEY === '1';
 const testOverlay = process.env.TTY_TEST_PASSKEY_OVERLAY === '1';
 const save = prf || devicePasskey || passphraseFirst || passphraseFallback;
 const native = !passphraseFirst;
+const restoreDesktop = process.env.TTY_TEST_RESTORE_DESKTOP === '1';
+assert.ok(!restoreDesktop || (save && hosts.length === 1), 'Desktop restore uses one enrolled SSH fixture');
 assert.ok(engine === 'chromium' || !native, 'The native authenticator fixture uses Chromium DevTools');
 const browser = await playwright[engine].launch(engine === 'chromium' ? {
   executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox', '--disable-quic']
@@ -33,6 +35,30 @@ const browser = await playwright[engine].launch(engine === 'chromium' ? {
 
 try {
   const page = await browser.newPage(process.env.TTY_DEVICE ? playwright.devices[process.env.TTY_DEVICE] : {});
+  if (restoreDesktop) {
+    await page.routeWebSocket('wss://*.trycloudflare.com/ws/desktop', socket => socket.close());
+    await page.addInitScript(() => {
+      const sockets = [];
+      let blocked = 0;
+      window.WebSocket = class extends window.WebSocket {
+        constructor(url, protocols) {
+          super(url, protocols);
+          if (!new URL(url).pathname.startsWith('/v1/terminal/')) return;
+          sockets.push(this);
+          if (blocked > 0) {
+            blocked--;
+            queueMicrotask(() => this.close());
+          }
+        }
+      };
+      window.interruptDesktop = () => {
+        window.retainedDesktop = document.querySelector('.desktop-screen');
+        blocked = 2;
+        sockets.at(-1).close();
+      };
+      window.interruptTerminal = () => sockets[0].close();
+    });
+  }
   if (process.env.TTY_TEST_RAW_ATTESTATION === '1') {
     await page.addInitScript(() => {
       delete AuthenticatorAttestationResponse.prototype.getPublicKey;
@@ -208,6 +234,35 @@ try {
     await page.waitForTimeout(250);
   }
 
+  const desktopButton = page.getByRole('button', {name:/Return to terminal pane/});
+  const desktopReady = () => page.waitForFunction(() => {
+    const canvas = document.querySelector('.desktop-screen');
+    return canvas?.width === 450 && !canvas.hidden &&
+      document.querySelector('.desktop-status').textContent.startsWith('TTY Relay') &&
+      document.querySelector('.desktop-source-label').textContent === 'Blue application';
+  }, null, {timeout:25000});
+  if (restoreDesktop) {
+    await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
+    await page.locator('.desktop-screen').waitFor();
+    await page.locator('.desktop-source').click();
+    await page.getByRole('button', {name:'Blue application', exact:true}).click();
+    await desktopReady();
+    await page.getByRole('button', {name:'Viewport mode: Fit'}).click();
+    await page.getByRole('button', {name:'Desktop input: Control'}).click();
+    await page.evaluate(() => window.interruptDesktop());
+    await page.getByText('Reconnecting desktop…', {exact:true}).waitFor();
+    assert.equal(await page.getByRole('button', {name:/retry|reconnect/i}).count(), 0);
+    assert(await page.locator('.desktop-screen').isVisible());
+    await desktopReady();
+    await page.evaluate(() => window.interruptTerminal());
+    await page.waitForFunction(() => document.querySelector('#announcement').textContent.includes('reconnected'));
+    await desktopReady();
+    assert(await page.evaluate(() => window.retainedDesktop === document.querySelector('.desktop-screen')));
+    assert(await page.getByRole('button', {name:'Viewport mode: Cover'}).isVisible());
+    assert(await page.getByRole('button', {name:'Desktop input: View only'}).isVisible());
+    console.log('PASS desktop and SSH outages restored the selected window and retained the desktop pane and controls');
+  }
+
   const stored = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
   assert.equal(stored.includes(passphrase), false);
   for (const host of hosts) {
@@ -254,6 +309,11 @@ try {
     await page.waitForFunction(count => [...document.querySelectorAll('.xterm-rows > div')]
       .filter(row => row.textContent.trim() === 'TTY_AUTH_OK').length === count, hosts.length, {timeout:24000});
     await page.locator('#connect-dialog').waitFor({state:'hidden'});
+    if (restoreDesktop) {
+      await desktopReady();
+      assert(await desktopButton.isVisible());
+      console.log('PASS restored the desktop and selected window after workspace ' + action + ' and unlock');
+    }
     assert.equal(assertions, count + (usePassphrase ? 0 : 1));
     for (const host of hosts) {
       assert.equal(await authCount(host.root), host.before + (expires ? index + 2 : 1));

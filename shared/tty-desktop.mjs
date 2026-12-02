@@ -1,9 +1,9 @@
 export function createTTYDesktop(TerminalSocket) {
   const template = document.getElementById('desktop-template');
   const panes = new WeakMap();
-  const suspended = new WeakSet();
   const selections = new WeakMap();
-  function open(session) {
+  function show(session) {
+    if (panes.has(session)) return true;
     if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
     let selection = selections.get(session);
     if (!selection) {
@@ -20,19 +20,18 @@ export function createTTYDesktop(TerminalSocket) {
         current.close();
         return false;
       }
-      return open(session);
+      return show(session);
     },
+    show,
+    isOpen(session) { return panes.has(session); },
     onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
-    suspend(session) {
-      if (!panes.has(session)) return;
-      suspended.add(session);
-      panes.get(session).close();
+    suspend(session) { panes.get(session)?.suspend(); },
+    restore(session) {
+      const pane = panes.get(session);
+      if (session.desktopAccess) pane?.resume();
+      else pane?.close();
     },
-    restore(session) { if (suspended.delete(session)) open(session); },
-    disconnect(session) {
-      suspended.delete(session);
-      panes.get(session)?.close();
-    },
+    disconnect(session) { panes.get(session)?.close(); },
     focus(session) {
       const pane = panes.get(session);
       pane?.focus();
@@ -295,14 +294,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   const context = canvas.getContext('2d', {alpha:false});
   const sources = $('source'), mode = $('mode'), control = $('control'), right = $('right'), keyboard = $('keyboard');
   const sourceLabel = $('source-label'), sourceMenu = $('source-menu'), touchMode = $('touch-mode');
-  const field = $('typing'), notice = $('notice'), status = $('status'), retry = $('retry'), setup = $('setup');
+  const field = $('typing'), notice = $('notice'), status = $('status'), setup = $('setup');
   const clipboardStatus = $('clipboard-status');
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const maxFrame = 4 * 1024 * 1024;
   const maxClipboard = 1024 * 1024, clipboardChunk = 2048;
-  const view = {peer:null, candidate:null, attempts:0, control:false, wantsControl:true};
+  const view = {peer:null, candidate:null, attempts:0, failures:0, control:false, wantsControl:true};
   const audio = desktopAudio($('audio'), $('microphone'), $('audio-status'), () => view.peer, send);
   const listeners = new AbortController();
   const observer = new ResizeObserver(() => {
@@ -312,7 +311,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   const fingers = new Map();
   const sourceItems = new Map();
   let selectedSource = '';
-  let rightClick = false, buttons = 0, closed = false, cover = false;
+  let rightClick = false, buttons = 0, closed = false, suspended = false, cover = false;
   let panX = .5, panY = .5, zoom = 1;
   let relativeTouch = false, pinch = null, pinched = false;
   let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
@@ -437,21 +436,43 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     if (!peer) return;
     clearTimeout(peer.timer);
     clearTimeout(peer.deadline);
-    peer.guacamole?.disconnect();
-    peer.socket.onclose = null;
+    peer.socket.onclose = peer.socket.onopen = peer.socket.onmessage = null;
+    if (peer.guacamole) {
+      peer.guacamole.onerror = peer.guacamole.onsync = null;
+      peer.guacamole.disconnect();
+    }
     peer.socket.close();
+  }
+
+  function dropPeer() {
+    releaseInput();
+    closeClipboard();
+    audio.attach(null);
+    view.control = false;
+    field.value = '';
+    field.blur();
+    closeSourceMenu();
+    sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
+    const peer = view.peer;
+    view.peer = null;
+    closePeer(peer);
+  }
+
+  function cancelUpgrade() {
+    clearTimeout(view.upgradeTimer);
+    const candidate = view.candidate;
+    view.candidate = null;
+    view.offer = null;
+    closePeer(candidate);
   }
 
   function close() {
     closed = true;
-    audio.close();
-    releaseInput();
-    closeClipboard();
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
-    closePeer(view.peer);
-    closePeer(view.candidate);
-    view.peer = view.candidate = null;
     clearTimeout(view.retryTimer);
+    cancelUpgrade();
+    dropPeer();
+    audio.close();
     listeners.abort();
     observer.disconnect();
     actions.remove();
@@ -492,6 +513,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   }
 
   function selectPeerSource(peer, source) {
+    clearTimeout(peer.deadline);
     peer.source = source;
     peer.selecting = true;
     peer.selection++;
@@ -499,6 +521,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     const request = {type:'desktop-select', source};
     if (peer.tileSize) request.selection = peer.selection;
     send(peer, request);
+    peer.deadline = setTimeout(() => channelLost(peer), 8000);
   }
 
   function sourceList(list) {
@@ -617,6 +640,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       audio.attach(peer);
       updateSourceMenu(peer);
       control.disabled = !peer.canControl;
+      control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
+      right.disabled = keyboard.disabled = true;
     }
     if (view.peer !== peer) return false;
     if (canvas.width !== width || canvas.height !== height) {
@@ -629,6 +654,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     context.drawImage(picture, 0, 0);
     peer.painted = true;
     canvas.hidden = false;
+    view.failures = 0;
     if (needsLayout) layout();
     allowInput();
     notice.hidden = true;
@@ -750,33 +776,58 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     peer.deadline = setTimeout(() => channelLost(peer), 25000);
   }
 
-  function channelLost(peer) {
-    if (closed) return;
-    if (view.peer === peer) releaseInput();
-    closePeer(peer);
+  function reconnectNotice(message) {
+    setup.hidden = true;
+    status.textContent = message || 'Reconnecting desktop…';
+    notice.hidden = false;
+  }
+
+  function scheduleReconnect() {
+    const delay = Math.min(8000, 500 * 2 ** Math.min(view.failures++, 4));
+    clearTimeout(view.retryTimer);
+    view.retryTimer = setTimeout(() => {
+      view.retryTimer = 0;
+      fallback();
+    }, delay);
+  }
+
+  function channelLost(peer, problem = '') {
+    if (closed || suspended) return;
     if (view.candidate === peer) {
       view.candidate = null;
-      if (!peer.ready && view.attempts < 9 && view.offer) {
-        view.retryTimer = setTimeout(() => direct(view.offer), 900);
+      closePeer(peer);
+      if (!peer.ready && !problem && view.attempts < 9 && view.offer) {
+        view.upgradeTimer = setTimeout(() => direct(view.offer), 900);
       }
       return;
     }
     if (view.peer !== peer) return;
-    view.peer = null;
-    audio.attach(null);
-    view.control = false;
-    closeClipboard();
-    closeSourceMenu();
-    sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
-    if (!peer.problem && peer.direct && session.socket?.readyState === WebSocket.OPEN) {
-      status.textContent = 'Returning to TTY Relay…';
-      fallback();
-    } else {
+    dropPeer();
+    cancelUpgrade();
+    reconnectNotice(problem);
+    if (problem) {
       canvas.hidden = true;
       context.clearRect(0, 0, canvas.width, canvas.height);
-      if (!peer.problem) status.textContent = 'Desktop connection closed.';
-      notice.hidden = retry.hidden = false;
-    }
+      setup.hidden = !/enroll|guacd/i.test(problem);
+    } else if (peer.direct) fallback();
+    else scheduleReconnect();
+  }
+
+  function suspend() {
+    suspended = true;
+    clearTimeout(view.retryTimer);
+    view.retryTimer = 0;
+    cancelUpgrade();
+    dropPeer();
+    reconnectNotice();
+  }
+
+  function resume() {
+    if (!suspended) return;
+    suspended = false;
+    view.requestedUpgrade = false;
+    view.attempts = view.failures = 0;
+    fallback();
   }
 
   async function receive(peer, data) {
@@ -800,22 +851,24 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       peer.tileSize = reply.tileSize === 96 ? reply.tileSize : 0;
       const candidate = view.candidate === peer;
       if (!candidate) {
-        if (!selectedSource) selectedSource = (await selection.restore(peer.sources))?.id ?? '';
-        if (closed || view.peer !== peer) return;
+        if (!peer.sources.some(source => source.id === selectedSource)) {
+          const saved = await selection.restore(peer.sources);
+          if (closed || view.peer !== peer) return;
+          selectedSource = saved?.id ?? '';
+        }
         audio.attach(peer);
         setup.hidden = true;
         updateSourceMenu(peer);
         control.disabled = !peer.canControl;
         control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
-        status.textContent = 'Loading desktop…';
+        if (status.textContent === 'Opening desktop…') status.textContent = 'Loading desktop…';
       }
       if (peer.backend === 'rdp' || peer.backend === 'vnc') openGuacamole(peer);
-      else if (candidate) {
-        peer.source = peer.sources.find(entry => entry.id === selectedSource)?.id || peer.sources[0]?.id;
-        if (!peer.source) { channelLost(peer); return; }
-        selectPeerSource(peer, peer.source);
-        peer.deadline = setTimeout(() => channelLost(peer), 8000);
-      } else selectSource(peer);
+      else {
+        const source = peer.sources.find(entry => entry.id === selectedSource)?.id || peer.sources[0]?.id;
+        if (!source) { channelLost(peer); return; }
+        selectPeerSource(peer, source);
+      }
       const relay = !peer.socket.route || peer.socket.route === 'TTY Relay';
       if (!peer.direct && relay && !view.requestedUpgrade && session.resume.host.startsWith('relay.')) {
         view.requestedUpgrade = true;
@@ -861,12 +914,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       status.textContent = reply.message;
       requestFrame(peer, 400);
     } else if (reply.type === 'desktop-error' || reply.type === 'error') {
-      peer.problem = true;
-      if (view.peer === peer) {
-        status.textContent = reply.message;
-        setup.hidden = !/enroll|guacd/.test(reply.message || '');
-      }
-      channelLost(peer);
+      const message = typeof reply.message === 'string' ? reply.message : '';
+      const blocked = ['desktop', 'bad_request'].includes(reply.code) ||
+        /sharing (?:is disabled|was stopped)|no desktop provider has been enrolled|re-enroll/i.test(message);
+      channelLost(peer, blocked ? message || 'Desktop sharing is unavailable.' : '');
     } else if (reply.type === 'desktop-input-error') {
       status.textContent = reply.message;
     }
@@ -886,8 +937,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   }
 
   function fallback() {
+    if (closed || suspended || view.peer || session.state !== 'online') return;
     const resume = session.resume;
-    const peer = view.peer = connect(resume.host, resume.key);
+    if (!resume) return;
+    let peer;
+    try { peer = view.peer = connect(resume.host, resume.key); }
+    catch (_) { reconnectNotice(); scheduleReconnect(); return; }
     const ready = peer.socket.onopen;
     peer.socket.onopen = () => {
       ready();
@@ -896,7 +951,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   }
 
   function direct(offer) {
-    if (closed || view.candidate || view.peer?.direct) return;
+    if (closed || suspended || !offer || view.candidate || !view.peer?.ready || view.peer.direct) return;
     view.attempts++;
     view.candidate = connect(offer.host, offer.key, true);
   }
@@ -905,6 +960,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     if (reply?.type !== 'desktop-offer' ||
         !quickHost.test(reply.host || '') || !/^[A-Za-z0-9_-]{43}$/.test(reply.key || '')) return;
     view.offer = reply;
+    view.attempts = 0;
+    clearTimeout(view.upgradeTimer);
     direct(reply);
   }
 
@@ -1401,13 +1458,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     right.setAttribute('aria-pressed', String(rightClick));
   });
   keyboard.addEventListener('click', () => field.focus({preventScroll:true}));
-  retry.addEventListener('click', () => {
-    if (view.peer) return;
-    retry.hidden = setup.hidden = true;
-    status.textContent = 'Opening desktop…';
+  window.addEventListener('online', () => {
+    if (!view.retryTimer) return;
+    clearTimeout(view.retryTimer);
+    view.retryTimer = 0;
     fallback();
-    focus();
-  });
+  }, {signal:listeners.signal});
 
   function focus() { viewport.focus({preventScroll:true}); }
 
@@ -1423,5 +1479,5 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   observer.observe(viewport);
   if (session.panel.dataset.active !== 'false') focus();
   fallback();
-  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey};
+  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume};
 }

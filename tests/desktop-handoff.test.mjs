@@ -136,6 +136,45 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.match(label(), /^TTY Relay/);
     assert.equal(screen.style.transform, 'translate(0px, 0px)');
     assert.deepEqual(recovered.sent.at(-1), {type:'desktop-control', enabled:true});
+
+    t.mock.timers.enable({apis:['setTimeout']});
+    recovered.onclose();
+    assert.equal(desktop.isOpen(session), true);
+    assert.equal(screen.hidden, false);
+    assert.equal(label(), 'Reconnecting desktop…');
+    t.mock.timers.tick(500);
+    const interrupted = sockets.at(-1);
+    assert.notEqual(interrupted, recovered);
+    await interrupted.message({type:'desktop-error', message:'The desktop provider disconnected or timed out.'});
+    t.mock.timers.tick(999);
+    assert.equal(sockets.at(-1), interrupted);
+    t.mock.timers.tick(1);
+    const reconnected = sockets.at(-1);
+    await reconnected.message(ready);
+    assert.deepEqual(reconnected.sent.at(-1), {type:'desktop-select', source:'blue'});
+    await reconnected.message({type:'desktop-selected', source:'blue'});
+    await reconnected.message(frame);
+    await reconnected.pixels();
+    assert.match(label(), /^TTY Relay/);
+    assert.equal(elements.get('.desktop-mode').attributes.get('aria-pressed'), 'true');
+
+    desktop.suspend(session);
+    session.state = 'reconnecting';
+    t.mock.timers.tick(10000);
+    assert.equal(sockets.at(-1), reconnected);
+    assert.equal(screen.hidden, false);
+    assert.equal(session.frame.inert, true);
+
+    session.state = 'online';
+    desktop.restore(session);
+    const resumed = sockets.at(-1);
+    assert.notEqual(resumed, reconnected);
+    await resumed.message(ready);
+    assert.deepEqual(resumed.sent.at(-1), {type:'desktop-select', source:'blue'});
+    resumed.onclose();
+    assert.equal(desktop.open(session), false);
+    t.mock.timers.tick(10000);
+    assert.equal(sockets.at(-1), resumed);
   } finally {
     desktop.disconnect(session);
   }
