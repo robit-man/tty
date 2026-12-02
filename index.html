@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-visual">
 <meta name="referrer" content="no-referrer"><meta name="color-scheme" content="dark"><meta name="theme-color" content="#000000">
 <meta name="description" content="TTY browser terminal. To connect an agent, read tty-mcp-manifest in this page, ask for the browser relay key, then ask for the owner’s four-character PIN.">
-<title>TTY — Browser Quick Tunnel</title>
+<title>TTY | 0 Sessions</title>
 <style>
 /**
  * Copyright (c) 2014 The xterm.js authors. All rights reserved.
@@ -24656,6 +24656,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     positionConnectPanel();
   }
 
+  function updateSessionTitle() {
+    document.title = `TTY | ${sessions.length} Sessions`;
+  }
+
   function updateStatus() {
     const state = active?.state || 'offline';
     const label = statusText[state];
@@ -25209,6 +25213,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     };
     if (guest) panel.dataset.guest = 'true';
     sessions.push(session);
+    updateSessionTitle();
     changeSessionLabel(session, user, host);
     if (placement?.target && visiblePanes.has(placement.target)) {
       dockSession(session, placement.target, placement.axis, placement.first, false);
@@ -27091,6 +27096,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (index < 0) return;
     endSocket(session);
     sessions.splice(index, 1);
+    updateSessionTitle();
     saveWorkspace();
     if (touchCloseRow === session.row) showTouchClose();
     paneLayout = previousLayout ?? replacePane(paneLayout, session, null);
