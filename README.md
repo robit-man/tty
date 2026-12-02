@@ -126,7 +126,7 @@ The MCP service acts as the invited guest. It renders the approved screen in mem
 
 ## QR sharing
 
-Open terminal sharing and choose **Show QR** or **Scan QR**. The camera starts only when you choose **Start camera**. Its square preview traces a detected code and accepts either light or dark QR dots.
+Open terminal sharing and choose **Show QR** or **Scan QR**. The camera starts only when you choose **Start camera**. Its square preview traces a detected code and accepts either light or dark QR dots. Tap the flash icon in the preview to turn on the camera light when available.
 
 To send your terminal to someone, have them choose **Show QR** and **Receive a terminal**. Scan their code from your signed-in pane, choose which terminal and permissions to offer, then enter the PIN shown on their screen. They select **Accept terminal** to finish. To invite someone to join your terminal, choose **Invite to my terminal** and give them its PIN separately.
 
