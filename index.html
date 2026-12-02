@@ -67,13 +67,17 @@
   scrollbar-color: #505050 var(--black);
 }
 *, *::before, *::after { box-sizing: border-box; }
+/* Set this on the hit target as well as the page and its scroll containers. */
+* { touch-action: manipulation; }
+@supports not (-webkit-touch-callout: none) {
+  * { touch-action: pan-x pan-y; }
+}
 html, body {
   inline-size: 100%;
   block-size: 100%;
   margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: pan-x pan-y;
 }
 [hidden] { display: none !important; }
 ::selection { background: #4b4b4b; color: #fff; }
@@ -431,7 +435,6 @@ button:not(:disabled):active { transform: scale(.96); }
   overflow-y: hidden;
   padding: 5px 7px;
   border-block-start: 1px solid var(--edge);
-  touch-action: pan-x;
   overscroll-behavior-x: contain;
 }
 #soft-keys button {
@@ -939,7 +942,7 @@ dialog::backdrop { background: transparent; }
 #files-detail-body pre { white-space: pre-wrap; margin: 0; }
 #files-detail-body img { display: block; max-inline-size: 100%; max-block-size: 50dvh; object-fit: contain; }
 .terminal-panel[data-desktop] .terminal-with-padding { visibility: hidden; }
-.terminal-panel[data-desktop] .pane-bar { touch-action: auto; }
+.terminal-panel[data-desktop] .pane-bar { touch-action: inherit; }
 .terminal-panel[data-desktop] .pane-label { touch-action: none; }
 .terminal-panel[data-desktop] .pane-actions { flex: 0 1 auto; min-inline-size: 0; }
 .terminal-panel[data-desktop] .pane-share:not(.pane-desktop, .pane-files) { display: none; }
@@ -951,7 +954,6 @@ dialog::backdrop { background: transparent; }
   min-inline-size: 0;
   overflow-x: auto;
   scrollbar-width: none;
-  touch-action: pan-x;
 }
 .desktop-actions > button {
   flex: none;
@@ -28642,13 +28644,45 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   document.addEventListener('focusout', () => requestAnimationFrame(updateViewport));
   new ResizeObserver(scheduleFit).observe(terminals);
   new ResizeObserver(positionConnectPanel).observe(form);
-  // Safari can dispatch proprietary gestures even when scaling is disabled in the viewport.
-  for (const type of ['gesturestart', 'gesturechange']) {
-    document.addEventListener(type, event => event.preventDefault(), {passive: false});
-  }
-  document.addEventListener('touchstart', event => {
-    if (event.touches.length > 1) event.preventDefault();
-  }, {passive: false});
+  // Cancel browser zoom in capture so pane gestures can still use the same pointers.
+  const zoomListener = {capture:true, passive:false};
+  const cancelZoom = event => { if (event.cancelable) event.preventDefault(); };
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(type, cancelZoom, zoomListener);
+  let tapStart = null, previousTap = null;
+  addEventListener('touchstart', event => {
+    const touch = event.touches[0];
+    if (event.touches.length > 1) cancelZoom(event);
+    // Controls use touch-action so two taps can still activate a control twice.
+    const control = event.target.closest?.('button, a, input, select, textarea, label, [contenteditable]');
+    if (event.touches.length !== 1 || control) {
+      tapStart = previousTap = null;
+      return;
+    }
+    tapStart = {touch, time:event.timeStamp};
+  }, zoomListener);
+  addEventListener('touchmove', event => {
+    if (event.touches.length > 1) cancelZoom(event);
+    const touch = event.touches[0];
+    if (!tapStart || !touch || Math.hypot(touch.clientX - tapStart.touch.clientX, touch.clientY - tapStart.touch.clientY) <= 12) return;
+    tapStart = previousTap = null;
+  }, zoomListener);
+  // Some WebKit versions can still magnify a surface after two taps.
+  addEventListener('touchend', event => {
+    const start = tapStart;
+    tapStart = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch || event.touches.length || touch.identifier !== start.touch.identifier ||
+        event.timeStamp - start.time > 275 || Math.hypot(touch.clientX - start.touch.clientX, touch.clientY - start.touch.clientY) > 12) return;
+    if (previousTap && event.timeStamp - previousTap.time < 325 &&
+        Math.hypot(touch.clientX - previousTap.touch.clientX, touch.clientY - previousTap.touch.clientY) < 24) {
+      cancelZoom(event);
+      previousTap = null;
+    } else previousTap = {touch, time:event.timeStamp};
+  }, zoomListener);
+  addEventListener('touchcancel', () => { tapStart = previousTap = null; }, zoomListener);
+  addEventListener('wheel', event => {
+    if (event.ctrlKey || event.metaKey) cancelZoom(event);
+  }, zoomListener);
   addEventListener('pagehide', () => {
     shareView?.peerRequest?.abort();
     stopPeerSocket();
