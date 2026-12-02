@@ -25249,10 +25249,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     desktopButton.addEventListener('click', () => {
       setActive(session);
       const showingDesktop = desktop.open(session);
-      if (session.quickPane) {
-        session.quickPane.desktop = showingDesktop;
-        saveQuickWorkspace();
-      }
+      rememberDesktopView(session, showingDesktop);
       if (!showingDesktop) {
         updateStatus();
         setActive(session, true);
@@ -25343,7 +25340,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // Panes showing qtty sessions are kept so a later visit can reopen them.
   function saveWorkspace() {
     const panes = sessions.filter(session => !session.guest && !session.quickPane && session.qtty && session.host)
-      .map(({user, host, qtty}) => ({user, host, qtty}));
+      .map(({user, host, qtty, desktopView}) => ({user, host, qtty, desktop:desktopView === true}));
     try {
       if (panes.length) localStorage.setItem(workspaceKey, JSON.stringify(panes));
       else localStorage.removeItem(workspaceKey);
@@ -25491,6 +25488,31 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return first && second ? {axis:node.axis, ratio:node.ratio, first, second} : first || second;
   }
 
+  const desktopViewCheckpoint = pane => 'tty-desktop-view:' + pane.id;
+
+  function rememberDesktopView(session, desktopView) {
+    session.desktopView = desktopView;
+    if (session.quickPane) {
+      const pane = session.quickPane;
+      pane.desktop = desktopView;
+      // Reload can interrupt vault encryption. Keep only the pending view bit in this tab.
+      try { sessionStorage.setItem(desktopViewCheckpoint(pane), String(desktopView)); } catch (_) {}
+      saveQuickWorkspace();
+    } else if (session.qtty) saveWorkspace();
+  }
+
+  function savedDesktopView(pane) {
+    try {
+      const pending = sessionStorage.getItem(desktopViewCheckpoint(pane));
+      if (pending === 'true' || pending === 'false') return pending === 'true';
+    } catch (_) {}
+    return pane.desktop === true;
+  }
+
+  function restoreDesktopView(session) {
+    if (session.desktopView) desktop.show(session);
+  }
+
   async function writeQuickWorkspace(state, data, key = state.key, vault = state.vault, switching = false) {
     function check() {
       if (switching && state !== quickWorkspace) throw new Error('Workspace locked.');
@@ -25504,6 +25526,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     check();
     const raw = JSON.stringify({...vault, count:data.panes.length, iv:toBase64(iv), data:toBase64(sealed)});
     localStorage.setItem(quickStorageKey, raw);
+    try {
+      for (const pane of data.panes) {
+        const checkpoint = desktopViewCheckpoint(pane);
+        if (sessionStorage.getItem(checkpoint) === String(pane.desktop)) sessionStorage.removeItem(checkpoint);
+      }
+    } catch (_) {}
     state.raw = raw;
     state.vault = vault;
     state.key = key;
@@ -25600,7 +25628,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       profile = {id:crypto.randomUUID(), link, user, hostKey, password};
       state.data.profiles.push(profile);
     }
-    session.quickPane = {id:session.quickPane?.id ?? crypto.randomUUID(), profile:profile.id, desktop:desktop.isOpen(session)};
+    session.quickPane = {
+      id:session.quickPane?.id ?? crypto.randomUUID(), profile:profile.id, desktop:session.desktopView === true
+    };
     captureQuickResume(session);
     storeRecents(readRecents().filter(entry => parseLink(entry.link)?.host !== host));
     saveWorkspace();
@@ -25635,7 +25665,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function captureQuickResume(session) {
-    if (session.quickPane && session.resume) {
+    if (session.quickPane && session.resume?.hostKey) {
       const {id, secret} = session.resume;
       session.quickPane.resume = {id, secret};
     }
@@ -25726,7 +25756,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           captureQuickResume(session);
           scheduleQuickSave();
           fitTerminal(session);
-          if (session.quickPane.desktop === true) desktop.show(session);
+          restoreDesktopView(session);
           finish();
         } else finish('The host did not verify the saved SSH login.');
       };
@@ -25776,7 +25806,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           session.qtty = qttyName.test(pane.qtty || '') ? pane.qtty : null;
           changeSessionLabel(session, profile.user, destination.host);
         }
-        session.quickPane = {...pane};
+        session.desktopView = savedDesktopView(pane);
+        session.quickPane = {...pane, desktop:session.desktopView};
         restored.set(pane.id, session);
         if (session.state === 'online' || session.state === 'connecting' || session.state === 'reconnecting') continue;
         if (!reconnect.has(profile)) reconnect.set(profile, []);
@@ -25833,6 +25864,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const session = addSession(pane.user, pane.host, null);
       nextSession++;
       session.qtty = pane.qtty;
+      session.desktopView = pane.desktop === true;
       changeSessionLabel(session, pane.user, pane.host);
       session.term.writeln('qtty session ' + pane.qtty + ' is waiting on ' + pane.host + '.');
       reconnectHint(session);
@@ -25905,6 +25937,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         startResume(session, host, key, message);
         session.liveLogin = parent.liveLogin;
         session.restartProfile = parent.quickPane?.profile || parent.restartProfile;
+        if (quickWorkspace?.data.profiles.some(profile => profile.id === session.restartProfile)) {
+          session.quickPane = {id:crypto.randomUUID(), profile:session.restartProfile};
+          captureQuickResume(session);
+          saveWorkspace();
+        }
         session.stats.started = performance.now();
         session.stats.handshake = session.stats.started - started;
         session.term.reset();
@@ -28055,6 +28092,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           }
           if (!view.saveQuick) rememberRecent(recentLink, user);
         }
+        restoreDesktopView(session);
         updateStatus();
         live('Session ' + session.id + ' connected.');
         fitTerminal();

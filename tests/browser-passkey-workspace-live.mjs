@@ -54,9 +54,9 @@ try {
       window.interruptDesktop = () => {
         window.retainedDesktop = document.querySelector('.desktop-screen');
         blocked = 2;
-        sockets.at(-1).close();
+        sockets.findLast(socket => socket.readyState === WebSocket.OPEN).close();
       };
-      window.interruptTerminal = () => sockets[0].close();
+      window.interruptTerminal = () => sockets.find(socket => socket.readyState === WebSocket.OPEN).close();
     });
   }
   if (process.env.TTY_TEST_RAW_ATTESTATION === '1') {
@@ -241,26 +241,29 @@ try {
       document.querySelector('.desktop-status').textContent.startsWith('TTY Relay') &&
       document.querySelector('.desktop-source-label').textContent === 'Blue application';
   }, null, {timeout:25000});
+  const holdWorkspaceEncryption = () => page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = (algorithm, ...args) => {
+      if (algorithm.additionalData && new TextDecoder().decode(algorithm.additionalData) === 'tty passkey workspace v1') {
+        return new Promise(() => {});
+      }
+      return encrypt(algorithm, ...args);
+    };
+  });
   if (restoreDesktop) {
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
     await page.locator('.desktop-screen').waitFor();
     await page.locator('.desktop-source').click();
     await page.getByRole('button', {name:'Blue application', exact:true}).click();
     await desktopReady();
-    await page.getByRole('button', {name:'Viewport mode: Fit'}).click();
-    await page.getByRole('button', {name:'Desktop input: Control'}).click();
-    await page.evaluate(() => window.interruptDesktop());
-    await page.getByText('Reconnecting desktop…', {exact:true}).waitFor();
-    assert.equal(await page.getByRole('button', {name:/retry|reconnect/i}).count(), 0);
-    assert(await page.locator('.desktop-screen').isVisible());
+    const previousVault = await page.evaluate(key => localStorage.getItem(key), storageKey);
+    await desktopButton.click();
+    await page.waitForFunction(([key, previous]) => localStorage.getItem(key) !== previous, [storageKey, previousVault]);
+    const terminalVault = await page.evaluate(key => localStorage.getItem(key), storageKey);
+    await holdWorkspaceEncryption();
+    await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
     await desktopReady();
-    await page.evaluate(() => window.interruptTerminal());
-    await page.waitForFunction(() => document.querySelector('#announcement').textContent.includes('reconnected'));
-    await desktopReady();
-    assert(await page.evaluate(() => window.retainedDesktop === document.querySelector('.desktop-screen')));
-    assert(await page.getByRole('button', {name:'Viewport mode: Cover'}).isVisible());
-    assert(await page.getByRole('button', {name:'Desktop input: View only'}).isVisible());
-    console.log('PASS desktop and SSH outages restored the selected window and retained the desktop pane and controls');
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), terminalVault);
   }
 
   const stored = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
@@ -323,6 +326,51 @@ try {
       assert.equal(await split.evaluate(el => el.style.getPropertyValue('--first')), ratio);
       assert.equal(await split.locator('.terminal-panel').count(), 2);
     }
+  }
+  if (restoreDesktop) {
+    async function reloadAndUnlock() {
+      await page.reload();
+      await page.locator('#unlock-workspace').click();
+      if (usePassphrase) {
+        const field = page.locator('#unlock-passphrase');
+        await field.fill(passphrase);
+        await field.press('Enter');
+      }
+    }
+    await page.getByRole('button', {name:'Viewport mode: Fit'}).click();
+    await page.getByRole('button', {name:'Desktop input: Control'}).click();
+    await page.evaluate(() => window.interruptDesktop());
+    await page.getByText('Reconnecting desktop…', {exact:true}).waitFor();
+    assert.equal(await page.getByRole('button', {name:/retry|reconnect/i}).count(), 0);
+    assert(await page.locator('.desktop-screen').isVisible());
+    await desktopReady();
+    await page.evaluate(() => window.interruptTerminal());
+    await page.waitForFunction(() => document.querySelector('#announcement').textContent.includes('reconnected'));
+    await desktopReady();
+    assert(await page.evaluate(() => window.retainedDesktop === document.querySelector('.desktop-screen')));
+    assert(await page.getByRole('button', {name:'Viewport mode: Cover'}).isVisible());
+    assert(await page.getByRole('button', {name:'Desktop input: View only'}).isVisible());
+    console.log('PASS desktop and SSH outages restored the selected window and retained the desktop pane and controls');
+
+    await holdWorkspaceEncryption();
+    await desktopButton.click();
+    await reloadAndUnlock();
+    await page.getByRole('button', {name:/Open desktop for terminal pane/}).waitFor();
+    assert.equal(await page.locator('.desktop-surface').count(), 0);
+    console.log('PASS switching back to terminal survived refresh with the vault write paused');
+
+    await page.getByRole('button', {name:/Fork terminal pane/}).click();
+    const panels = page.locator('.terminal-panel');
+    const second = panels.nth(1);
+    await second.getByRole('button', {name:/Open desktop for terminal pane/}).click();
+    await second.locator('.desktop-screen').waitFor();
+    await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).count === 2, storageKey);
+    await reloadAndUnlock();
+    await desktopReady();
+    assert.equal(await panels.count(), 2);
+    assert.equal(await second.locator('.desktop-surface').count(), 1);
+    assert.equal(await panels.first().locator('.desktop-surface').count(), 0);
+    console.log('PASS a forked pane restored its desktop independently of the parent terminal');
   }
   assert.deepEqual(browserErrors, []);
   if (save) console.log('PASS', engine, browser.version(), process.env.TTY_DEVICE || 'desktop',
