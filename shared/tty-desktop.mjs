@@ -319,6 +319,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   const shortcutKeys = new Set();
   let cursor = {x:.5, y:.5};
   const clamp = value => Math.max(0, Math.min(1, value));
+  const coverPan = fraction => clamp((fraction - .25) * 2);
 
   function layout(bounds = viewport.getBoundingClientRect()) {
     const width = bounds.width, height = bounds.height;
@@ -971,9 +972,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     if (!bounds.width || !bounds.height) return false;
     const localX = event.clientX - bounds.left, localY = event.clientY - bounds.top;
     if (cover && zoom === 1) {
-      panX = clamp(localX / bounds.width);
-      // Leave a quarter of the pane at either end for reaching desktop bars.
-      panY = clamp((localY / bounds.height - .25) * 2);
+      // Keep each screen edge flush throughout the corresponding outer quarter.
+      panX = coverPan(localX / bounds.width);
+      panY = coverPan(localY / bounds.height);
     }
     const picture = layout(bounds);
     if (!view.control) return false;

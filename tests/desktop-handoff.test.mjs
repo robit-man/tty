@@ -89,6 +89,16 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     viewport.emit('pointerdown', {clientX:60, clientY:30, button:0, buttons:1});
     assert.equal(screen.style.transform, 'translate(0px, 0px)');
     assert.deepEqual(relay.sent.at(-1), {type:'desktop-pointer', x:.25, y:.125, buttons:1, wheel:0});
+
+    viewport.getBoundingClientRect = () => ({left:0, top:0, width:120, height:240});
+    for (const [clientX, offset, x] of [[15, 0, .0625], [30, 0, .125], [60, -60, .5], [90, -120, .875], [105, -120, .9375]]) {
+      viewport.emit('pointerdown', {clientX, clientY:120, button:0, buttons:1});
+      assert.equal(screen.style.transform, `translate(${offset}px, 0px)`);
+      assert.deepEqual(relay.sent.at(-1), {type:'desktop-pointer', x, y:.5, buttons:1, wheel:0});
+    }
+    delete viewport.getBoundingClientRect;
+    viewport.emit('pointerdown', {clientX:60, clientY:30, button:0, buttons:1});
+
     await new Promise(resolve => setTimeout(resolve, 25));
     const nextRequest = relay.sent.at(-1);
     assert.equal(nextRequest.width, initialRequest.width);
