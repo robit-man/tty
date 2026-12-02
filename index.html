@@ -880,6 +880,20 @@ dialog::backdrop { background: transparent; }
 .qr-camera video, .qr-camera canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
 .qr-camera video { opacity: 0; pointer-events: none; }
 .qr-camera[data-detected] { border-color: #68e4a1; }
+.qr-torch {
+  position: absolute;
+  inset: 7px 7px auto auto;
+  display: grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / .35);
+  border-radius: 50%;
+  background: rgb(0 0 0 / .72);
+  color: #fff;
+}
+.qr-torch[aria-pressed="true"] { background: #ffd76a; color: #19140a; }
 #share-status[data-error="true"] { color: var(--error); }
 #share-approval .modal-button { padding-inline: 4px; }
 #share-stop { color: var(--error); }
@@ -1061,6 +1075,7 @@ dialog::backdrop { background: transparent; }
   <symbol id="icon-folder" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2 4h4l1.5 2H14v6.5H2z" /></symbol>
   <symbol id="icon-monitor" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M1.5 2.5h13v9h-13zM8 11.5V14m-3 0h6" /></symbol>
   <symbol id="icon-file" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M4 2.5h5L12 6v7.5H4zM9 2.5V6h3" /></symbol>
+  <symbol id="icon-flash" viewBox="0 0 16 16"><path stroke-linejoin="round" d="m9 1-6 8h4l-1 6 7-9H9l1-5z" /></symbol>
   <symbol id="icon-pointer" viewBox="0 0 16 18"><path d="M2 1v14l3-3 3 5 3-2-3-5h5z" /></symbol>
 </svg>
 <div id="app">
@@ -1180,6 +1195,9 @@ dialog::backdrop { background: transparent; }
     <div id="connect-camera" class="qr-camera" hidden>
       <video autoplay muted playsinline aria-hidden="true"></video>
       <canvas role="img" aria-label="Relay QR camera preview"></canvas>
+      <button class="qr-torch" type="button" aria-label="Camera flash" title="Camera flash" aria-pressed="false" hidden>
+        <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-flash" /></svg>
+      </button>
     </div>
     <p id="connect-scan-status" role="status" hidden></p>
     <input id="username" class="field" type="text" placeholder="SSH username"
@@ -1396,6 +1414,9 @@ dialog::backdrop { background: transparent; }
       <div id="share-camera" class="qr-camera" hidden>
         <video autoplay muted playsinline aria-hidden="true"></video>
         <canvas role="img" aria-label="Terminal sharing QR camera preview"></canvas>
+        <button class="qr-torch" type="button" aria-label="Camera flash" title="Camera flash" aria-pressed="false" hidden>
+          <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-flash" /></svg>
+        </button>
       </div>
       <form id="share-join">
         <input id="share-link" class="field" type="text" aria-label="Terminal invite link or browser peer key" placeholder="Invite link or browser peer key"
@@ -23632,16 +23653,42 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     cancelAnimationFrame(cameraFrame);
     clearTimeout(cameraResult);
     if (!capture) return;
-    releaseCamera(capture.video);
+    releaseCamera(capture);
     capture.view.hidden = true;
     delete capture.view.dataset.detected;
     capture.button.textContent = capture.label;
     capture.button.setAttribute('aria-pressed', 'false');
   }
 
-  function releaseCamera(video) {
+  function releaseCamera({video, flash}) {
+    flash.hidden = true;
+    flash.disabled = false;
+    flash.onclick = null;
+    flash.setAttribute('aria-pressed', 'false');
     video.srcObject?.getTracks().forEach(track => track.stop());
     video.srcObject = null;
+  }
+
+  function enableCameraFlash(capture, track, flashError) {
+    const supported = track?.getCapabilities?.()?.torch;
+    if (supported !== true && !(Array.isArray(supported) && supported.includes(true) && supported.includes(false))) return;
+    const {flash} = capture;
+    const constraints = track.getConstraints?.() ?? {};
+    const ready = () => camera === capture && track.readyState === 'live';
+    flash.hidden = false;
+    flash.onclick = async () => {
+      if (!ready() || flash.disabled) return;
+      const enabled = flash.getAttribute('aria-pressed') === 'false';
+      flash.disabled = true;
+      try {
+        await track.applyConstraints({...constraints, advanced:[...(constraints.advanced ?? []), {torch:enabled}]});
+        if (ready()) flash.setAttribute('aria-pressed', String(enabled));
+      } catch (_) {
+        if (ready()) flashError();
+      } finally {
+        if (ready()) flash.disabled = false;
+      }
+    };
   }
 
   function drawQRMask(context, size, location) {
@@ -23659,10 +23706,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     context.stroke(outline);
   }
 
-  async function scanQRCode(view, button, {ready, accept, unavailable, complete}) {
+  async function scanQRCode(view, button, {ready, accept, unavailable, complete, flashError}) {
     stopCamera();
     const video = view.querySelector('video'), canvas = view.querySelector('canvas');
-    const capture = camera = {view, video, button, label:button.textContent};
+    const capture = camera = {view, video, button, flash:view.querySelector('.qr-torch'), label:button.textContent};
     const context = canvas.getContext('2d', {alpha:false, willReadFrequently:true});
     button.textContent = 'Stop scan';
     button.setAttribute('aria-pressed', 'true');
@@ -23692,6 +23739,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     } finally {
       clearTimeout(startupTimer);
     }
+    enableCameraFlash(capture, video.srcObject?.getVideoTracks()[0], flashError);
     ready();
     let lastScan = -Infinity;
     let detection = null;
@@ -23717,7 +23765,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         }
         if (detection) drawQRMask(context, size, detection);
         if (accepted && camera === capture) {
-          releaseCamera(video);
+          releaseCamera(capture);
           cameraResult = setTimeout(() => {
             if (camera !== capture) return;
             stopCamera();
@@ -23764,6 +23812,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     showShareStatus('Waiting for camera permission…');
     scanQRCode(shareCamera, $('share-scan'), {
       ready: () => showShareStatus('Center the other device’s terminal QR in the camera.'),
+      flashError: () => showShareStatus('Couldn’t switch the camera flash.', true),
       unavailable: () => showShareStatus('Camera unavailable. You can paste the invite link below.', true),
       accept(value) {
         if (!prefillShareInvite(value, true)) {
@@ -27038,6 +27087,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     showConnectScanStatus('Waiting for camera permission…');
     scanQRCode(connectCamera, connectScan, {
       ready: () => showConnectScanStatus('Center the tray’s Relay QR in the camera.'),
+      flashError: () => showConnectScanStatus('Couldn’t switch the camera flash.'),
       unavailable: () => {
         stopConnectScan();
         reportConnectError('Camera unavailable. You can paste the Relay key instead.');

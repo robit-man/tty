@@ -14,6 +14,8 @@ async function openPage() {
   const context = await browser.newContext(mobile ? devices['iPhone 15'] : {});
   await context.addInitScript(() => {
     window.cameraRequests = 0;
+    window.torchCapability = true;
+    window.torchRequests = [];
     const image = document.createElement('canvas');
     image.width = 800;
     image.height = 480;
@@ -24,8 +26,15 @@ async function openPage() {
       window.cameraRequests++;
       const stream = image.captureStream(30);
       window.cameraTrack = stream.getVideoTracks()[0];
+      window.cameraTrack.getCapabilities = () => ({torch:window.torchCapability});
+      window.cameraTrack.getConstraints = () => ({width:{ideal:960}});
+      window.cameraTrack.applyConstraints = async constraints => { window.torchRequests.push(constraints); };
       return stream;
     }}});
+    window.refreshCameraFrame = () => {
+      window.cameraTrack.requestFrame?.();
+      context.fillRect(0, 0, 800, 480);
+    };
     window.showCameraQR = async (src, invert) => {
       const qr = new Image();
       qr.src = src;
@@ -76,8 +85,18 @@ async function scan(page, src, invert, target = 'share') {
   const start = target === 'share' ? 'Start camera' : 'Scan QR';
   await page.getByRole('button', {name:start, exact:true}).click();
   await view.waitFor();
+  await page.evaluate(() => window.refreshCameraFrame());
   const bounds = await view.boundingBox();
   assert(Math.abs(bounds.width - bounds.height) < 1);
+  const flash = view.getByRole('button', {name:'Camera flash'});
+  await flash.waitFor({timeout:11000});
+  assert.equal(await flash.getAttribute('aria-pressed'), 'false');
+  for (const enabled of [true, false, true]) {
+    await flash.click();
+    await view.getByRole('button', {name:'Camera flash', pressed:enabled}).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.torchRequests.at(-1)),
+      {width:{ideal:960}, advanced:[{torch:enabled}]});
+  }
   await page.evaluate(([src, invert]) => window.showCameraQR(src, invert), [src, invert]);
   const detected = page.locator('#' + target + '-camera[data-detected]');
   await detected.waitFor({timeout:8000});
@@ -87,6 +106,7 @@ async function scan(page, src, invert, target = 'share') {
     return canvas.width === canvas.height && outside < 100;
   }));
   await page.waitForFunction(() => window.cameraTrack.readyState === 'ended');
+  assert.equal(await flash.isVisible(), false);
   await view.waitFor({state:'hidden'});
 }
 
@@ -113,12 +133,15 @@ try {
   await owner.getByRole('button', {name:/Terminal sharing for pane/}).click();
   await owner.getByRole('tab', {name:'Scan QR'}).click();
   assert.equal(await owner.evaluate(() => window.cameraRequests), 0);
+  await owner.evaluate(() => { window.torchCapability = false; });
   await owner.getByRole('button', {name:'Start camera'}).click();
   await owner.locator('#share-camera').waitFor();
+  assert.equal(await owner.locator('#share-camera .qr-torch').isVisible(), false);
   await owner.getByRole('tab', {name:'Show QR'}).click();
   await owner.waitForFunction(() => window.cameraTrack.readyState === 'ended');
   await owner.getByRole('tab', {name:'Scan QR'}).click();
   assert.equal(await owner.evaluate(() => window.cameraRequests), 1);
+  await owner.evaluate(() => { window.torchCapability = [false, true]; });
   await scan(owner, receive.src, true);
   assert.equal(await owner.locator('#share-mode').inputValue(), 'give');
   assert.equal(await owner.getByRole('button', {name:'Verify PIN and offer terminal'}).isDisabled(), true);
@@ -159,7 +182,7 @@ try {
   await scan(connect, relayQR, true, 'connect');
   assert.equal(await connect.locator('#endpoint').inputValue(), key);
   assert.equal(await connect.locator('#connect-dialog').isVisible(), true);
-  console.log('PASS square camera previews and corner masks work for both QR polarities, and tray QR only fills the Relay field.');
+  console.log('PASS both QR camera previews toggle the torch and release the stream after detection.');
 } finally {
   await browser.close();
 }
