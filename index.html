@@ -271,12 +271,12 @@ button:not(:disabled):active { transform: scale(.96); }
 }
 .pane-split { display: grid; }
 .pane-split[data-axis="row"] {
-  grid-template-columns: minmax(0, var(--first)) var(--divider-size) minmax(0, var(--second));
+  grid-template-columns: var(--pane-tracks);
   grid-template-rows: minmax(0, 1fr);
 }
 .pane-split[data-axis="column"] {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, var(--first)) var(--divider-size) minmax(0, var(--second));
+  grid-template-rows: var(--pane-tracks);
 }
 .terminal-panel {
   display: flex;
@@ -23091,6 +23091,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const softKeys = $('soft-keys');
   const sidebarToggle = $('toggle-sessions');
   const fontMenu = $('pane-font-menu');
+  const openFontMenuKey = 'tty-open-font-menu';
   const smallerFont = $('pane-font-smaller');
   const largerFont = $('pane-font-larger');
   const statusButton = $('session-status');
@@ -23115,6 +23116,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const mobile = matchMedia('(any-pointer: coarse)');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const encoder = new TextEncoder();
+  const defaultFontSize = 13;
   const minFontSize = 8;
   const maxFontSize = 32;
   const dividerSize = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--divider-size'));
@@ -24766,6 +24768,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     fontSession = null;
     trigger.setAttribute('aria-expanded', 'false');
     fontMenu.hidden = true;
+    try { sessionStorage.removeItem(openFontMenuKey); } catch (_) {}
     if (restoreFocus) trigger.focus({preventScroll: true});
   }
 
@@ -24783,18 +24786,44 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     closeFontMenu();
     setActive(session);
+    showFontMenu(session, true);
+  }
+
+  function fontMenuIdentity(session) {
+    return session.quickPane?.id || (session.qtty ? JSON.stringify([session.host, session.user, session.qtty]) : null);
+  }
+
+  function showFontMenu(session, focus = false) {
     fontSession = session;
     session.paneLabel.setAttribute('aria-expanded', 'true');
     updateFontMenu();
     fontMenu.hidden = false;
     positionFontMenu();
-    (smallerFont.disabled ? largerFont : smallerFont).focus({preventScroll: true});
+    const identity = fontMenuIdentity(session);
+    if (identity) {
+      try { sessionStorage.setItem(openFontMenuKey, identity); } catch (_) {}
+    }
+    if (focus) (smallerFont.disabled ? largerFont : smallerFont).focus({preventScroll:true});
+  }
+
+  function restoreOpenFontMenu() {
+    if (fontSession) return;
+    let identity;
+    try {
+      identity = sessionStorage.getItem(openFontMenuKey);
+    } catch (_) {}
+    if (!identity) return;
+    const session = [...visiblePanes.keys()].find(pane => fontMenuIdentity(pane) === identity);
+    if (!session) return;
+    setActive(session);
+    showFontMenu(session);
   }
 
   function changeFontSize(delta) {
     if (!fontSession) return;
     const options = fontSession.term.options;
     options.fontSize = Math.min(maxFontSize, Math.max(minFontSize, options.fontSize + delta));
+    rememberPanePreference(fontSession, 'fontSize', options.fontSize);
     const button = document.activeElement;
     updateFontMenu();
     if (button === smallerFont && smallerFont.disabled) largerFont.focus({preventScroll: true});
@@ -24811,42 +24840,77 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function isSplit(node) { return Boolean(node?.axis); }
 
   function firstPane(node) {
-    return isSplit(node) ? firstPane(node.first) : node;
+    return isSplit(node) ? firstPane(node.items[0].node) : node;
+  }
+
+  function paneGroup(axis, items) {
+    const siblings = [];
+    for (const {node, weight} of items) {
+      if (!node) continue;
+      if (node.axis === axis) {
+        for (const item of node.items) siblings.push({node:item.node, weight:item.weight * weight});
+      } else siblings.push({node, weight});
+    }
+    if (siblings.length < 2) return siblings[0]?.node ?? null;
+    const total = siblings.reduce((sum, item) => sum + item.weight, 0);
+    for (const item of siblings) item.weight /= total;
+    return {axis, items:siblings};
   }
 
   function replacePane(node, session, replacement) {
     if (!isSplit(node)) return node === session ? replacement : node;
-    const first = replacePane(node.first, session, replacement);
-    const second = replacePane(node.second, session, replacement);
-    if (!first || !second) return first || second;
-    return {...node, first, second};
+    return paneGroup(node.axis, node.items.map(item => ({...item, node:replacePane(item.node, session, replacement)})));
   }
 
-  function makeDivider(split, element) {
+  function insertPane(node, target, session, axis, before) {
+    if (!node) return session;
+    if (node === target) {
+      const pair = before ? [session, target] : [target, session];
+      return paneGroup(axis, pair.map(node => ({node, weight:.5})));
+    }
+    if (!isSplit(node)) return node;
+    const index = node.items.findIndex(item => item.node === target);
+    if (node.axis === axis && index >= 0) {
+      // A new sibling takes the average share, preserving existing relative widths.
+      const items = [...node.items];
+      items.splice(before ? index : index + 1, 0, {node:session, weight:1 / items.length});
+      return paneGroup(axis, items);
+    }
+    return paneGroup(node.axis, node.items.map(item => ({...item, node:insertPane(item.node, target, session, axis, before)})));
+  }
+
+  function setPaneTracks(group, element) {
+    element.style.setProperty('--pane-tracks', group.items.map(({weight}) => `minmax(0, ${weight}fr)`)
+      .join(' var(--divider-size) '));
+    for (let index = 0; index < group.items.length - 1; index++) {
+      const first = group.items[index].weight, second = group.items[index + 1].weight;
+      element.children[index * 2 + 1].setAttribute('aria-valuenow', String(Math.round(first / (first + second) * 100)));
+    }
+  }
+
+  function makeDivider(group, element, index) {
     const divider = document.createElement('div');
-    const row = split.axis === 'row';
+    const row = group.axis === 'row';
+    const first = group.items[index], second = group.items[index + 1];
     divider.className = 'pane-divider';
     divider.tabIndex = 0;
     divider.setAttribute('role', 'separator');
     divider.setAttribute('aria-label', 'Resize terminal panes');
     divider.setAttribute('aria-orientation', row ? 'vertical' : 'horizontal');
 
-    function setRatio(value) {
-      const span = row ? element.clientWidth : element.clientHeight;
-      const minimum = Math.min(.35, 82 / Math.max(1, span - dividerSize));
-      split.ratio = Math.max(minimum, Math.min(1 - minimum, value));
-      element.style.setProperty('--first', split.ratio + 'fr');
-      element.style.setProperty('--second', (1 - split.ratio) + 'fr');
-      divider.setAttribute('aria-valuemin', String(Math.round(minimum * 100)));
-      divider.setAttribute('aria-valuemax', String(Math.round((1 - minimum) * 100)));
-      divider.setAttribute('aria-valuenow', String(Math.round(split.ratio * 100)));
+    const availableSpan = span => Math.max(1, span - dividerSize * (group.items.length - 1));
+    function setWeight(value, span) {
+      const pairWeight = first.weight + second.weight;
+      const minimum = Math.min(pairWeight * .35, 82 / availableSpan(span));
+      first.weight = Math.max(minimum, Math.min(pairWeight - minimum, value));
+      second.weight = pairWeight - first.weight;
+      setPaneTracks(group, element);
+      divider.setAttribute('aria-valuemin', String(Math.round(minimum / pairWeight * 100)));
+      divider.setAttribute('aria-valuemax', String(Math.round((1 - minimum / pairWeight) * 100)));
       scheduleFit();
       scheduleQuickSave();
     }
 
-    element.style.setProperty('--first', split.ratio + 'fr');
-    element.style.setProperty('--second', (1 - split.ratio) + 'fr');
-    divider.setAttribute('aria-valuenow', String(Math.round(split.ratio * 100)));
     divider.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary) return;
       event.preventDefault();
@@ -24858,7 +24922,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const bounds = element.getBoundingClientRect();
       const coordinate = row ? event.clientX - bounds.left : event.clientY - bounds.top;
       const span = row ? bounds.width : bounds.height;
-      setRatio((coordinate - dividerSize / 2) / Math.max(1, span - dividerSize));
+      const preceding = group.items.slice(0, index).reduce((sum, item) => sum + item.weight, 0);
+      setWeight((coordinate - (index + .5) * dividerSize) / availableSpan(span) - preceding, span);
     });
     divider.addEventListener('lostpointercapture', () => { delete divider.dataset.resizing; });
     divider.addEventListener('keydown', event => {
@@ -24866,7 +24931,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const positive = row ? 'ArrowRight' : 'ArrowDown';
       if (![negative, positive].includes(event.key)) return;
       event.preventDefault();
-      setRatio(split.ratio + (event.key === negative ? -1 : 1) * (event.shiftKey ? .12 : .04));
+      const step = (first.weight + second.weight) * (event.shiftKey ? .12 : .04);
+      setWeight(first.weight + (event.key === negative ? -step : step), row ? element.clientWidth : element.clientHeight);
     });
     return divider;
   }
@@ -24883,7 +24949,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const element = document.createElement('div');
       element.className = 'pane-split';
       element.dataset.axis = node.axis;
-      element.append(build(node.first, node.axis), makeDivider(node, element), build(node.second, node.axis));
+      for (const [index, item] of node.items.entries()) {
+        if (index) element.append(makeDivider(node, element, index - 1));
+        element.append(build(item.node, node.axis));
+      }
+      setPaneTracks(node, element);
       return element;
     }
     paneArea.replaceChildren(...(paneLayout ? [build(paneLayout)] : []));
@@ -24928,46 +24998,43 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function dockSession(session, target, axis, insertFirst, focus = true) {
     if (session === target) return;
     paneLayout = replacePane(paneLayout, session, null);
-    const split = {axis, ratio: .5,
-      first: insertFirst ? session : target, second: insertFirst ? target : session};
-    paneLayout = replacePane(paneLayout, target, split);
+    paneLayout = insertPane(paneLayout, target, session, axis, insertFirst);
     renderPanes();
     setActive(session, focus);
   }
 
-  function dockRegions(source) {
-    const layout = visiblePanes.has(source) ? replacePane(paneLayout, source, null) : paneLayout;
+  function paneRegions(layout) {
     const regions = [];
-    function visit(node, left, top, width, height, parentAxis = null) {
+    function visit(node, left, top, width, height) {
       if (!isSplit(node)) {
-        regions.push({target: node, parentAxis, left, top, width, height});
+        regions.push({target:node, left, top, width, height});
         return;
       }
       const row = node.axis === 'row';
-      const span = Math.max(0, (row ? width : height) - dividerSize);
-      const first = span * node.ratio;
-      const second = span - first;
-      visit(node.first, left, top, row ? first : width, row ? height : first, node.axis);
-      visit(node.second, left + (row ? first + dividerSize : 0), top + (row ? 0 : first + dividerSize),
-        row ? second : width, row ? height : second, node.axis);
+      const span = Math.max(0, (row ? width : height) - dividerSize * (node.items.length - 1));
+      let offset = 0;
+      for (const item of node.items) {
+        const size = span * item.weight;
+        visit(item.node, left + (row ? offset : 0), top + (row ? 0 : offset), row ? size : width, row ? height : size);
+        offset += size + dividerSize;
+      }
     }
     const base = terminals.getBoundingClientRect();
-    if (layout) visit(layout, base.left, base.top, base.width, base.height);
-    else if (!source) visit(null, base.left, base.top, base.width, base.height);
+    visit(layout, base.left, base.top, base.width, base.height);
     return regions;
   }
 
   function dockPosition(session, x, y) {
-    const regions = dockRegions(session);
-    for (const rect of regions) {
+    const layout = visiblePanes.has(session) ? replacePane(paneLayout, session, null) : paneLayout;
+    if (!layout && session) return null;
+    for (const rect of paneRegions(layout)) {
       if (!rect.width || !rect.height || x < rect.left || x > rect.left + rect.width
           || y < rect.top || y > rect.top + rect.height) continue;
-      if (!rect.target) return {target: null, axis: null, first: true, regions};
+      if (!rect.target) return {target:null, axis:null, first:true, layout};
       const across = (x - rect.left) / rect.width;
       const down = (y - rect.top) / rect.height;
-      const axis = rect.parentAxis ? (rect.parentAxis === 'row' ? 'column' : 'row')
-        : (Math.abs(across - .5) >= Math.abs(down - .5) ? 'row' : 'column');
-      return {target: rect.target, axis, first: (axis === 'row' ? across : down) < .5, regions};
+      const axis = Math.abs(across - .5) >= Math.abs(down - .5) ? 'row' : 'column';
+      return {target:rect.target, axis, first:(axis === 'row' ? across : down) < .5, layout};
     }
     return null;
   }
@@ -24977,23 +25044,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     dockTargets.replaceChildren();
     if (!position) return;
     const base = terminals.getBoundingClientRect();
-    for (const rect of position.regions) {
-      const axis = rect.parentAxis ? (rect.parentAxis === 'row' ? 'column' : 'row') : position.axis;
-      const row = axis === 'row';
-      const width = row ? rect.width / 2 : rect.width;
-      const height = axis === 'column' ? rect.height / 2 : rect.height;
-      for (const first of axis ? [true, false] : [true]) {
-        const zone = document.createElement('div');
-        zone.className = 'dock-target';
-        zone.dataset.highlight = String(rect.target === position.target && first === position.first);
-        const x = rect.left - base.left + (!first && row ? width : 0);
-        const y = rect.top - base.top + (!first && !row ? height : 0);
-        Object.assign(zone.style, {
-          left: x + 3 + 'px', top: y + 3 + 'px', width: Math.max(0, width - 6) + 'px',
-          height: Math.max(0, height - 6) + 'px'
-        });
-        dockTargets.append(zone);
-      }
+    const preview = {};
+    const layout = insertPane(position.layout, position.target, preview, position.axis, position.first);
+    for (const rect of paneRegions(layout)) {
+      const zone = document.createElement('div');
+      zone.className = 'dock-target';
+      zone.dataset.highlight = String(rect.target === preview);
+      Object.assign(zone.style, {
+        left:rect.left - base.left + 3 + 'px', top:rect.top - base.top + 3 + 'px',
+        width:Math.max(0, rect.width - 6) + 'px', height:Math.max(0, rect.height - 6) + 'px'
+      });
+      dockTargets.append(zone);
     }
   }
 
@@ -25219,7 +25280,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       cursorStyle: 'block',
       scrollback: 6000,
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace',
-      fontSize: 13,
+      fontSize: defaultFontSize,
       lineHeight: 1.2,
       minimumContrastRatio: 4.5,
       // Option-drag on macOS, like Shift-drag elsewhere, selects text even when a program tracks the mouse.
@@ -25281,7 +25342,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     desktopButton.addEventListener('click', () => {
       setActive(session);
       const showingDesktop = desktop.open(session);
-      rememberDesktopView(session, showingDesktop);
+      session.desktopView = showingDesktop;
+      rememberPanePreference(session, 'desktop', showingDesktop);
       if (!showingDesktop) {
         updateStatus();
         setActive(session, true);
@@ -25382,7 +25444,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // Panes showing qtty sessions are kept so a later visit can reopen them.
   function saveWorkspace() {
     const panes = sessions.filter(session => !session.guest && !session.quickPane && session.qtty && session.host)
-      .map(({user, host, qtty, desktopView}) => ({user, host, qtty, desktop:desktopView === true}));
+      .map(({user, host, qtty, desktopView, term}) => ({user, host, qtty, desktop:desktopView === true, fontSize:term.options.fontSize}));
     try {
       if (panes.length) localStorage.setItem(workspaceKey, JSON.stringify(panes));
       else localStorage.removeItem(workspaceKey);
@@ -25526,29 +25588,32 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function quickLayout(node) {
     if (!isSplit(node)) return node?.quickPane?.id ?? null;
-    const first = quickLayout(node.first), second = quickLayout(node.second);
-    return first && second ? {axis:node.axis, ratio:node.ratio, first, second} : first || second;
+    return paneGroup(node.axis, node.items.map(item => ({...item, node:quickLayout(item.node)})));
   }
 
-  const desktopViewCheckpoint = pane => 'tty-desktop-view:' + pane.id;
+  const panePreferenceKeys = {desktop:'tty-desktop-view:', fontSize:'tty-pane-font:'};
+  const panePreferenceCheckpoint = (pane, field) => panePreferenceKeys[field] + pane.id;
 
-  function rememberDesktopView(session, desktopView) {
-    session.desktopView = desktopView;
+  function rememberPanePreference(session, field, value) {
     if (session.quickPane) {
       const pane = session.quickPane;
-      pane.desktop = desktopView;
-      // Reload can interrupt vault encryption. Keep only the pending view bit in this tab.
-      try { sessionStorage.setItem(desktopViewCheckpoint(pane), String(desktopView)); } catch (_) {}
+      pane[field] = value;
+      // Reload can interrupt vault encryption. Keep pending display preferences in this tab.
+      try { sessionStorage.setItem(panePreferenceCheckpoint(pane, field), String(value)); } catch (_) {}
       saveQuickWorkspace();
     } else if (session.qtty) saveWorkspace();
   }
 
-  function savedDesktopView(pane) {
+  function savedPanePreference(pane, field) {
     try {
-      const pending = sessionStorage.getItem(desktopViewCheckpoint(pane));
-      if (pending === 'true' || pending === 'false') return pending === 'true';
+      return sessionStorage.getItem(panePreferenceCheckpoint(pane, field)) ?? pane[field];
     } catch (_) {}
-    return pane.desktop === true;
+    return pane[field];
+  }
+
+  function restoreFontSize(session, value) {
+    const size = Number(value);
+    if (Number.isInteger(size) && size >= minFontSize && size <= maxFontSize) session.term.options.fontSize = size;
   }
 
   function restoreDesktopView(session) {
@@ -25570,8 +25635,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     localStorage.setItem(quickStorageKey, raw);
     try {
       for (const pane of data.panes) {
-        const checkpoint = desktopViewCheckpoint(pane);
-        if (sessionStorage.getItem(checkpoint) === String(pane.desktop)) sessionStorage.removeItem(checkpoint);
+        for (const field of Object.keys(panePreferenceKeys)) {
+          const checkpoint = panePreferenceCheckpoint(pane, field);
+          if (sessionStorage.getItem(checkpoint) === String(pane[field])) sessionStorage.removeItem(checkpoint);
+        }
       }
     } catch (_) {}
     state.raw = raw;
@@ -25611,7 +25678,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const state = quickWorkspace;
     if (!state) return;
     const open = sessions.filter(session => session.quickPane).map(session => ({
-      ...session.quickPane, qtty:session.qtty ?? null
+      ...session.quickPane, qtty:session.qtty ?? null, fontSize:session.term.options.fontSize
     }));
     const waiting = state.loaded ? [] : state.data.panes.filter(pane => !open.some(item => item.id === pane.id));
     const panes = [...waiting, ...open];
@@ -25719,10 +25786,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       used.add(node);
       return panes.get(node) ?? null;
     }
-    if (depth >= 64 || !['row', 'column'].includes(node?.axis) || !Number.isFinite(node.ratio)) return null;
-    const first = decodeQuickLayout(node.first, panes, used, depth + 1);
-    const second = decodeQuickLayout(node.second, panes, used, depth + 1);
-    return first && second ? {...node, ratio:Math.max(.05, Math.min(.95, node.ratio)), first, second} : first || second;
+    if (depth >= 64 || !['row', 'column'].includes(node?.axis)) return null;
+    let items = node.items;
+    if (!Array.isArray(items)) {
+      if (!Number.isFinite(node.ratio)) return null;
+      const ratio = Math.max(.05, Math.min(.95, node.ratio));
+      items = [{node:node.first, weight:ratio}, {node:node.second, weight:1 - ratio}];
+    }
+    return paneGroup(node.axis, items.filter(item => Number.isFinite(item?.weight) && item.weight > 0 && item.weight <= 1)
+      .map(({node, weight}) => ({node:decodeQuickLayout(node, panes, used, depth + 1), weight})));
   }
 
   function connectQuickPane(session, profile, savedResume) {
@@ -25848,7 +25920,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           session.qtty = qttyName.test(pane.qtty || '') ? pane.qtty : null;
           changeSessionLabel(session, profile.user, destination.host);
         }
-        session.desktopView = savedDesktopView(pane);
+        const desktopView = savedPanePreference(pane, 'desktop');
+        session.desktopView = desktopView === true || desktopView === 'true';
+        restoreFontSize(session, savedPanePreference(pane, 'fontSize'));
         session.quickPane = {...pane, desktop:session.desktopView};
         restored.set(pane.id, session);
         if (session.state === 'online' || session.state === 'connecting' || session.state === 'reconnecting') continue;
@@ -25881,6 +25955,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           if (!result.success) return;
         }
       }));
+      restoreOpenFontMenu();
     } catch (problem) {
       const message = quickKeyError(problem);
       if (connectDialog.open) reportConnectError(message);
@@ -25907,6 +25982,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       nextSession++;
       session.qtty = pane.qtty;
       session.desktopView = pane.desktop === true;
+      restoreFontSize(session, pane.fontSize);
       changeSessionLabel(session, pane.user, pane.host);
       session.term.writeln('qtty session ' + pane.qtty + ' is waiting on ' + pane.host + '.');
       reconnectHint(session);
@@ -28199,7 +28275,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         updateStatus();
         live('Session ' + session.id + ' connected.');
         fitTerminal();
-        dismissConnect(true);
+        void dismissConnect(true).then(restoreOpenFontMenu);
       } else if (message?.type === 'error' && session.state === 'connecting') {
         failed(typeof message.message === 'string' ? message.message.slice(0, 200) : 'The gateway rejected the connection.');
       } else {

@@ -228,9 +228,8 @@ try {
   if (save && hosts.length === 2) {
     const separator = page.getByRole('separator', {name:'Resize terminal panes'});
     await separator.press('ArrowRight');
-    const split = page.locator('.pane-split').first();
-    ratio = await split.evaluate(el => el.style.getPropertyValue('--first'));
-    assert.notEqual(ratio, '0.5fr');
+    ratio = await separator.getAttribute('aria-valuenow');
+    assert.equal(ratio, '54');
     await page.waitForTimeout(250);
   }
 
@@ -323,7 +322,7 @@ try {
     }
     if (ratio) {
       const split = page.locator('.pane-split').first();
-      assert.equal(await split.evaluate(el => el.style.getPropertyValue('--first')), ratio);
+      assert.equal(await split.getByRole('separator').getAttribute('aria-valuenow'), ratio);
       assert.equal(await split.locator('.terminal-panel').count(), 2);
     }
   }
