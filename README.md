@@ -1,6 +1,6 @@
 # TTY
 
-TTY is a browser SSH terminal for [Cloudflare Quick Tunnel Tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray). Open the [hosted TTY](https://robit-man.github.io/tty/) and select the download icon to install the tray on your host computer.
+TTY is a browser SSH terminal for [Quick Tunnel](https://github.com/robit-man/quick-tunnel). Open the [hosted TTY](https://robit-man.github.io/tty/) and select the download icon to install the tray on your host computer.
 
 Start **Browser Terminal** in tray version 2.0 or later, then copy its full link and paste it into TTY. The versioned link contains a secret after `#tty=v2.`. Treat it like a password and share it through a trusted channel. If you upgrade from an older tray, cycle the tunnel and copy a new link.
 
@@ -16,7 +16,7 @@ The terminal reconnects to the same PTY after a browser network interruption. Pr
 
 Starting with tray v2.9.8, automatic updates run with terminals connected. A verified SSH password login can reconnect after the broker restarts and reopen the same running qtty session. A password entered without saving is held only in memory for the open pane. A legacy terminal login may ask you to sign in again.
 
-On Linux hosts with tray v2.9.5 or newer, the session picker also lists tmux and GNU Screen sessions started on the host under your SSH account. Open a new connection or press **Ctrl+]** from a qtty session to reach the picker. You can also connect directly from a Linux terminal with `wssh USER`. [Native terminal client](https://github.com/robit-man/cloudflared-quick-tunnel-tray#connect-from-a-linux-terminal)
+On Linux hosts with tray v2.9.5 or newer, the session picker also lists tmux and GNU Screen sessions started on the host under your SSH account. Open a new connection or press **Ctrl+]** from a qtty session to reach the picker. You can also connect directly from a Linux terminal with `wssh USER`. [Native qtty and wssh clients](https://github.com/robit-man/quick-tunnel#connect-from-a-linux-terminal)
 
 ### Saved workspaces
 
@@ -40,7 +40,7 @@ The same `index.html` is served on any HTTPS host. Passkeys and workspace passph
 
 To enable it on a Worker deployment, configure a Cloudflare Access self-hosted application that protects only `/v1/workspace-sso/*` on the TTY hostname. Use an identity-based policy for the intended accounts. Put the team URL in `TTY_WORKSPACE_ACCESS_ISSUER` and the application's audience tag in `TTY_WORKSPACE_ACCESS_AUD`. Set the Worker secret `TTY_WORKSPACE_SSO_KEY` to a cryptographically random 32-byte key encoded as unpadded base64url. On a custom mirror set `TTY_WORKSPACE_ORIGIN` to its exact HTTPS origin. The public probe at `/v1/workspace-sso-enabled` remains outside the protected paths. Keep the secret in Worker settings and out of HTML or repository files.
 
-Relay mode is included in tray v2.1.0 and later. **Copy Relay key** requires v2.2.0 or later. [Download the tray](https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest) for Linux, macOS, or Windows.
+Relay mode is included in tray v2.1.0 and later. **Copy Relay key** requires v2.2.0 or later. [Download the tray](https://github.com/robit-man/quick-tunnel/releases/latest) for Linux, macOS, or Windows.
 
 The tray uses the rendezvous relay at `tty-relay.pointblankllc.com` for persistent machine links. The browser connects through `tty.pointblankllc.com`, which forwards to the same relay. Both peers connect outbound over HTTPS WebSocket on port 443. TTY uses the tray’s existing end-to-end Noise encryption and leaves SSH login to the host. The relay has a routing credential and carries encrypted frames. The link fragment contains a separate Noise secret. Sharing with trusted people grants them access to the SSH login prompt.
 
@@ -96,7 +96,7 @@ Sign in to SSH in TTY and use the monitor icon to switch that pane between the t
 
 The browser pointer stays visible over the desktop and moves at local speed while remote input travels to the host.
 
-Tray v2.9.0 offers individual displays on X11 and GNOME Wayland. X11 also offers individual windows and the full desktop. RDP and VNC show the session provided by the host, including an enrolled RemoteApp on supported RDP servers. [Host setup](https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop)
+Tray v2.9.0 offers individual displays on X11 and GNOME Wayland. X11 also offers individual windows and the full desktop. RDP and VNC show the session provided by the host, including an enrolled RemoteApp on supported RDP servers. [Host setup](https://github.com/robit-man/quick-tunnel#remote-desktop)
 
 TTY remembers the selected display or window when Desktop reopens or reconnects. Tray v2.10.0 adds speaker and microphone controls on native Linux and compatible RDP servers. Microphone sharing starts from the microphone button. On Linux, select **TTY Microphone** as the input in the remote app.
 

@@ -1094,7 +1094,7 @@ dialog::backdrop { background: transparent; }
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
     </button>
     <button id="install-tray" class="icon-button" type="button" aria-haspopup="dialog"
-        aria-controls="install-dialog" aria-label="Install Cloudflare Quick Tunnel Tray" title="Install Cloudflare Quick Tunnel Tray">
+        aria-controls="install-dialog" aria-label="Install Quick Tunnel" title="Install Quick Tunnel">
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-download" /></svg>
     </button>
     <button id="session-status" class="icon-button" type="button" aria-label="Disconnected. Open connection statistics"
@@ -1229,7 +1229,7 @@ dialog::backdrop { background: transparent; }
     </button>
     <button id="join-from-connect" class="modal-button" type="button">Join share</button>
     <button id="install-from-connect" class="icon-button" type="button" aria-haspopup="dialog"
-        aria-controls="install-dialog" aria-label="Install Cloudflare Quick Tunnel Tray" title="Install Cloudflare Quick Tunnel Tray">
+        aria-controls="install-dialog" aria-label="Install Quick Tunnel" title="Install Quick Tunnel">
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-download" /></svg>
     </button>
   </form>
@@ -1284,7 +1284,7 @@ dialog::backdrop { background: transparent; }
     <textarea class="desktop-typing" aria-label="Remote desktop typing" tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
     <div class="desktop-notice">
       <p class="desktop-status" role="status"></p>
-      <a class="desktop-setup" href="https://github.com/robit-man/cloudflared-quick-tunnel-tray#remote-desktop" target="_blank" rel="noopener" hidden>Desktop provider help</a>
+      <a class="desktop-setup" href="https://github.com/robit-man/quick-tunnel#remote-desktop" target="_blank" rel="noopener" hidden>Desktop provider help</a>
     </div>
   </div>
 </template>
@@ -1326,22 +1326,22 @@ dialog::backdrop { background: transparent; }
 </dialog>
 <dialog id="install-dialog" aria-labelledby="install-heading" aria-describedby="install-detail">
   <section class="modal-panel" tabindex="-1" autofocus>
-    <h1 id="install-heading">Install Cloudflare Quick Tunnel Tray</h1>
-    <p id="install-detail">Install the tray on the computer you want to connect to.</p>
+    <h1 id="install-heading">Install Quick Tunnel</h1>
+    <p id="install-detail">Install Quick Tunnel on the computer you want to connect to.</p>
     <section class="install-platform" aria-labelledby="install-macos">
       <h2 id="install-macos">macOS</h2>
-      <a class="install-download" href="https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest/download/quick-tunnel-tray-macos-arm64.dmg" download><span>macOS · Apple silicon</span><span>.dmg</span></a>
-      <a class="install-download" href="https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest/download/quick-tunnel-tray-macos-amd64.dmg" download><span>macOS · Intel</span><span>.dmg</span></a>
+      <a class="install-download" href="https://github.com/robit-man/quick-tunnel/releases/latest/download/quick-tunnel-macos-arm64.pkg" download><span>macOS · Apple silicon</span><span>.pkg</span></a>
+      <a class="install-download" href="https://github.com/robit-man/quick-tunnel/releases/latest/download/quick-tunnel-macos-amd64.pkg" download><span>macOS · Intel</span><span>.pkg</span></a>
     </section>
     <section class="install-platform" aria-labelledby="install-windows">
       <h2 id="install-windows">Windows</h2>
-      <a class="install-download" href="https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest/download/quick-tunnel-tray-windows-amd64.exe" download><span>Windows · x64</span><span>.exe</span></a>
+      <a class="install-download" href="https://github.com/robit-man/quick-tunnel/releases/latest/download/quick-tunnel-windows-amd64.exe" download><span>Windows · x64</span><span>.exe</span></a>
       <p>Browser Terminal uses SSH inside WSL 2.</p>
     </section>
     <section class="install-platform" aria-labelledby="install-linux">
       <h2 id="install-linux">Debian / Ubuntu</h2>
-      <a class="install-download" href="https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest/download/quick-tunnel-tray-linux-amd64.deb" download><span>Debian / Ubuntu · x64</span><span>.deb</span></a>
-      <a class="install-download" href="https://github.com/robit-man/cloudflared-quick-tunnel-tray/releases/latest/download/quick-tunnel-tray-linux-arm64.deb" download><span>Debian / Ubuntu · ARM64</span><span>.deb</span></a>
+      <a class="install-download" href="https://github.com/robit-man/quick-tunnel/releases/latest/download/quick-tunnel-linux-amd64.deb" download><span>Debian / Ubuntu · x64</span><span>.deb</span></a>
+      <a class="install-download" href="https://github.com/robit-man/quick-tunnel/releases/latest/download/quick-tunnel-linux-arm64.deb" download><span>Debian / Ubuntu · ARM64</span><span>.deb</span></a>
     </section>
     <button id="install-close" class="modal-button" type="button">Close</button>
   </section>

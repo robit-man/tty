@@ -2,7 +2,7 @@
 set -euo pipefail
 
 site=$1
-repo=robit-man/cloudflared-quick-tunnel-tray
+repo=robit-man/quick-tunnel
 node scripts/embed-share.mjs --check
 mkdir -p "$site/downloads"
 cp index.html "$site/index.html"
@@ -10,8 +10,10 @@ cp index.html "$site/index.html"
 # Resolve Latest once so every package and checksum comes from the same release.
 tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
 gh release download "$tag" --repo "$repo" --dir "$site/downloads" --clobber \
-    --pattern 'quick-tunnel-tray-*' --pattern SHA256SUMS
-(cd "$site/downloads" && sha256sum --strict -c SHA256SUMS)
+    --pattern 'quick-tunnel-linux-*.deb' --pattern 'quick-tunnel-macos-*.pkg' \
+    --pattern 'quick-tunnel-windows-*.exe' --pattern SHA256SUMS
+(cd "$site/downloads" &&
+    sed -nE '/  quick-tunnel-(linux-.*\.deb|macos-.*\.pkg|windows-.*\.exe)$/p' SHA256SUMS | sha256sum --strict -c -)
 
 python3 - "$site" "$repo" <<'PY'
 import re
@@ -22,7 +24,7 @@ site = Path(sys.argv[1])
 page = site / "index.html"
 prefix = f"https://github.com/{sys.argv[2]}/releases/latest/download/"
 html = page.read_text(encoding="utf-8")
-assets = set(re.findall(re.escape(prefix) + r'(quick-tunnel-tray-[a-z0-9.-]+)"', html))
+assets = set(re.findall(re.escape(prefix) + r'(quick-tunnel-[a-z0-9.-]+)"', html))
 checksums = (site / "downloads/SHA256SUMS").read_text(encoding="utf-8").splitlines()
 verified = {line[66:] for line in checksums}
 if len(assets) != 5 or not assets <= verified:
