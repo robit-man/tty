@@ -867,14 +867,19 @@ dialog::backdrop { background: transparent; }
   font: 600 10px/1.35 system-ui, sans-serif;
   white-space: nowrap;
 }
-#share-camera, #connect-camera {
-  inline-size: 100%;
-  block-size: clamp(100px, 24dvh, 188px);
+.qr-camera {
+  position: relative;
+  justify-self: center;
+  inline-size: min(100%, 320px, 55dvh);
+  aspect-ratio: 1;
+  overflow: hidden;
   background: #111;
   border: 1px solid var(--edge);
   border-radius: var(--radius);
-  object-fit: cover;
 }
+.qr-camera video, .qr-camera canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+.qr-camera video { opacity: 0; pointer-events: none; }
+.qr-camera[data-detected] { border-color: #68e4a1; }
 #share-status[data-error="true"] { color: var(--error); }
 #share-approval .modal-button { padding-inline: 4px; }
 #share-stop { color: var(--error); }
@@ -1131,7 +1136,7 @@ dialog::backdrop { background: transparent; }
     <p id="stats-empty">No terminal sessions</p>
     <div class="stats-actions">
       <button id="stats-connect" class="modal-button" type="button">Connect to SSH</button>
-      <button id="stats-scan" class="modal-button" type="button">Scan invite</button>
+      <button id="stats-scan" class="modal-button" type="button">QR sharing</button>
       <button id="stats-workspace" class="modal-button" type="button" hidden>Unlock and reconnect</button>
       <button id="workspace-enable-sso" class="modal-button" type="button" hidden>Switch workspace to SSO</button>
       <button id="reset-workspace" class="modal-button" type="button" hidden>Reset saved workspace</button>
@@ -1170,9 +1175,12 @@ dialog::backdrop { background: transparent; }
       <input id="endpoint" class="field" type="text" placeholder="Terminal link or Relay key"
           aria-label="Browser terminal link or Relay key" inputmode="url" autocomplete="off"
           autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" required>
-      <button id="connect-scan" class="modal-button" type="button" aria-controls="connect-camera">Scan QR</button>
+      <button id="connect-scan" class="modal-button" type="button" aria-controls="connect-camera" aria-pressed="false">Scan QR</button>
     </div>
-    <video id="connect-camera" autoplay muted playsinline hidden aria-label="Relay QR camera view"></video>
+    <div id="connect-camera" class="qr-camera" hidden>
+      <video autoplay muted playsinline aria-hidden="true"></video>
+      <canvas role="img" aria-label="Relay QR camera preview"></canvas>
+    </div>
     <p id="connect-scan-status" role="status" hidden></p>
     <input id="username" class="field" type="text" placeholder="SSH username"
         aria-label="SSH username" autocomplete="off" autocorrect="off"
@@ -1338,12 +1346,15 @@ dialog::backdrop { background: transparent; }
       </button>
     </header>
     <div id="sharing-tabs" class="share-tabs" role="tablist" aria-label="Terminal sharing">
-      <button id="share-tab" class="modal-button" role="tab" aria-controls="share-panel" aria-selected="true" type="button">Share</button>
-      <button id="share-connect-tab" class="modal-button" role="tab" aria-controls="share-connect-panel" aria-selected="false" type="button">Connect</button>
+      <button id="share-tab" class="modal-button" role="tab" aria-controls="share-panel" aria-selected="true" type="button">Show QR</button>
+      <button id="share-connect-tab" class="modal-button" role="tab" aria-controls="share-connect-panel" aria-selected="false" type="button">Scan QR</button>
     </div>
     <div id="share-panel" class="share-pane" role="tabpanel" aria-labelledby="share-tab">
       <p id="share-invite-hint" class="share-hint">Share a terminal you’ve already signed in to. The approved peer can see its screen and type in it.</p>
-      <button id="share-generate" class="modal-button primary" type="button">Create invite</button>
+      <div id="share-show-actions" class="share-controls">
+        <button id="share-generate" class="modal-button" type="button">Invite to my terminal</button>
+        <button id="share-receive" class="modal-button" type="button">Receive a terminal</button>
+      </div>
       <div id="share-invite" hidden>
         <img id="share-qr" alt="One-time terminal invite QR code">
         <div class="share-pin-block">
@@ -1381,8 +1392,11 @@ dialog::backdrop { background: transparent; }
       </details>
     </div>
     <div id="share-connect-panel" class="share-pane" role="tabpanel" aria-labelledby="share-connect-tab" hidden>
-      <button id="share-scan" class="modal-button" type="button">Scan with camera</button>
-      <video id="share-camera" autoplay muted playsinline hidden aria-label="Invite QR camera view"></video>
+      <button id="share-scan" class="modal-button" type="button" aria-controls="share-camera" aria-pressed="false">Start camera</button>
+      <div id="share-camera" class="qr-camera" hidden>
+        <video autoplay muted playsinline aria-hidden="true"></video>
+        <canvas role="img" aria-label="Terminal sharing QR camera preview"></canvas>
+      </div>
       <form id="share-join">
         <input id="share-link" class="field" type="text" aria-label="Terminal invite link or browser peer key" placeholder="Invite link or browser peer key"
             inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048">
@@ -23061,9 +23075,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const traffic = new Map();
   let statsTimer = 0;
   let shareView = null;
-  let cameraGeneration = 0;
   let cameraFrame = 0;
-  let cameraVideo = null;
+  let cameraResult = 0;
+  let camera = null;
 
   const mcpURL = JSON.parse($('tty-mcp-manifest').textContent).url;
   const relayAPI = new URL(mcpURL).origin;
@@ -23496,7 +23510,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function showShareStatus(message = '', error = false) {
     const status = $('share-status');
-    status.textContent = message;
+    if (status.textContent !== message) status.textContent = message;
     status.hidden = !message;
     status.dataset.error = String(error);
   }
@@ -23557,9 +23571,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('sharing-tabs').hidden = Boolean(link);
     $('share-panel').hidden = tab !== 'share' || Boolean(link);
     $('share-connect-panel').hidden = tab !== 'connect' || Boolean(link);
-    $('share-generate').hidden = Boolean(inviting);
-    $('share-generate').disabled = (subject?.shares.size || 0) >= maxSharePeers;
-    $('share-generate').textContent = subject?.shares.size ? 'Invite another peer' : 'Create invite';
+    const canShare = canOffer(subject);
+    $('share-show-actions').hidden = Boolean(awaitingApproval);
+    $('share-generate').hidden = !canShare || Boolean(inviting && !flow.receiveOnly);
+    $('share-receive').hidden = Boolean(inviting && flow.receiveOnly);
+    $('share-copy-agent').hidden = Boolean(flow?.receiveOnly);
     $('share-invite').hidden = !invite;
     if (!invite) {
       $('share-qr').removeAttribute('src');
@@ -23572,10 +23588,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('share-approve').disabled = Boolean(awaitingApproval && !sharing.hasPermissions(flow.permissions));
     $('share-stop').hidden = !link;
     renderSharePeers(subject);
-    $('share-invite-hint').hidden = Boolean(inviting);
-    $('share-invite-hint').textContent = $('share-generate').disabled ? 'This terminal has reached its six-peer limit.'
-      : canOffer(subject) ? 'Share a terminal you’ve signed in to. Choose what the peer can do when you approve.'
-        : 'Create an invite to receive a terminal from another device.';
+    $('share-invite-hint').hidden = Boolean(inviting && !invite);
+    $('share-invite-hint').textContent = inviting
+      ? flow.receiveOnly ? 'Have the person sharing a terminal scan this code.' : 'Have the person joining your terminal scan this code.'
+      : canShare ? 'Show a code to invite someone or receive their terminal.' : 'Show a code to receive a terminal.';
     const peerKey = relayKeyPattern.test(shareLink.value.trim());
     const joining = (pending && flow.side === 'guest') || Boolean(shareView.peerRequest);
     const offering = shareMode.value === 'give';
@@ -23611,39 +23627,65 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function stopCamera() {
-    cameraGeneration++;
+    const capture = camera;
+    camera = null;
     cancelAnimationFrame(cameraFrame);
-    if (cameraVideo) {
-      cameraVideo.srcObject?.getTracks().forEach(track => track.stop());
-      cameraVideo.srcObject = null;
-      cameraVideo.hidden = true;
-      cameraVideo = null;
-    }
+    clearTimeout(cameraResult);
+    if (!capture) return;
+    releaseCamera(capture.video);
+    capture.view.hidden = true;
+    delete capture.view.dataset.detected;
+    capture.button.textContent = capture.label;
+    capture.button.setAttribute('aria-pressed', 'false');
   }
 
-  async function scanQRCode(video, {ready, accept, unavailable}) {
+  function releaseCamera(video) {
+    video.srcObject?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+  }
+
+  function drawQRMask(context, size, location) {
+    const corners = [location.topLeftCorner, location.topRightCorner, location.bottomRightCorner, location.bottomLeftCorner];
+    const outline = new Path2D();
+    outline.moveTo(corners[0].x, corners[0].y);
+    for (const point of corners.slice(1)) outline.lineTo(point.x, point.y);
+    outline.closePath();
+    const mask = new Path2D(outline);
+    mask.rect(0, 0, size, size);
+    context.fillStyle = 'rgba(0,0,0,.58)';
+    context.fill(mask, 'evenodd');
+    context.strokeStyle = '#68e4a1';
+    context.lineWidth = Math.max(2, size / 180);
+    context.stroke(outline);
+  }
+
+  async function scanQRCode(view, button, {ready, accept, unavailable, complete}) {
     stopCamera();
-    cameraVideo = video;
-    const ticket = cameraGeneration;
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d', {willReadFrequently: true});
+    const video = view.querySelector('video'), canvas = view.querySelector('canvas');
+    const capture = camera = {view, video, button, label:button.textContent};
+    const context = canvas.getContext('2d', {alpha:false, willReadFrequently:true});
+    button.textContent = 'Stop scan';
+    button.setAttribute('aria-pressed', 'true');
     let startupTimer;
     try {
       if (!context) throw new Error('Camera canvas unavailable');
-      const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}}, audio: false});
-      if (cameraGeneration !== ticket) {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video:{facingMode:{ideal:'environment'}, width:{ideal:960}, height:{ideal:960}}, audio:false
+      });
+      if (camera !== capture) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
+      canvas.width = canvas.height = 1;
       video.srcObject = stream;
-      video.hidden = false;
+      view.hidden = false;
       const deadline = new Promise((_, reject) => {
         startupTimer = setTimeout(() => reject(new Error('Camera startup timed out')), 8000);
       });
       await Promise.race([video.play(), deadline]);
-      if (cameraGeneration !== ticket) return;
+      if (camera !== capture) return;
     } catch (_) {
-      if (cameraGeneration !== ticket) return;
+      if (camera !== capture) return;
       stopCamera();
       unavailable();
       return;
@@ -23652,18 +23694,35 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     ready();
     let lastScan = -Infinity;
+    let detection = null;
     function frame(now) {
-      if (cameraGeneration !== ticket) return;
-      if (video.readyState >= 2 && video.videoWidth && now - lastScan >= 150) {
-        lastScan = now;
-        const scale = Math.min(1, 540 / Math.max(video.videoWidth, video.videoHeight));
-        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-        context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-        const match = window.TTYShareVendor.jsQR(pixels.data, canvas.width, canvas.height, {inversionAttempts: 'dontInvert'});
-        if (match && accept(match.data)) {
-          if (cameraGeneration === ticket) stopCamera();
+      if (camera !== capture) return;
+      const side = Math.min(video.videoWidth, video.videoHeight);
+      if (video.readyState >= 2 && side) {
+        const size = Math.min(side, 540);
+        if (canvas.width !== size) {
+          canvas.width = canvas.height = size;
+          detection = null;
+        }
+        context.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2,
+          side, side, 0, 0, size, size);
+        let accepted = false;
+        if (now - lastScan >= 140) {
+          lastScan = now;
+          const pixels = context.getImageData(0, 0, size, size);
+          const match = window.TTYShareVendor.jsQR(pixels.data, size, size, {inversionAttempts:'attemptBoth'});
+          detection = match?.location ?? null;
+          view.toggleAttribute('data-detected', Boolean(detection));
+          if (match) accepted = accept(match.data);
+        }
+        if (detection) drawQRMask(context, size, detection);
+        if (accepted && camera === capture) {
+          releaseCamera(video);
+          cameraResult = setTimeout(() => {
+            if (camera !== capture) return;
+            stopCamera();
+            complete?.();
+          }, 850);
           return;
         }
       }
@@ -23672,46 +23731,79 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     cameraFrame = requestAnimationFrame(frame);
   }
 
+  function prefillShareInvite(value, scanned = false) {
+    if (!sharing.parseInvite(value)) return false;
+    const url = new URL(value.trim(), location.href);
+    const receive = new URLSearchParams(url.hash.slice(1)).get('ttyoffer') === '1';
+    shareLink.value = value.trim();
+    if (receive) {
+      updateShareSources(shareView.subject);
+      if (!canOffer(getShareSource())) {
+        showShareStatus('Open a signed-in terminal before sharing to this code.', true);
+        shareMode.value = 'give';
+        return true;
+      }
+      shareMode.value = 'give';
+      showShareStatus((scanned ? 'QR detected. ' : '') + 'Choose a terminal to share and enter their PIN.');
+    } else {
+      showShareStatus(scanned ? 'QR detected. Choose what to share and enter their PIN.'
+        : 'Enter the PIN from the person who created the invite.');
+    }
+    return true;
+  }
+
   function scanInvite() {
     if (!shareView || shareView.tab !== 'connect' || shareView.flow) return;
+    if (camera?.view === shareCamera) {
+      stopCamera();
+      showShareStatus();
+      return;
+    }
+    const current = shareView;
+    if (document.activeElement?.matches('input, select, textarea')) document.activeElement.blur();
     showShareStatus('Waiting for camera permission…');
-    scanQRCode(shareCamera, {
-      ready: () => showShareStatus('Point the camera at the terminal invite QR code.'),
+    scanQRCode(shareCamera, $('share-scan'), {
+      ready: () => showShareStatus('Center the other device’s terminal QR in the camera.'),
       unavailable: () => showShareStatus('Camera unavailable. You can paste the invite link below.', true),
       accept(value) {
-        if (!sharing.parseInvite(value)) return false;
-        shareLink.value = value;
-        showShareStatus('Invite scanned. Choose what to share, then enter the PIN.');
+        if (!prefillShareInvite(value, true)) {
+          showShareStatus('Use a TTY terminal sharing QR code.', true);
+          return false;
+        }
+        clearSharePin();
         renderShare();
-        if (!mobile.matches) sharePinFields[0].focus({preventScroll: true});
         return true;
+      },
+      complete() {
+        if (shareView === current && !mobile.matches && (shareMode.value !== 'give' || canOffer(getShareSource()))) {
+          sharePinFields[0].focus({preventScroll: true});
+        }
       }
     });
   }
 
-  function openSharing(subject, trigger, tab = 'share', invite = '', autoStart = true) {
+  function openSharing(subject, trigger, tab = 'share', invite = '', autoInvite = true) {
     if (shareDialog.open || connectDialog.open || closeDialog.open) return;
     showStats(false);
     enableWebMcp();
     const flow = subject?.share || null;
     shareView = {subject, trigger, tab, flow, offerPermissions: defaultPermissions()};
-    shareLink.value = invite;
+    shareLink.value = '';
     clearSharePin();
     shareMode.value = 'request';
     shareSource.replaceChildren();
     updateShareSources(subject);
     showShareStatus(flow ? 'Your access is ' + permissionLabel(flow.permissions).toLowerCase() + '.' : '');
+    if (invite) prefillShareInvite(invite);
     renderShare();
     showDialog(shareDialog);
-    if (invite) {
-      showShareStatus('Enter the PIN from the person who created the invite.');
-      if (!mobile.matches) sharePinFields[0].focus({preventScroll: true});
-    } else if (autoStart && tab === 'connect') scanInvite();
-    else if (autoStart && !flow && !subject?.shares.size && canOffer(subject)) startInvite();
+    if (invite && !mobile.matches && (shareMode.value !== 'give' || canOffer(getShareSource()))) {
+      sharePinFields[0].focus({preventScroll: true});
+    } else if (autoInvite && tab === 'share' && !flow && !subject?.shares.size && canOffer(subject)) startInvite();
     updatePeerPanel();
   }
 
-  function selectShareTab(tab, camera = false) {
+  function selectShareTab(tab) {
     if (!shareView) return;
     const flow = shareView.flow;
     if (flow?.approved) return;
@@ -23727,7 +23819,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       showShareStatus();
       renderShare();
     }
-    if (camera && tab === 'connect' && !shareCamera.srcObject && !shareView.flow) scanInvite();
   }
 
   async function dismissSharing(restoreFocus = true) {
@@ -23803,8 +23894,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   async function startInvite(options = {}) {
     if (!shareView || shareView.flow) return;
-    const flow = {side: 'host', subject: canOffer(shareView.subject) ? shareView.subject : null,
-      peerIdPending: options.peerIdPending};
+    const subject = !options.receive && canOffer(shareView.subject) ? shareView.subject : null;
+    const flow = {side: 'host', subject, receiveOnly: !subject, peerIdPending: options.peerIdPending};
     shareView.flow = flow;
     showShareStatus('Creating a one-time invite…');
     renderShare();
@@ -23841,8 +23932,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         return;
       }
       flow.invite = invite;
+      flow.inviteURL = invite.url + (flow.receiveOnly ? '&ttyoffer=1' : '');
       if (!flow.pair) {
-        $('share-qr').src = qrImage(invite.url);
+        $('share-qr').src = qrImage(flow.inviteURL);
         $('share-pin').textContent = invite.pin;
         showShareStatus();
       }
@@ -23858,6 +23950,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       closeShare(flow, 'Couldn’t create an invite. Check your network and try again.');
       options.onFailed?.();
     }
+  }
+
+  function showInviteQR(receive) {
+    if (!shareView || shareView.flow?.pair || (!receive && !canOffer(shareView.subject))) return;
+    closeShare(shareView.flow);
+    startInvite({receive});
   }
 
   async function requestShare(event) {
@@ -24255,17 +24353,18 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     dismissOnOutside(shareDialog, () => dismissSharing());
     $('share-close').addEventListener('click', () => dismissSharing());
     $('share-tab').addEventListener('click', () => selectShareTab('share'));
-    $('share-connect-tab').addEventListener('click', () => selectShareTab('connect', true));
+    $('share-connect-tab').addEventListener('click', () => selectShareTab('connect'));
     document.querySelector('.share-tabs').addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const tab = event.key === 'Home' ? 'share' : event.key === 'End' ? 'connect'
         : shareView?.tab === 'share' ? 'connect' : 'share';
-      selectShareTab(tab, true);
+      selectShareTab(tab);
       $(tab === 'share' ? 'share-tab' : 'share-connect-tab').focus();
     });
     $('share-scan').addEventListener('click', scanInvite);
-    $('share-generate').addEventListener('click', startInvite);
+    $('share-generate').addEventListener('click', () => showInviteQR(false));
+    $('share-receive').addEventListener('click', () => showInviteQR(true));
     for (const [id, getPermissions] of [
       ['share-approval-permissions', () => shareView?.flow?.permissions],
       ['share-offer-permissions', () => shareView?.offerPermissions]
@@ -24286,11 +24385,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       closeShare(shareView?.subject?.share || shareView?.flow, 'Terminal sharing ended.');
     });
     $('share-copy').addEventListener('click', async () => {
-      const invite = shareView?.flow?.invite;
-      if (!invite) return;
+      const flow = shareView?.flow;
+      if (!flow?.inviteURL) return;
       try {
-        await navigator.clipboard.writeText(invite.url);
-        if (shareView?.flow?.invite === invite) showShareStatus('Invite link copied.');
+        await navigator.clipboard.writeText(flow.inviteURL);
+        if (shareView?.flow === flow) showShareStatus('Invite link copied.');
       } catch (_) {
         if (shareView?.flow?.invite === invite) showShareStatus('Copy failed. Scan the QR code instead.', true);
       }
@@ -24307,7 +24406,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
     });
     $('share-join').addEventListener('submit', requestShare);
-    $('share-join').addEventListener('input', updateShareForm);
+    $('share-join').addEventListener('input', event => {
+      if (event.target === shareLink && prefillShareInvite(shareLink.value)) {
+        clearSharePin();
+        renderShare();
+      } else updateShareForm();
+    });
     wireSharePin();
     document.addEventListener('pointerdown', event => {
       if (!connectionMenu.hidden && !connectionMenu.contains(event.target) && !statusButton.contains(event.target)) {
@@ -26918,13 +27022,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function stopConnectScan(message = '') {
-    if (cameraVideo === connectCamera) stopCamera();
-    connectScan.textContent = 'Scan QR';
+    if (camera?.view === connectCamera) stopCamera();
     showConnectScanStatus(message);
   }
 
   function scanConnect() {
-    if (cameraVideo === connectCamera) {
+    if (camera?.view === connectCamera) {
       stopConnectScan();
       return;
     }
@@ -26932,10 +27035,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     username.blur();
     toggleRecents(false);
     reportConnectError('');
-    connectScan.textContent = 'Stop scan';
     showConnectScanStatus('Waiting for camera permission…');
-    scanQRCode(connectCamera, {
-      ready: () => showConnectScanStatus('Point the camera at the tray’s Relay QR.'),
+    scanQRCode(connectCamera, connectScan, {
+      ready: () => showConnectScanStatus('Center the tray’s Relay QR in the camera.'),
       unavailable: () => {
         stopConnectScan();
         reportConnectError('Camera unavailable. You can paste the Relay key instead.');
@@ -26949,10 +27051,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         }
         intake.savedRelay = null;
         endpoint.value = text;
-        stopConnectScan(isKey ? 'Relay key scanned.' : 'Terminal link scanned.');
+        showConnectScanStatus(isKey ? 'QR detected. Relay key ready.' : 'QR detected. Terminal link ready.');
         renderForm();
-        if (!mobile.matches && !username.value.trim()) username.focus({preventScroll: true});
         return true;
+      },
+      complete() {
+        if (connectDialog.open && !mobile.matches && !username.value.trim()) username.focus({preventScroll: true});
       }
     });
   }

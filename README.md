@@ -124,6 +124,12 @@ Call `tty_join` with the invite and PIN, then `tty_status` with the returned ses
 
 The MCP service acts as the invited guest. It renders the approved screen in memory and delivers tool results over HTTPS. Use a trusted MCP client and treat the returned session handle as a credential.
 
+## QR sharing
+
+Open terminal sharing and choose **Show QR** or **Scan QR**. The camera starts only when you choose **Start camera**. Its square preview traces a detected code and accepts either light or dark QR dots.
+
+To send your terminal to someone, have them choose **Show QR** and **Receive a terminal**. Scan their code from your signed-in pane, choose which terminal and permissions to offer, then enter the PIN shown on their screen. They select **Accept terminal** to finish. To invite someone to join your terminal, choose **Invite to my terminal** and give them its PIN separately.
+
 ## Recallable browser peer keys
 
 In a local pane’s sharing menu, expand **Browser peer key**, copy it, and enable **Accept requests**. The key is saved in that browser profile. An available tab with an open local terminal can receive requests at the same key after reload. In another browser, choose **Join share**, paste the key, and choose **Request invite**. An agent can use `tty_request_invite` and `tty_poll_invite` with the same key.
