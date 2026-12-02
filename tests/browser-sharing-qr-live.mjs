@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const {chromium, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
-const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox']});
+const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const browser = process.env.TTY_WEBKIT
+  ? await webkit.launch({executablePath:process.env.TTY_WEBKIT})
+  : await chromium.launch({executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox']});
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const marker = 'TTY_QR_SHARED_SCREEN';
 const mobile = Boolean(process.env.TTY_TEST_MOBILE);
@@ -18,12 +20,12 @@ async function openPage() {
     const context = image.getContext('2d');
     context.fillStyle = '#a0a0a0';
     context.fillRect(0, 0, 800, 480);
-    navigator.mediaDevices.getUserMedia = async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {value:{getUserMedia:async () => {
       window.cameraRequests++;
       const stream = image.captureStream(30);
       window.cameraTrack = stream.getVideoTracks()[0];
       return stream;
-    };
+    }}});
     window.showCameraQR = async (src, invert) => {
       const qr = new Image();
       qr.src = src;
@@ -34,7 +36,7 @@ async function openPage() {
       context.filter = invert ? 'invert(1)' : 'none';
       context.drawImage(qr, 240, 80, 320, 320);
       context.restore();
-      window.cameraTrack.requestFrame();
+      window.cameraTrack.requestFrame?.();
     };
     class TerminalFixture {
       readyState = WebSocket.CONNECTING;
