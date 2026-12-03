@@ -10,10 +10,10 @@ cp index.html "$site/index.html"
 # Resolve Latest once so every package and checksum comes from the same release.
 tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
 gh release download "$tag" --repo "$repo" --dir "$site/downloads" --clobber \
-    --pattern 'quick-tunnel-linux-*.deb' --pattern 'quick-tunnel-macos-*.pkg' \
+    --pattern quick-tunnel-amd64.deb --pattern quick-tunnel-arm64.deb --pattern 'quick-tunnel-macos-*.pkg' \
     --pattern 'quick-tunnel-windows-*.exe' --pattern SHA256SUMS
 (cd "$site/downloads" &&
-    sed -nE '/  quick-tunnel-(linux-.*\.deb|macos-.*\.pkg|windows-.*\.exe)$/p' SHA256SUMS | sha256sum --strict -c -)
+    sed -nE '/  quick-tunnel-((amd64|arm64)\.deb|macos-.*\.pkg|windows-.*\.exe)$/p' SHA256SUMS | sha256sum --strict -c -)
 
 python3 - "$site" "$repo" <<'PY'
 import re
