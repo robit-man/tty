@@ -90,6 +90,12 @@ Fresh production Chromium and iPhone-emulated WebKit profiles used a raw Relay k
 
 The hosted relay transferred 64 MiB in each direction three times over one authenticated SSH connection. SHA-256 checks matched on every transfer. On that path downloads measured 38.8–39.4 Mbps and uploads measured 38.2–39.0 Mbps. The previous Worker closed the same download at 15.96 MiB. The Noise record format and connection admission still apply.
 
+## Serial device passthrough
+
+Connect a serial device to the computer running the browser. Sign in to the remote host in TTY, open the USB icon in its pane, set the baud rate, and choose the device in the browser picker. Copy the device path shown in TTY and open it from the remote shell or a serial tool. Closing the dialog leaves the device attached. Use **Disconnect** to release it.
+
+The bridge carries raw bytes in both directions over the encrypted TTY connection. It requires a browser with Web Serial on HTTPS and Quick Tunnel v2.12.3 or later on the host. Set the physical port’s line settings in TTY. The remote device is a pseudo-terminal, so programs that require USB enumeration, remote baud changes, or hardware modem-control signals may need a different connection. An unplug, disconnect, or tab close ends the bridge. Select the device again after reconnecting.
+
 ## Remote desktop
 
 Sign in to SSH in TTY and use the monitor icon to switch that pane between the terminal and its desktop. **Fit** shows the whole screen. **Cover** fills the pane and pans over the desktop as the pointer moves. Mouse and keyboard input are enabled when the desktop opens. Use **Control** to switch to View mode. Pinch with two fingers to zoom. In **Direct** mode, taps and drags follow the finger. Switch to **Relative** to move the remote cursor with a drag and click at its current position. The pane bar also offers right-click and keyboard controls.

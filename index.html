@@ -639,6 +639,14 @@ dialog::backdrop { background: transparent; }
   #soft-keys button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; }
 }
 .pane-actions { display: flex; align-items: center; flex: none; gap: 2px; }
+.pane-serial[aria-pressed="true"] { color: var(--connected); background: var(--selected); }
+#serial-dialog .modal-panel { inline-size: min(100%, 390px); }
+#serial-dialog label { display: grid; gap: .25rem; }
+#serial-dialog h2, #serial-status { margin: 0; }
+#serial-dialog h2 { font-size: 1rem; }
+#serial-status { color: var(--muted); font-size: .8125rem; }
+#serial-status:empty { display: none; }
+.serial-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-block-start: .5rem; }
 .pane-share {
   display: grid;
   place-items: center;
@@ -1077,6 +1085,7 @@ dialog::backdrop { background: transparent; }
   <symbol id="icon-folder" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2 4h4l1.5 2H14v6.5H2z" /></symbol>
   <symbol id="icon-monitor" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M1.5 2.5h13v9h-13zM8 11.5V14m-3 0h6" /></symbol>
   <symbol id="icon-file" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M4 2.5h5L12 6v7.5H4zM9 2.5V6h3" /></symbol>
+  <symbol id="icon-serial" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M8 12V2m-2 2 2-2 2 2M8 10H5L3 8V6m5 2h3l2-2V5M12 3h2v2h-2z" /><circle cx="3" cy="5" r="1" /><circle cx="8" cy="13.5" r="1.5" /></symbol>
   <symbol id="icon-flash" viewBox="0 0 16 16"><path stroke-linejoin="round" d="m9 1-6 8h4l-1 6 7-9H9l1-5z" /></symbol>
   <symbol id="icon-pointer" viewBox="0 0 16 18"><path d="M2 1v14l3-3 3 5 3-2-3-5h5z" /></symbol>
 </svg>
@@ -1288,6 +1297,28 @@ dialog::backdrop { background: transparent; }
     </div>
   </div>
 </template>
+<dialog id="serial-dialog" aria-labelledby="serial-title">
+  <form id="serial-form" class="modal-panel">
+    <h2 id="serial-title">Serial device</h2>
+    <label>Baud rate <input id="serial-baud" class="field" type="number" min="1" max="2147483647" value="115200" required></label>
+    <details id="serial-settings">
+      <summary>Port settings</summary>
+      <div class="serial-options">
+        <label>Data bits <select id="serial-bits" class="field"><option selected>8</option><option>7</option></select></label>
+        <label>Stop bits <select id="serial-stop-bits" class="field"><option selected>1</option><option>2</option></select></label>
+        <label>Parity <select id="serial-parity" class="field"><option value="none">None</option><option value="even">Even</option><option value="odd">Odd</option></select></label>
+        <label>Flow control <select id="serial-flow" class="field"><option value="none">None</option><option value="hardware">Hardware</option></select></label>
+      </div>
+    </details>
+    <label id="serial-device" hidden>Device on remote host <input id="serial-path" class="field" readonly></label>
+    <p id="serial-status" role="status"></p>
+    <div class="confirm-actions">
+      <button type="button" id="serial-close" class="modal-button">Close</button>
+      <button type="button" id="serial-disconnect" class="modal-button" hidden>Disconnect</button>
+      <button type="submit" id="serial-connect" class="modal-button primary">Choose device</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="files-dialog" aria-labelledby="files-title">
   <section class="modal-panel files-panel" tabindex="-1" autofocus>
     <header class="files-header">
@@ -23083,6 +23114,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   const $ = id => document.getElementById(id);
   const desktop = window.TTYDesktop;
+  const serialDialog = $('serial-dialog');
+  let serialPane = null;
   const {Terminal, FitAddon} = window.XTERM_BUNDLE;
   const app = $('app');
   const sidebar = $('session-sidebar');
@@ -24700,11 +24733,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.shareButton.hidden = session.state !== 'online';
       session.forkButton.hidden = session.guest || !session.host || session.state === 'connecting';
       session.fileButton.hidden = session.guest || session.state !== 'online' || !session.resume;
+      session.serialButton.hidden = session.guest || session.state !== 'online';
       session.desktopButton.hidden = session.guest ||
         (!desktop.isOpen(session) && (session.state !== 'online' || !session.desktopAccess));
       session.shareButton.dataset.shared = String(Boolean(session.share || session.shares.size));
     }
     if (!connectionMenu.hidden) renderStats();
+    if (serialPane) renderSerial(serialPane);
     updateQuickButtons();
     updateBrowserPeer();
   }
@@ -25196,6 +25231,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const paneActions = document.createElement('div');
     const shareButton = document.createElement('button');
     const fileButton = document.createElement('button');
+    const serialButton = document.createElement('button');
     const desktopButton = document.createElement('button');
     const forkButton = document.createElement('button');
     const minimize = document.createElement('button');
@@ -25257,6 +25293,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     fileButton.setAttribute('aria-haspopup', 'dialog');
     fileButton.append(controlIcon('folder'));
     fileButton.hidden = true;
+    serialButton.className = 'pane-share pane-serial';
+    serialButton.type = 'button';
+    serialButton.title = 'Serial device';
+    serialButton.setAttribute('aria-label', 'Serial device for terminal pane ' + id);
+    serialButton.setAttribute('aria-haspopup', 'dialog');
+    serialButton.setAttribute('aria-pressed', 'false');
+    serialButton.append(controlIcon('serial'));
+    serialButton.hidden = true;
     desktopButton.className = 'pane-share pane-desktop';
     desktopButton.type = 'button';
     desktopButton.title = 'Open remote desktop';
@@ -25264,7 +25308,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     desktopButton.setAttribute('aria-pressed', 'false');
     desktopButton.append(controlIcon('monitor'));
     desktopButton.hidden = true;
-    paneActions.append(shareButton, fileButton, desktopButton, forkButton, minimize, paneClose);
+    paneActions.append(shareButton, fileButton, serialButton, desktopButton, forkButton, minimize, paneClose);
     paneBar.append(paneLabel, paneActions);
     body.className = 'pane-body';
     frame.className = 'terminal-with-padding';
@@ -25296,7 +25340,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const fit = new FitAddon();
     const serializer = guest ? null : new window.TTYShareVendor.SerializeAddon();
     const session = {
-      id, row, tab, tabUser, tabAddress, close, panel, paneLabel, paneActions, body, frame, term, fit, user, content, shareButton, fileButton, desktopButton, forkButton, serializer, guest,
+      id, row, tab, tabUser, tabAddress, close, panel, paneLabel, paneActions, body, frame, term, fit, user, content, shareButton, fileButton, serialButton, desktopButton, forkButton, serializer, guest,
       state: 'offline', socket: null, timer: 0, lastSize: '', share: null, shares: new Set(), nextPeer: 1,
       cursorLayer, cursors: new Map(), cursorTimer: 0, localCursor: null, guestWrite: 0, stats: {rx: 0, tx: 0}
     };
@@ -25341,6 +25385,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     minimize.addEventListener('click', () => minimizePane(session));
     shareButton.addEventListener('click', () => openSharing(session, shareButton));
     fileButton.addEventListener('click', () => openFiles(session, fileButton));
+    serialButton.addEventListener('click', () => openSerial(session));
     desktopButton.addEventListener('click', () => {
       setActive(session);
       const showingDesktop = desktop.open(session);
@@ -26094,6 +26139,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function startResume(session, host, key, message) {
     session.fileAccess = message.files === true;
+    session.serialAccess = message.serial === true;
     session.desktopAccess = message.desktop === true;
     session.cwd = null;
     session.sudoPromptOffset = session.dismissedSudoPrompt = null;
@@ -26177,6 +26223,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function detachSocket(session) {
+    stopSerial(session, 'The remote terminal disconnected.');
     const socket = session.socket;
     session.socket = null;
     clearTerminalClipboard(session);
@@ -26329,6 +26376,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         }
       } else if (message?.type === 'resumed' && session.state === 'reconnecting') {
         clearTimeout(timer);
+        session.serialAccess = message.serial === true;
         if (Number.isSafeInteger(message.offset) && message.offset > resume.offset) {
           session.term.write('\r\n\x1b[2m[Some output was lost while offline]\x1b[0m\r\n');
           resume.offset = message.offset;
@@ -27240,6 +27288,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function endSocket(session) {
     session.cancelQuick?.();
+    stopSerial(session, 'The remote terminal disconnected.');
+    if (serialPane === session) void hideDialog(serialDialog);
     clearTerminalClipboard(session);
     desktop.disconnect(session);
     const socket = session.socket;
@@ -27393,6 +27443,164 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
     });
   }
+
+  const serialWindow = 128 * 1024;
+  const serialFrame = 16384;
+
+  function renderSerial(session) {
+    const bridge = session.serialBridge;
+    session.serialButton.setAttribute('aria-pressed', String(Boolean(bridge?.path && !bridge.signal.aborted)));
+    if (serialPane !== session) return;
+    const path = bridge?.signal.aborted ? '' : bridge?.path || '';
+    $('serial-path').value = path;
+    $('serial-device').hidden = !path;
+    const available = session.serialAccess && session.resume;
+    $('serial-status').textContent = !navigator.serial ? 'Web Serial is unavailable in this browser.'
+      : !available ? 'Update Quick Tunnel on this host to v2.12.3 or later, then reconnect.'
+      : session.serialStatus || '';
+    $('serial-connect').hidden = Boolean(bridge);
+    $('serial-connect').disabled = !navigator.serial || !available || session.state !== 'online';
+    $('serial-disconnect').hidden = !bridge;
+    $('serial-disconnect').disabled = bridge?.signal.aborted === true;
+    $('serial-disconnect').textContent = path ? 'Disconnect' : 'Cancel';
+    for (const id of ['serial-baud', 'serial-bits', 'serial-stop-bits', 'serial-parity', 'serial-flow']) {
+      $(id).disabled = Boolean(bridge);
+    }
+  }
+
+  function openSerial(session) {
+    if (session.guest || session.state !== 'online') return;
+    serialPane = session;
+    renderSerial(session);
+    showDialog(serialDialog);
+  }
+
+  function stopSerial(session, message = 'Serial device disconnected.') {
+    const bridge = session?.serialBridge;
+    if (!bridge || bridge.signal.aborted) return;
+    session.serialStatus = message;
+    bridge.controller.abort();
+    bridge.grant?.();
+    bridge.socket?.close();
+    renderSerial(session);
+  }
+
+  async function startSerial(event) {
+    event.preventDefault();
+    const session = serialPane;
+    if (!session?.resume || !session.serialAccess || session.serialBridge ||
+        session.state !== 'online' || !navigator.serial) return;
+    const {host, key, id, secret} = session.resume;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const bridge = session.serialBridge = {controller, signal};
+    let port, opened, reader, writer, readTask, timer;
+    let outbound = 0, inbound = 0;
+    let writing = Promise.resolve();
+    session.serialStatus = 'Choose a device in the browser.';
+    renderSerial(session);
+
+    async function readPort(socket) {
+      while (!signal.aborted) {
+        const {done, value} = await reader.read();
+        if (done) return stopSerial(session, 'The serial port closed.');
+        for (let offset = 0; offset < value.length; offset += serialFrame) {
+          const bytes = value.slice(offset, offset + serialFrame);
+          while (outbound + bytes.length > serialWindow && !signal.aborted) {
+            await new Promise(resolve => { bridge.grant = resolve; });
+          }
+          if (signal.aborted) return;
+          outbound += bytes.length;
+          socket.send(bytes);
+        }
+      }
+    }
+
+    try {
+      const settings = {
+        baudRate: $('serial-baud').valueAsNumber,
+        dataBits: Number($('serial-bits').value), stopBits: Number($('serial-stop-bits').value),
+        parity: $('serial-parity').value, flowControl: $('serial-flow').value,
+        bufferSize: serialFrame,
+      };
+      port = await navigator.serial.requestPort();
+      signal.throwIfAborted();
+      port.addEventListener('disconnect', () => stopSerial(session, 'The serial device was unplugged.'), {signal});
+      await port.open(settings);
+      opened = true;
+      signal.throwIfAborted();
+      reader = port.readable.getReader();
+      writer = port.writable.getWriter();
+      session.serialStatus = 'Opening a serial device on the remote host…';
+      renderSerial(session);
+      const socket = bridge.socket = new window.TTYTerminalSocket(host, key);
+      timer = setTimeout(() => stopSerial(session, 'The remote serial connection timed out.'), 22000);
+      socket.onopen = () => socket.send(JSON.stringify({type:'serial', v:1, session:id, resume:secret}));
+      socket.onclose = ({secureError}) => stopSerial(session, secureError || 'The remote serial connection closed.');
+      socket.onmessage = ({data}) => {
+        if (signal.aborted) return;
+        if (data instanceof ArrayBuffer) {
+          if (!bridge.path || !data.byteLength || data.byteLength > serialFrame || inbound + data.byteLength > serialWindow) {
+            return stopSerial(session, 'The remote serial data exceeded the receive window.');
+          }
+          inbound += data.byteLength;
+          writing = writing.then(async () => {
+            if (signal.aborted) return;
+            await writer.write(new Uint8Array(data));
+            inbound -= data.byteLength;
+            if (!signal.aborted) socket.send(JSON.stringify({type:'serial-ack', bytes:data.byteLength}));
+          }).catch(() => stopSerial(session, 'The browser could not write to the serial port.'));
+          return;
+        }
+        let message;
+        try { message = JSON.parse(data); } catch (_) {}
+        if (message?.type === 'serial-ready' && !bridge.path && /^\/dev\/(pts\/[0-9]+|ttys[0-9A-Za-z]+)$/.test(message.path)) {
+          clearTimeout(timer);
+          bridge.path = message.path;
+          session.serialStatus = 'Connected. Open the device path from the remote terminal.';
+          renderSerial(session);
+          readTask = readPort(socket).catch(() => stopSerial(session, 'The browser could not read the serial port.'));
+        } else if (message?.type === 'serial-ack' && Number.isSafeInteger(message.bytes) &&
+                   message.bytes > 0 && message.bytes <= outbound) {
+          outbound -= message.bytes;
+          bridge.grant?.();
+        } else {
+          stopSerial(session, message?.type === 'error' && typeof message.message === 'string'
+            ? message.message.slice(0, 240) : 'The remote serial connection sent an invalid response.');
+        }
+      };
+      if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, {once:true}));
+    } catch (error) {
+      stopSerial(session, error.name === 'NotFoundError' ? 'No serial device selected.'
+        : 'Could not open the serial device. Check its permissions and whether another app is using it.');
+    } finally {
+      clearTimeout(timer);
+      stopSerial(session);
+      const cleanup = Promise.allSettled([reader?.cancel(), writer?.abort(), readTask, writing]);
+      let deadline;
+      await Promise.race([cleanup, new Promise(resolve => { deadline = setTimeout(resolve, 1000); })]);
+      clearTimeout(deadline);
+      reader?.releaseLock();
+      writer?.releaseLock();
+      if (opened) await port.close().catch(() => {});
+      delete session.serialBridge;
+      renderSerial(session);
+    }
+  }
+
+  $('serial-form').addEventListener('submit', startSerial);
+  $('serial-close').addEventListener('click', () => void hideDialog(serialDialog));
+  $('serial-disconnect').addEventListener('click', () => stopSerial(serialPane));
+  $('serial-path').addEventListener('focus', event => event.target.select());
+  serialDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    void hideDialog(serialDialog);
+  });
+  serialDialog.addEventListener('close', () => {
+    if (!serialPane?.serialBridge?.path) stopSerial(serialPane);
+    serialPane = null;
+  });
+  addEventListener('pagehide', () => { for (const session of sessions) stopSerial(session); });
 
   const filesDialog = $('files-dialog');
   const fileDetail = $('files-detail');
