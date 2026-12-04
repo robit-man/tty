@@ -952,14 +952,19 @@ dialog::backdrop { background: transparent; }
 .terminal-panel[data-desktop] .terminal-with-padding { visibility: hidden; }
 .terminal-panel[data-desktop] .pane-bar { touch-action: inherit; }
 .terminal-panel[data-desktop] .pane-label { touch-action: none; }
-.terminal-panel[data-desktop] .pane-actions { flex: 0 1 auto; min-inline-size: 0; }
-.terminal-panel[data-desktop] .pane-share:not(.pane-desktop, .pane-files) { display: none; }
+.terminal-panel[data-desktop] .pane-actions {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.terminal-panel[data-desktop] .pane-actions > button { flex: none; }
 .pane-desktop[aria-pressed="true"] { background: var(--hover); }
 .desktop-actions {
   display: flex;
   align-items: center;
   gap: 2px;
-  min-inline-size: 0;
+  min-inline-size: min(52px, 100%);
   overflow-x: auto;
   scrollbar-width: none;
 }

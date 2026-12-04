@@ -6,7 +6,7 @@ const {chromium} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM});
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage({viewport:{width:390, height:844}});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   if (!process.env.TTY_LIVE) {
@@ -53,9 +53,9 @@ try {
           return;
         }
         const request = JSON.parse(data);
-        if (request.type === 'hello') {
+        if (request.type === 'hello' || request.type === 'fork') {
           fixture.terminal = this;
-          this.reply({type:'ready', v:1, session:'a'.repeat(32), resume:'A'.repeat(43), serial:fixture.supported});
+          this.reply({type:'ready', v:1, session:'a'.repeat(32), resume:'A'.repeat(43), serial:fixture.supported, desktop:true, files:true});
         }
         if (request.type === 'ping') this.reply({type:'pong', in:0});
         if (request.type === 'serial') {
@@ -74,6 +74,14 @@ try {
   await page.locator('#username').fill('fixture');
   await page.locator('#connect').click();
   const button = page.getByRole('button', {name:'Serial device for terminal pane 1'});
+  await button.waitFor();
+  await page.getByRole('button', {name:'Open desktop for terminal pane 1'}).click();
+  const desktop = page.locator('.terminal-panel[data-desktop="true"]');
+  const share = desktop.getByRole('button', {name:'Terminal sharing for pane 1'});
+  await share.click();
+  await page.locator('#share-dialog').waitFor();
+  await page.locator('#share-close').click();
+  await page.locator('#share-dialog').waitFor({state:'hidden'});
   await button.click();
   await page.locator('#serial-baud').fill('57600');
   assert.equal(await page.evaluate(() => window.serialFixture.selected), 0);
@@ -103,16 +111,18 @@ try {
   assert.equal(await button.getAttribute('aria-pressed'), 'false');
   await page.locator('#serial-close').click();
   await page.locator('#serial-dialog').waitFor({state:'hidden'});
+  await desktop.getByRole('button', {name:'Fork terminal pane 1'}).click();
+  await page.getByRole('button', {name:'Serial device for terminal pane 2'}).waitFor();
   await page.evaluate(() => { window.serialFixture.supported = false; });
   await page.locator('#add-session').click();
   await page.locator('#endpoint').fill(site + '#tty=v3.' + 'b'.repeat(64) + '.' + 'A'.repeat(43));
   await page.locator('#username').fill('legacy');
   await page.locator('#connect').click();
-  await page.getByRole('button', {name:'Serial device for terminal pane 2'}).click();
+  await page.getByRole('button', {name:'Serial device for terminal pane 3'}).click();
   assert.match(await page.locator('#serial-status').textContent(), /Update Quick Tunnel.*2\.12\.3/);
   assert.equal(await page.getByRole('button', {name:'Choose device'}).isDisabled(), true);
   assert.deepEqual(errors, []);
-  console.log('PASS Chromium serial visibility, binary transfer, disconnect, unplug, and older-host messaging');
+  console.log('PASS Chromium desktop pane sharing, forking and serial at 390px, binary transfer, unplug, and older-host messaging');
 } finally {
   await browser.close();
 }
