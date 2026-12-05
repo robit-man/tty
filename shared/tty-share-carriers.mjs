@@ -3,6 +3,7 @@ import {createNetwork} from './tty-network.mjs';
 const quiet = () => {};
 const maxShareRecord = 262288;
 const roleTopic = /^robit\.tty\.share\.v2\.[A-Za-z0-9_-]{22}\.(?:join|(?:up|down)\.[A-Za-z0-9_-]{22})$/;
+const browserTopic = /^robit\.tty\.browser\.v1\.[A-Za-z0-9_-]{22}\.(?:join|down\.[a-f0-9]{32})$/;
 
 async function shareToken(invite) {
   const name = new TextEncoder().encode(JSON.stringify(['tty-share-carrier-v1', invite.room, invite.hostKey]));
@@ -74,13 +75,15 @@ function openPeer({type, room}) {
   };
 }
 
-export async function shareRelay(config, connect, invite, host, legacy) {
+export async function shareRelay(config, connect, invite, host, legacy, {browserPeer, signal} = {}) {
+  signal?.throwIfAborted();
   const slots = new Set();
   const listeners = new Map();
   const disconnected = Promise.withResolvers();
   let closing = false;
   let joinFrame;
   let opening = 0;
+  const topicPattern = browserPeer ? browserTopic : roleTopic;
   const names = config.routes.filter(route => route.type === 'nats').map(route => route.url);
   if (config.relay) names.push(legacy);
   const starts = [...new Set(names)].map(url => () => openNats(connect, url));
@@ -103,6 +106,16 @@ export async function shareRelay(config, connect, invite, host, legacy) {
     slots.delete(slot);
     for (const entry of listeners.values()) entry.subscriptions.delete(slot);
     if (!slots.size && !opening) disconnected.resolve();
+  }
+  async function close() {
+    if (closing) return;
+    closing = true;
+    joinFrame = null;
+    const active = [...slots];
+    slots.clear();
+    listeners.clear();
+    disconnected.resolve();
+    await Promise.allSettled(active.map(slot => slot.close()));
   }
   opening = starts.length;
   const ready = starts.map(async start => {
@@ -127,24 +140,26 @@ export async function shareRelay(config, connect, invite, host, legacy) {
       if (!slots.size && !opening) disconnected.resolve();
     }
   });
-  try { await Promise.any(ready); }
-  catch (_) { throw new Error('No terminal sharing carrier is available.'); }
+  const aborted = Promise.withResolvers();
+  const cancel = () => aborted.reject(signal.reason);
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener('abort', cancel, {once:true});
+  try {
+    await Promise.race([Promise.any(ready), aborted.promise]);
+  } catch (error) {
+    void close();
+    signal?.throwIfAborted();
+    throw new Error('No terminal sharing carrier is available.', {cause:error});
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
   return {
     isClosed:() => closing || (!slots.size && !opening),
     closed:() => disconnected.promise,
     flush:() => Promise.any([...slots].map(slot => slot.flush())),
-    async close() {
-      if (closing) return;
-      closing = true;
-      joinFrame = null;
-      const active = [...slots];
-      slots.clear();
-      listeners.clear();
-      disconnected.resolve();
-      await Promise.allSettled(active.map(slot => slot.close()));
-    },
+    close,
     async publish(topic, data, carrier) {
-      if (closing || !roleTopic.test(topic)) throw new Error('Invalid terminal sharing publication.');
+      if (closing || !topicPattern.test(topic)) throw new Error('Invalid terminal sharing publication.');
       if (carrier) {
         joinFrame = null;
         if (!slots.has(carrier.slot)) throw new Error('Terminal sharing carrier disconnected.');
@@ -155,7 +170,7 @@ export async function shareRelay(config, connect, invite, host, legacy) {
       }
     },
     subscribe(topic, {callback}) {
-      if (!roleTopic.test(topic)) throw new Error('Invalid terminal sharing subscription.');
+      if (!topicPattern.test(topic)) throw new Error('Invalid terminal sharing subscription.');
       const entry = {callback, subscriptions:new Map()};
       listeners.set(topic, entry);
       for (const slot of slots) subscribe(slot, topic, entry);

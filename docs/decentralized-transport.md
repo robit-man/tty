@@ -31,6 +31,12 @@ The browser runs up to eight candidate attempts at once. It staggers new routes,
 
 The file explorer opens a separate Noise connection and gives an alternative carrier a short chance to authenticate. It can transfer files on one carrier while the terminal continues using another. WebRTC counts as one data carrier even when several protocols supply its signaling. HTTPS polling and SSE also share a data carrier. The explorer uses an available authenticated route when opening it and sends each file through that one route.
 
+## Persistent browser peer keys
+
+The **Browser peer key** under terminal sharing can receive invite requests over a configured NATS route or a WebRTC signaling provider. Open a signed-in terminal and enable **Accept requests**. A peer can paste the key into **Join share**, including from a different HTTPS static host. The owner selects a terminal and sends the one-time invite, then supplies the four-character PIN separately and approves access. Reloading the owner’s origin preserves its key and request preference. **Rotate key** switches discovery to the new key.
+
+Browser peers derive a separate rendezvous room and directional AES-GCM keys locally. Independent brokers receive derived topic identifiers and ciphertext. TTY bounds and deduplicates pending requests and expires them after two minutes. The key is a bearer capability for requesting an invite, and the one-time share still requires a PIN and explicit owner approval. Registries with independent browser carriers use them for key-based discovery. Sites with the legacy relay enabled and no independent browser carrier retain the hosted browser-key and MCP flow.
+
 ## Carrier formats
 
 Set `TTY_PUBLIC_TRANSPORTS` to the public registry JSON in the Workers Builds environment and as a GitHub Actions repository variable to ship the same defaults on both hosted frontends. The build validates and embeds the registry in the HTML. Use only public endpoints and public client configuration in this value.
@@ -131,6 +137,7 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | libp2p 3.5.4 and GossipSub 17.2.4 | Chromium reached real OpenSSH with Pointblank DNS blocked, using one gateway and two gateways connected over authenticated libp2p. |
 | Native client via Waku, Zenoh, Matrix and libp2p | The native client authenticated Noise and exchanged terminal data with the isolated OpenSSH server over the four configured WebRTC providers. |
 | Browser terminal sharing via Waku, Zenoh, Matrix and libp2p | Separate Chromium profiles used the two fixture gateways. Guests verified the PIN, waited for owner approval, sent input to the SSH shell, received its output, and lost access upon revocation. Pointblank DNS and the legacy NATS share endpoint were blocked. |
+| Persistent browser peer key | Separate Chromium profiles on distinct HTTPS origins used the same saved key after the owner reloaded. Request, PIN, owner approval, live SSH input and output, and revocation passed over NATS, Waku, Zenoh, federated Matrix and libp2p with Pointblank DNS blocked. A second Waku run passed with the configured NATS route blocked for the guest. `TTY_SIGNAL_TEST_SHARE=key` runs the persistent-key case. |
 | NATS 2.10.7 and Mosquitto 2.0.18 | Resumed one OpenSSH PTY from NATS through MQTT with Pointblank DNS blocked, including with the legacy route enabled |
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |

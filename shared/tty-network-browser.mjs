@@ -4,6 +4,7 @@ import { brokerCandidates, capabilityToken, openRelay, rendezvous } from './tty-
 import { discoverRoutes } from './tty-pkarr.mjs';
 import { nknAddress } from './tty-nkn.mjs';
 import { shareRelay } from './tty-share-carriers.mjs';
+import { requestBrowserInvite, serveBrowserPeer } from './tty-browser-peer.mjs';
 
 const quiet = () => {};
 const join = createNetwork(window.TTYShareVendor.connect);
@@ -63,9 +64,17 @@ export function browserRoutes(token) {
   });
 }
 
+const connect = window.TTYShareVendor.connect;
+const openBrowserPeer = (invite, host, signal) =>
+  shareRelay({...config, relay:false}, connect, invite, host, undefined, {browserPeer:true, signal});
+const browserPeer = config.routes.some(({type}) => type === 'nats') || config.providers.some(({type}) => type !== 'nkn') ? {
+  serve:(key, signal, onMessage) => serveBrowserPeer(openBrowserPeer, key, signal, onMessage),
+  request:(key, signal) => requestBrowserInvite(openBrowserPeer, key, signal)
+} : null;
+
 window.TTYNetwork = Object.freeze({
-  relay:config.relay, capabilityToken, rendezvous, openRelay,
-  shareRelay:(invite, host, legacy) => shareRelay(config, window.TTYShareVendor.connect, invite, host, legacy),
+  relay:config.relay, browserPeer, capabilityToken, rendezvous, openRelay,
+  shareRelay:(invite, host, legacy) => shareRelay(config, connect, invite, host, legacy),
   browserRoutes: (token, hostOnly) => [
     ...brokerCandidates(config.routes, token, window.TTYShareVendor.connect, hostOnly), ...browserRoutes(token)
   ],
