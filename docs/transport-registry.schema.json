@@ -38,14 +38,14 @@
     "providers": {
       "type": "array",
       "maxItems": 12,
-      "description": "Existing WebRTC signaling providers.",
+      "description": "WebRTC signaling providers and NKN WebSocket gateways.",
       "items": {
         "type": "object",
         "required": ["type"],
         "properties": {
-          "type": {"enum": ["nats", "mqtt", "nostr", "torrent", "websocket", "supabase", "firebase"]},
+          "type": {"enum": ["nats", "mqtt", "nostr", "torrent", "websocket", "supabase", "firebase", "nkn"]},
           "urls": {"type": "array", "maxItems": 8, "items": {"type": "string", "pattern": "^wss://"}},
-          "url": {"type": "string", "pattern": "^https://"},
+          "url": {"type": "string", "pattern": "^(https|wss)://"},
           "key": {"type": "string", "maxLength": 2048}
         }
       }

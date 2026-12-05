@@ -2,6 +2,7 @@ import { createNetwork, decodeHex, networkConfig, peerFrame, peerProof,
   randomStream, roomCredentials } from './tty-network.mjs';
 import { brokerCandidates, capabilityToken, openRelay, rendezvous } from './tty-broker.mjs';
 import { discoverRoutes } from './tty-pkarr.mjs';
+import { nknAddress } from './tty-nkn.mjs';
 
 const quiet = () => {};
 const join = createNetwork(window.TTYShareVendor.connect);
@@ -93,40 +94,49 @@ function peerWires({type, room, roomHash}, hostKey) {
 }
 
 export function browserRoutes(token) {
-  return config.providers.map(provider => async signal => {
-    if (typeof RTCPeerConnection !== 'function') throw new Error('WebRTC is unavailable.');
-    signal.throwIfAborted();
-    const address = token + ':' + provider.type;
-    let key = active.get(address);
-    if (!key) {
-      const ready = (async () => {
-        const {room} = await roomCredentials(token);
-        const pin = config.hostKeys.get(room);
-        const publicKey = pin ? await crypto.subtle.importKey('raw', decodeHex(pin), 'Ed25519', false, ['verify']) : null;
-        const [spec] = await join({...config, providers:[provider]}, token);
-        return {room:spec.room, open:peerWires(spec, publicKey)};
-      })();
-      key = {references:0, ready};
-      active.set(address, key);
-    }
-    clearTimeout(key.idle);
-    key.references++;
-    function release() {
-      if (--key.references !== 0) return;
-      // Keep rendezvous warm briefly for a replacement socket on the same machine.
-      key.idle = setTimeout(() => {
-        active.delete(address);
-        key.ready.then(({room}) => room.leave()).catch(quiet);
-      }, 12000);
-    }
-    try {
-      const session = await key.ready;
+  return config.providers.flatMap(provider => {
+    if (provider.type === 'nkn') return provider.urls.map(url => async signal => {
+      const address = await nknAddress(token);
       signal.throwIfAborted();
-      return session.open(release);
-    } catch (error) {
-      release();
-      throw error;
-    }
+      const wire = new WebSocket(url.replace(/\/$/, '') + '/v1/nkn/' + address);
+      wire.route = 'NKN';
+      return wire;
+    });
+    return [async signal => {
+      if (typeof RTCPeerConnection !== 'function') throw new Error('WebRTC is unavailable.');
+      signal.throwIfAborted();
+      const address = token + ':' + provider.type;
+      let key = active.get(address);
+      if (!key) {
+        const ready = (async () => {
+          const {room} = await roomCredentials(token);
+          const pin = config.hostKeys.get(room);
+          const publicKey = pin ? await crypto.subtle.importKey('raw', decodeHex(pin), 'Ed25519', false, ['verify']) : null;
+          const [spec] = await join({...config, providers:[provider]}, token);
+          return {room:spec.room, open:peerWires(spec, publicKey)};
+        })();
+        key = {references:0, ready};
+        active.set(address, key);
+      }
+      clearTimeout(key.idle);
+      key.references++;
+      function release() {
+        if (--key.references !== 0) return;
+        // Keep rendezvous warm briefly for a replacement socket on the same machine.
+        key.idle = setTimeout(() => {
+          active.delete(address);
+          key.ready.then(({room}) => room.leave()).catch(quiet);
+        }, 12000);
+      }
+      try {
+        const session = await key.ready;
+        signal.throwIfAborted();
+        return session.open(release);
+      } catch (error) {
+        release();
+        throw error;
+      }
+    }];
   });
 }
 

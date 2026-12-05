@@ -51,6 +51,13 @@ export function networkConfig(input) {
       return {type, urls: [...new Set(urls.map(value => validateURL(value, 'wss:')))]};
     }
     if (type === 'firebase') return {type, url:validateURL(url, 'https:')};
+    if (type === 'nkn') {
+      const endpoints = urls ?? [url];
+      if (!Array.isArray(endpoints) || !endpoints.length || endpoints.length > 8) throw new Error('Invalid NKN gateways.');
+      const gateways = [...new Set(endpoints.map(value => validateURL(value, 'wss:')))];
+      if (gateways.some(address => new URL(address).search)) throw new Error('NKN gateways may not contain queries.');
+      return {type, urls:gateways};
+    }
     if (type === 'supabase' && typeof key === 'string' && key.length <= 2048 && key) {
       return {type, url:validateURL(url, 'https:'), key};
     }
@@ -134,7 +141,7 @@ export function createNetwork(connect) {
   const strategies = {nats, nostr, mqtt, torrent, websocket, supabase, firebase};
   return async (config, token, options = {}) => {
     const {room, password} = await roomCredentials(token);
-    return config.providers.map(provider => {
+    return config.providers.filter(provider => provider.type !== 'nkn').map(provider => {
       const {type, urls, url, key} = provider;
       const relayConfig = type === 'supabase' ? {supabaseKey:key} : urls ? {urls, redundancy:urls.length} : {};
       return {type, roomHash:room, room:strategies[type]({

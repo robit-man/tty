@@ -6,6 +6,7 @@ import { wsconnect } from '@nats-io/nats-core';
 import { RTCPeerConnection } from 'werift';
 import WebSocket from 'ws';
 import { createNetwork, networkConfig, peerFrame, peerFrameLimit, peerProof, streamId } from '../shared/tty-network.mjs';
+import { nknSeed } from '../shared/tty-nkn.mjs';
 
 const quiet = () => {};
 // Node's built-in WebSocket cannot upgrade on the broker's JIT-less runtime.
@@ -94,18 +95,50 @@ function bindRoom({room, roomHash}) {
 }
 
 for (const spec of rooms) bindRoom(spec);
-if (!rooms.length) process.exit(1);
+const readiness = rooms.map(({room}) => room.ready);
+let nkn;
+if (config.providers.some(({type}) => type === 'nkn')) {
+  const {createNknClient, forwardNkn} = await import('./nkn-stream.mjs');
+  const seed = Buffer.from(await nknSeed(token));
+  nkn = createNknClient({seed:seed.toString('hex')});
+  seed.fill(0);
+  nkn.listen();
+  nkn.onSession(async session => {
+    if (openSockets.size >= 24) {
+      await session.close().catch(quiet);
+      return;
+    }
+    const socket = new WebSocket('ws://127.0.0.1:' + port + '/ws/v2', {
+      handshakeTimeout:4000, maxPayload:peerFrameLimit
+    });
+    socket.on('error', quiet);
+    const entry = {socket};
+    openSockets.add(entry);
+    try {
+      await once(socket, 'open');
+      await forwardNkn(session, socket);
+    } catch (_) {
+      socket.close();
+      await session.close().catch(quiet);
+    } finally {
+      openSockets.delete(entry);
+    }
+  });
+  readiness.push(new Promise(resolve => nkn.onConnect(resolve)));
+}
+if (!readiness.length) process.exit(1);
 const shutdown = new AbortController();
 reader.once('close', () => shutdown.abort());
 process.once('SIGTERM', () => shutdown.abort());
 process.once('SIGINT', () => shutdown.abort());
 process.on('SIGPIPE', quiet);
 try {
-  await Promise.any(rooms.map(({room}) => room.ready));
+  await Promise.any(readiness);
   process.stdout.write('ready\n');
   if (!shutdown.signal.aborted) await once(shutdown.signal, 'abort');
 } finally {
   for (const {socket} of openSockets) socket.close();
+  nkn?.close();
   await Promise.race([Promise.allSettled(rooms.map(({room}) => room.leave())),
     new Promise(resolve => setTimeout(resolve, 1500))]);
   reader.close();

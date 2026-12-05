@@ -6,6 +6,7 @@ import DHT from 'bittorrent-dht';
 import {brokerRoutes, capabilityToken, rendezvous} from '../shared/tty-broker.mjs';
 import {networkConfig} from '../shared/tty-network.mjs';
 import {directoryIdentity, verifyRoutes} from '../shared/tty-pkarr.mjs';
+import {nknAddress} from '../shared/tty-nkn.mjs';
 import {meshMailbox} from '../scripts/tty-mesh-mailbox.mjs';
 import {pkarrRelay, verifyMutable} from '../scripts/tty-pkarr-dht.mjs';
 
@@ -26,6 +27,14 @@ test('provider and directory configuration require TLS and allow disabling Point
     assert.throws(() => brokerRoutes([{type:'mqtt', url}]));
   }
   assert.throws(() => networkConfig({legacyRelay:false}));
+  assert.throws(() => networkConfig({providers:[{type:'nkn', url:'ws://nkn.example'}]}));
+  assert.deepEqual(networkConfig({legacyRelay:false, providers:[{type:'nkn', url:'wss://nkn.example'}]}).providers,
+    [{type:'nkn', urls:['wss://nkn.example/']}]);
+});
+
+test('derives the same NKN address as the native client from a 32-byte capability', async () => {
+  const token = Buffer.from(Array.from({length:32}, (_, index) => index)).toString('base64url');
+  assert.equal(await nknAddress(token), '17ae87a05c3315303093e505a4669c05bf18e0356cab68a62444dad6e13ba896');
 });
 
 test('validates Python-signed Pkarr records and rejects tampering, replay and unauthorized origins', async () => {
