@@ -1,0 +1,90 @@
+const maxFrame = 65535 + 1;
+const maxQueue = 1024 * 1024;
+
+export async function httpBroker(route, topic, receive, disconnected, signal) {
+  const controller = new AbortController();
+  const [prefix, id] = topic.split('.out.');
+  const url = route.url.replace(/\/$/, '') + '/v1/mesh/' + prefix + '/' + id;
+  let closed = false, outbound = Promise.resolve(), queued = 0;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    controller.abort();
+  };
+  const failed = () => { if (!closed) { close(); disconnected(); } };
+  const request = async (method, body, stream = false) => {
+    const response = await fetch(url, {method, body, redirect:'error', credentials:'omit', cache:'no-store',
+      headers:{...(body ? {'Content-Type':'application/octet-stream'} : {}), ...(stream ? {Accept:'text/event-stream'} : {})},
+      signal:stream ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])});
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      throw new Error('TTY HTTP broker refused the request.');
+    }
+    return response;
+  };
+  const read = async response => {
+    const length = Number(response.headers.get('Content-Length'));
+    if (!Number.isSafeInteger(length) || length > maxFrame || length < 0) {
+      await response.body?.cancel();
+      throw new Error('Invalid TTY HTTP response length.');
+    }
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    const packet = new Uint8Array(length);
+    let offset = 0;
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        if (offset + value.length > length) throw new Error('Oversized TTY HTTP response.');
+        packet.set(value, offset);
+        offset += value.length;
+      }
+      if (offset !== length) throw new Error('Incomplete TTY HTTP response.');
+      if (offset) receive(packet);
+    } finally {
+      await reader.cancel();
+    }
+  };
+  const events = async () => {
+    const response = await request('GET', undefined, true);
+    if (!response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
+      await response.body?.cancel();
+      throw new Error('TTY HTTP broker does not provide an event stream.');
+    }
+    let text = '';
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      text += chunk;
+      if (text.length > 2 * maxFrame) throw new Error('Oversized TTY event.');
+      let end;
+      while ((end = text.indexOf('\n')) !== -1) {
+        const event = text.slice(0, end);
+        text = text.slice(end + 1);
+        if (event.startsWith('data: ')) receive(Uint8Array.from(atob(event.slice(6)), char => char.charCodeAt(0)));
+      }
+    }
+    failed();
+  };
+  const poll = async () => {
+    while (!closed) {
+      await read(await request('GET'));
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  };
+  signal.addEventListener('abort', close, {once:true});
+  try {
+    signal.throwIfAborted();
+    await (await request('PUT')).body?.cancel();
+    signal.throwIfAborted();
+    void (route.type === 'sse' ? events() : poll()).catch(failed);
+    return {close, publish(_name, packet) {
+      queued += packet.length;
+      if (queued > maxQueue) { failed(); return; }
+      outbound = outbound.then(async () => {
+        if (!closed) await (await request('POST', packet)).body?.cancel();
+      }).catch(failed).finally(() => { queued -= packet.length; });
+    }};
+  } finally {
+    signal.removeEventListener('abort', close);
+  }
+}

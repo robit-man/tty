@@ -48,9 +48,13 @@ The room address comes from a per-user random identity stored on the host. At st
 
 Run the hosted relay tests using `TTY_RELAY_TEST_URL=wss://tty-relay.pointblankllc.com` with the companion tray repo’s `tests/test_relay.py`. The relay Worker configuration is in [relay/wrangler.toml](relay/wrangler.toml).
 
+### Decentralized transports
+
+Use a raw Relay key with native brokers, a standalone WebSocket relay, or WebRTC. The [transport protocol and registry guide](docs/decentralized-transport.md) explains how to run on any HTTPS static host with Pointblank disabled.
+
 ### Peer signaling for a persistent Relay key
 
-A configured TTY page starts the machine connection over TTY Relay and WebRTC concurrently. Each signaling provider can introduce the same browser and machine independently. On peer routes, TTY verifies an Ed25519 proof against the machine's installed public key pin. The proof ties the challenge to both WebRTC peers and the Relay key's room. TTY selects the first connection that completes the existing Noise handshake, then closes the other attempts before sending SSH authentication. Subsequent terminal, desktop, and file operations use the existing gateway. Reconnect starts a fresh race and uses the existing session resume protocol.
+A configured TTY page starts the machine connection over TTY Relay and WebRTC concurrently. Each signaling provider can introduce the same browser and machine independently. On peer routes with an installed public key pin, TTY verifies an Ed25519 host proof. The proof ties the challenge to both WebRTC peers and the Relay key's room. TTY selects the first connection that completes the existing Noise handshake, then closes the other attempts before sending SSH authentication. Subsequent terminal, desktop, and file operations use the existing gateway. Reconnect starts a fresh race and uses the existing session resume protocol.
 
 The 64-character Relay key remains the same when routes change or the host restarts. TTY derives separate room and sign-in material from that key. **Cycle Relay address** still rotates the host's private identity and invalidates the old key. Networks can block every route, particularly direct WebRTC across strict NATs. Supply operator-approved TURN endpoints if the network requires relayed WebRTC.
 

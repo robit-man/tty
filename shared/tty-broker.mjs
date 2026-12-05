@@ -1,0 +1,228 @@
+import {connect as connectMQTT} from 'mqtt';
+import {textBroker} from './tty-broker-text.mjs';
+import {httpBroker} from './tty-broker-http.mjs';
+
+const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+const encoder = new TextEncoder();
+const healthByRoute = new Map();
+export const espFrameLimit = 2064;
+const hostFrameLimit = 65535;
+
+export function capabilityToken(value) {
+  if (!/^[0-9a-f]{64}$/i.test(value)) throw new Error('Invalid Relay key.');
+  return btoa(String.fromCharCode(...value.match(/../g).map(byte => parseInt(byte, 16))))
+    .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export async function rendezvous(token, purpose = 'lookup') {
+  const bytes = await crypto.subtle.digest('SHA-256', encoder.encode('tty-relay-' + purpose + '-v1:' + token));
+  return hex(new Uint8Array(bytes));
+}
+
+export function brokerRoutes(routes = []) {
+  if (!Array.isArray(routes) || routes.length > 12) throw new Error('Invalid TTY broker routes.');
+  const seen = new Set();
+  return routes.map(({type, url}) => {
+    if (!['mqtt', 'nats', 'nostr', 'stomp', 'centrifugo', 'https', 'sse', 'relay'].includes(type) || typeof url !== 'string') throw new Error('Unsupported TTY broker route.');
+    const endpoint = new URL(url);
+    const protocol = ['https', 'sse'].includes(type) ? 'https:' : 'wss:';
+    if (endpoint.protocol !== protocol || endpoint.username || endpoint.password ||
+        /[?#\s]/.test(url) || endpoint.port === '0' || url.length > 2048) throw new Error('Broker URLs require TLS without credentials, query parameters or fragments.');
+    const key = type + ':' + endpoint.href;
+    if (seen.has(key)) throw new Error('Duplicate TTY broker route.');
+    seen.add(key);
+    return {type, url:endpoint.href};
+  });
+}
+
+function waitFor(signal, ms) {
+  if (!ms) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const cancel = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', cancel, {once:true});
+  });
+}
+
+async function nats(url, topic, receive, disconnected, signal, connect) {
+  const client = await connect({servers:url, reconnect:false, ignoreServerUpdates:true, timeout:4000, pingInterval:15000});
+  const cancel = () => void client.close();
+  signal.addEventListener('abort', cancel, {once:true});
+  try {
+    signal.throwIfAborted();
+    client.subscribe(topic, {callback(error, packet) {
+      if (error) disconnected();
+      else receive(packet.data);
+    }});
+    void client.closed().then(disconnected, disconnected);
+    await client.flush();
+    signal.throwIfAborted();
+    return {publish:(subject, packet) => client.publish(subject, packet), close:cancel};
+  } catch (error) {
+    cancel();
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+function mqtt(url, topic, receive, disconnected, signal) {
+  const client = connectMQTT(url, {protocolVersion:4, reconnectPeriod:0, connectTimeout:4000, clean:true,
+    queueQoSZero:false, keepalive:15, resubscribe:false});
+  return new Promise((resolve, reject) => {
+    const close = () => client.end(true);
+    let closed = false;
+    const fail = () => {
+      if (closed) return;
+      closed = true;
+      signal.removeEventListener('abort', fail);
+      reject(new Error('MQTT connection closed.'));
+      close();
+      disconnected();
+    };
+    signal.addEventListener('abort', fail, {once:true});
+    client.on('error', fail);
+    client.on('close', fail);
+    client.on('message', (name, packet) => { if (name === topic) receive(packet); });
+    client.once('connect', () => {
+      client.subscribe(topic, {qos:0}, (error, granted) => {
+        if (error || granted?.[0]?.qos !== 0) { fail(); return; }
+        signal.removeEventListener('abort', fail);
+        resolve({close, publish:(name, packet) => client.publish(name, packet, {qos:0}, error => {
+          if (error) fail();
+        })});
+      });
+    });
+    if (signal.aborted) fail();
+  });
+}
+
+async function openBroker(route, token, signal, profile, connectNATS) {
+  const lookup = await rendezvous(token);
+  const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const topic = 'tty.' + profile + '.v1.' + lookup;
+  const outbound = topic + '.in';
+  const incoming = topic + '.out.' + id;
+  const limit = profile === 'esp' ? espFrameLimit : hostFrameLimit;
+  const tag = encoder.encode(id);
+  const wire = new EventTarget();
+  let connection, state = 0;
+  Object.defineProperty(wire, 'readyState', {get:() => state});
+  wire.route = route.type.toUpperCase();
+  wire.frameLimit = limit;
+  wire.profile = profile;
+
+  function finish() {
+    if (state === 3) return;
+    state = 3;
+    connection?.close();
+    wire.dispatchEvent(new Event('close'));
+  }
+  function receive(packet) {
+    if (state !== 1) return;
+    if (packet.length === 1 && packet[0] === 2) { wire.peerClosed = true; finish(); return; }
+    if (packet[0] !== 1 || packet.length < 18 || packet.length > limit + 1) return;
+    const data = new Uint8Array(packet.subarray(1)).buffer;
+    wire.dispatchEvent(new MessageEvent('message', {data}));
+  }
+
+  function publish(kind, bytes) {
+    const packet = new Uint8Array(tag.length + 1 + bytes.byteLength);
+    packet.set(tag);
+    packet[tag.length] = kind;
+    packet.set(bytes, tag.length + 1);
+    connection.publish(outbound, packet);
+  }
+  wire.send = data => {
+    if (state !== 1) return;
+    const bytes = new Uint8Array(data);
+    if (bytes.length > limit) throw new Error('TTY broker frame too large.');
+    publish(1, bytes);
+  };
+  wire.close = () => {
+    if (state === 1) {
+      try { publish(2, new Uint8Array()); } catch (_) {}
+    }
+    finish();
+  };
+
+  try {
+    signal.throwIfAborted();
+    if (route.type === 'nats') connection = await nats(route.url, incoming, receive, finish, signal, connectNATS);
+    else if (route.type === 'mqtt') connection = await mqtt(route.url, incoming, receive, finish, signal);
+    else if (['https', 'sse'].includes(route.type)) connection = await httpBroker(route, incoming, receive, finish, signal);
+    else connection = await textBroker(route, incoming, receive, finish, signal);
+    signal.throwIfAborted();
+    if (state === 3) throw new Error('Broker disconnected.');
+    state = 1;
+    return wire;
+  } catch (error) {
+    connection?.close();
+    throw error;
+  }
+}
+
+export function brokerCandidates(routes, token, connectNATS) {
+  const now = Date.now();
+  const ordered = routes.flatMap(route => (route.type === 'relay' ? ['relay'] : ['host', 'esp']).map(profile => {
+    const key = JSON.stringify([route.type, route.url, profile]);
+    return {route, profile, key, health:healthByRoute.get(key)};
+  })).sort((a, b) => (b.health?.success || 0) - (a.health?.success || 0));
+  const candidates = ordered.map(({route, profile, key, health}, index) => {
+    const delay = (health?.until > now ? Math.min(5000, health.until - now) : 0) +
+      index * 90 + (profile === 'esp' ? 600 : 0);
+    function remember(value) {
+      if (!healthByRoute.has(key) && healthByRoute.size >= 96) healthByRoute.delete(healthByRoute.keys().next().value);
+      healthByRoute.set(key, value);
+    }
+    function failed() {
+      const failures = Math.min(5, (healthByRoute.get(key)?.failures ?? 0) + 1);
+      remember({failures, until:Date.now() + (500 * 2 ** failures) * (1 + Math.random() / 4)});
+    }
+    return async signal => {
+      await waitFor(signal, delay);
+      try {
+        const wire = profile === 'relay' ? await openRelay(route.url, token, signal) :
+          await openBroker(route, token, signal, profile, connectNATS);
+        wire.authenticated = () => remember({success:Date.now()});
+        wire.failed = () => { if (!signal.aborted) failed(); };
+        return wire;
+      } catch (error) {
+        if (!signal.aborted) failed();
+        throw error;
+      }
+    };
+  });
+  return candidates;
+}
+
+export async function openRelay(url, token, signal, knownAddress) {
+  const base = url.replace(/\/$/, '');
+  let address = knownAddress;
+  if (!address) {
+    const response = await fetch(base.replace(/^wss:/, 'https:') + '/v1/resolve', {
+      headers:{'X-TTY-Lookup':await rendezvous(token)}, credentials:'omit', cache:'no-store', redirect:'error', signal
+    });
+    if (!response.ok || !response.body) throw new Error('Relay lookup failed.');
+    const reader = response.body.getReader();
+    try {
+      address = '';
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        if (address.length + value.length > 64) throw new Error('Invalid Relay address.');
+        address += String.fromCharCode(...value);
+      }
+    } finally { await reader.cancel(); }
+    if (!/^[a-f0-9]{64}$/.test(address)) throw new Error('Invalid Relay address.');
+  }
+  const admission = await rendezvous(token, 'admission');
+  signal.throwIfAborted();
+  const wire = new WebSocket(base + '/v1/terminal/' + address, ['tty.relay.v1', admission]);
+  wire.route = base === 'wss://tty.pointblankllc.com' ? 'TTY Relay' : 'WebSocket relay';
+  return wire;
+}

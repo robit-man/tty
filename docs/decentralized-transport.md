@@ -1,0 +1,82 @@
+# Decentralized transport
+
+A TTY Relay key is a 32-byte capability written as 64 hexadecimal characters. Use the same key when the hosting site, broker, network, or IP address changes. The Quick Tunnel host retains the key in its existing private identity file. Cycling the key revokes the old capability and changes its rendezvous identifiers.
+
+The browser converts the key into an unpadded Base64URL token locally. The lookup and admission values are the lowercase SHA-256 digests of UTF-8 strings formed by appending that token to `tty-relay-lookup-v1:` and `tty-relay-admission-v1:` respectively. Brokers receive derived identifiers, ciphertext, and operational metadata. SSH usernames and authentication are carried inside Noise. A person with the capability can authenticate as a Noise peer. SSH still verifies the host and authenticates the remote account.
+
+## Configure operators and hosts
+
+Configure at least two brokers run by independent operators when a deployment needs redundancy. Use operators that authorize this traffic. The endpoints in the ESP-TTY v22 sketch are test infrastructure. The checked-in default HTML enables the existing Pointblank Relay for upgrades from earlier releases. To operate independently, provision the other routes and set `legacyRelay` to `false`. Each participant needs at least one reachable shared route or directory, including after a network change.
+
+For example, save a registry with the endpoints you operate or are authorized to use.
+
+```json
+{
+  "legacyRelay": false,
+  "routes": [
+    {"type": "nats", "url": "wss://nats.example.net/"},
+    {"type": "mqtt", "url": "wss://mqtt.example.org/mqtt"},
+    {"type": "relay", "url": "wss://relay.example.com/tty"}
+  ]
+}
+```
+
+1. Save the registry as `~/.config/pointblank-tty/signaling.json` for the Unix account that runs Quick Tunnel. Restart Relay mode to load it. Use the same registry for the local `wssh` client if it needs those providers.
+2. Run `npm ci --ignore-scripts` and `npm run build` in TTY. Then run `node scripts/configure-transports.mjs registry.json /path/to/publish/index.html`.
+3. Serve that HTML from any HTTPS static origin and path. Submit the raw key in the normal connection form. Provide the remote SSH username as login information. An ESP chat accepts a nickname or uses `guest` when the field is blank. A v3 link from another HTTPS origin is also accepted. New v3 links use the actual frontend path.
+
+See the [registry schema](transport-registry.schema.json). The `relay` boolean remains an alias. The `routes` list supports multiple URLs per family, one entry per endpoint. Broker URLs require TLS and exclude user information, queries, and fragments. The separate `providers` list configures the existing WebRTC and Trystero transports. Those use an optional host-owned Ed25519 pin when configured. A bare capability can still authenticate the Noise connection without a host pin. Pinning adds a separate host identity check.
+
+The browser runs up to eight candidate attempts at once. It staggers new routes, temporarily delays failed endpoints, and prioritizes routes that recently completed a handshake. A route wins only after the Noise reply verifies. The browser then closes redundant connections and sends the application hello on the winner. After a transport loss, an existing SSH terminal can resume its PTY. A v22 chat reconnect opens a new chat attachment. Protected chat prompts for the room password again.
+
+## Carrier formats
+
+| Registry type | Framing | Operator prerequisites |
+| --- | --- | --- |
+| `relay` | Existing `/v1/host/<address>`, `/v1/terminal/<address>`, and `/v1/resolve` API | Run a compatible Relay or the standalone WebSocket relay below |
+| `nats` | Core binary publish and subscribe over WSS | Enable WebSocket and permit the TTY subjects |
+| `mqtt` | MQTT 3.1.1 QoS 0, non-retained messages on exact dotted topics | Enable WSS and permit the TTY topics |
+| `nostr` | NIP-01 ephemeral event 25081, `t` tag with the exact topic and standard Base64 in `content` | Allow signed ephemeral events. The Quick Tunnel Python runtime requires `coincurve` for Schnorr |
+| `stomp` | STOMP 1.2 over `v12.stomp`, destination `/topic/<topic>`, Base64 body | Configure authenticated access at the operator edge as appropriate and subscription receipts |
+| `centrifugo` | JSON WebSocket subscribe/publish with Base64 in `data.b` | Permit the browser origin and the applicable channel operations |
+| `https` | `PUT` registers, `POST` enqueues a single binary frame, `GET` returns the next frame | Run a v22-compatible mailbox |
+| `sse` | The same mailbox with SSE for browser reception | An SSE-capable mailbox. The native host continues to poll |
+| WebRTC | Existing Trystero peer streams. Torrent trackers, NATS, MQTT, Nostr, and WebSocket signaling are supported along with provisioned Supabase or Firebase | Configure the host companion and ICE connectivity |
+
+Run `node scripts/tty-websocket-relay.mjs` or `node scripts/tty-mesh-mailbox.mjs` behind an operator-managed TLS reverse proxy. The processes listen on loopback and default to port 8080. Set `TTY_WS_RELAY_PORT` or `TTY_MAILBOX_PORT` when running both. The reference relays keep routing state in memory. Apply operator access policy and quotas before publishing an endpoint to the public internet. TLS and Noise still protect the application traffic.
+
+For a mailbox, a route URL can include a prefix. The client appends `/v1/mesh/<topic>/<participant>`. The Quick Tunnel or ESP participant is `node`. Client POST bodies include their own 32-byte ASCII ID. Host POST bodies include the destination ID, which the mailbox strips before client reception. SSE wraps the same response frame in standard Base64. Both sides limit frame size and queue depth.
+
+## ESP-TTY compatibility
+
+The native v22 topic is `tty.esp.v1.<lookup>`. Publish client-to-host on `<topic>.in` and host-to-client on `<topic>.out.<clientID>`. Every connection chooses a fresh 128-bit random client ID in lowercase ASCII hexadecimal. A client envelope begins with those 32 bytes. A host envelope omits them. The next byte is `0x01` for a Noise frame or `0x02` with no body for optional close.
+
+The handshake uses `Noise_NNpsk0_25519_AESGCM_SHA256`, prologue `tty-websocket-v2`, and 48-byte initiator and responder frames. An ESP record fits 2,064 encrypted bytes, including the 16-byte GCM tag and the encrypted type byte. This leaves 2,047 bytes per application payload. Each route attempt uses a new Noise handshake. Authentication failure on an out-of-order or replayed frame closes the affected connection.
+
+Quick Tunnel adds a `tty.host.v1.<lookup>` profile with the same envelope and 65,535-byte maximum to carry desktop, file, and serial workloads. Native clients race this profile and the ESP profile automatically. ESP-TTY chat uses its own application behavior. The v22 firmware selects native STOMP, Centrifugo, and HTTPS polling at build time. SSE is browser-side. WebRTC and its signaling providers require a gateway for ESP nodes.
+
+Use a Nostr relay that returns `EOSE` to the ESP-TTY v22 subscription with `limit: 0`. Some relays only return that marker for positive limits. TTY and Quick Tunnel use `limit: 1` with a short time window and verify the fresh Noise handshake independently of Nostr's event delivery.
+
+## Pkarr directory
+
+An operator can add `directory.relays` containing multiple HTTPS Pkarr relays. On the browser, set `directory.allowOrigins` to the exact authorized HTTPS or WSS origins for discovered brokers. Known static routes keep connecting if every directory is offline.
+
+TTY derives a directory Ed25519 seed using HMAC-SHA256 with the binary capability as key and `tty-pkarr-signing-v1` as the label. The lookup name is that public key encoded in z-base-32. The BEP-44 value is one canonical DNS TXT record at `_tty.<lookup-name>`. Its UTF-8 content is a version 1 JSON manifest with the expiry in Unix seconds and the route list. The sequence is a Unix microsecond timestamp. The client verifies the BEP-44 signature, sequence freshness, expiry, size and configured destination policy. It retains the most recent valid sequence in memory for the browser session. Configure exact allowed origins separately from the directory relays. Any holder of the communication capability can reproduce the directory signing key. Existing host-owned WebRTC pins remain independent of this directory signature. [Pkarr relay protocol](https://github.com/pubky/pkarr/blob/main/design/relays.md)
+
+## Migration and verification
+
+Existing identities, v3 links, raw keys, and direct Cloudflare links continue to work with the default registry. Add and verify independent providers before turning off the legacy route. Make the switch in both the frontend deployment and the Quick Tunnel host registry. Rotating the key is only necessary to revoke a capability.
+
+Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bounds, and mailbox framing. Run `tests/browser-native-brokers.mjs` with Playwright, a test cert, a key, an SSH user and the desired fixture routes. The Quick Tunnel repository provides `tests/native-broker-host.py` for that test. Use a fresh browser context, operator-controlled test brokers, and explicit failure injection. The browser test blocks Pointblank DNS and checks that the same SSH PTY survives the loss of the winning route. `TTY_TEST_MALICIOUS_RELAY=1` supplies a forged Noise reply. `TTY_TEST_BROKERS_DOWN=1` closes all fixture routes.
+
+| Local browser and host verification | Result |
+| --- | --- |
+| NATS 2.10.7 and Mosquitto 2.0.18 | Resumed one OpenSSH PTY from NATS through MQTT with Pointblank DNS blocked, including with the legacy route enabled |
+| Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
+| Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |
+| Native test mailboxes | Resumed one PTY from SSE through HTTPS polling |
+| Local Pkarr HTTP fixture | A fresh browser with no static routes connected using the signed route record and resumed on an alternate route |
+| Invalid handshake and unavailable providers | Rejected the forged 48-byte Noise reply before application traffic, and surfaced a controlled failure with all routes unavailable |
+| ESP v22 wire fixture | Joined as `guest` using only the key and exchanged a chat command under the 2,064-byte frame limit |
+
+The ESP fixture exercises the wire and an independent Noise implementation in software. For physical acceptance, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Physical ESP32-C6, real CGNAT and network roaming, public Mainline DHT, and production broker qualification remain to be verified. NKN, Waku, Zenoh, and Matrix are extension points awaiting adapters.

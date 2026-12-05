@@ -5,6 +5,8 @@ import { joinRoom as torrent } from '@trystero-p2p/torrent';
 import { joinRoom as websocket } from '@trystero-p2p/ws-relay';
 import { joinRoom as supabase } from '@trystero-p2p/supabase';
 import { joinRoom as firebase } from '@trystero-p2p/firebase';
+import { brokerRoutes } from './tty-broker.mjs';
+import { directoryConfig } from './tty-pkarr.mjs';
 
 const encoder = new TextEncoder();
 const appId = 'pointblank.tty.rendezvous.v1';
@@ -34,11 +36,13 @@ function validateURL(value, protocol) {
 }
 
 export function networkConfig(input) {
-  if (!Array.isArray(input?.providers) || input.providers.length > 12) {
+  const configuredProviders = input?.providers ?? [];
+  if (!input || typeof input !== 'object' || !Array.isArray(configuredProviders) || configuredProviders.length > 12 ||
+      ('legacyRelay' in input && typeof input.legacyRelay !== 'boolean')) {
     throw new Error('Invalid signaling provider list.');
   }
   const names = new Set();
-  const providers = input.providers.map(provider => {
+  const providers = configuredProviders.map(provider => {
     const {type, urls, url, key} = provider;
     if (names.has(type)) throw new Error('Combine endpoints of the same type in one provider.');
     names.add(type);
@@ -52,7 +56,10 @@ export function networkConfig(input) {
     }
     throw new Error('Unsupported signaling provider.');
   });
-  if (input.relay === false && !providers.length) throw new Error('Select at least one signaling provider.');
+  const routes = brokerRoutes(input.routes);
+  const directory = directoryConfig(input.directory);
+  const relay = input.legacyRelay ?? input.relay !== false;
+  if (!relay && !providers.length && !routes.length && !directory?.relays.length) throw new Error('Select at least one signaling provider.');
   const iceServers = input.iceServers ?? [];
   if (!Array.isArray(iceServers) || iceServers.length > 8 || iceServers.some(server => {
     const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
@@ -61,7 +68,7 @@ export function networkConfig(input) {
   const pinned = Object.entries(input.hostKeys ?? {});
   if (pinned.length > 4096 || pinned.some(([room, key]) => !hexKey.test(room) ||
     typeof key !== 'string' || !hexKey.test(key))) throw new Error('Invalid peer host key pins.');
-  return {providers, iceServers, hostKeys:new Map(pinned), relay: input.relay !== false};
+  return {providers, routes, directory, iceServers, hostKeys:new Map(pinned), relay};
 }
 
 export async function roomCredentials(token) {

@@ -1,5 +1,7 @@
 import { createNetwork, decodeHex, networkConfig, peerFrame, peerProof,
   randomStream, roomCredentials } from './tty-network.mjs';
+import { brokerCandidates, capabilityToken, openRelay, rendezvous } from './tty-broker.mjs';
+import { discoverRoutes } from './tty-pkarr.mjs';
 
 const quiet = () => {};
 const join = createNetwork(window.TTYShareVendor.connect);
@@ -9,7 +11,7 @@ try {
   config = networkConfig(JSON.parse(document.getElementById('tty-network-config').textContent));
 } catch (error) {
   console.error('TTY signaling configuration:', error.message);
-  config = {providers:[], iceServers:[], hostKeys:new Map(), relay:false};
+  config = {providers:[], routes:[], iceServers:[], hostKeys:new Map(), relay:false};
 }
 
 function peerWires({type, room, roomHash}, hostKey) {
@@ -33,7 +35,7 @@ function peerWires({type, room, roomHash}, hostKey) {
     if (!entry || entry.peer || typeof signature !== 'string' || !/^[a-f0-9]{128}$/.test(signature)) return;
     try {
       const self = await room.getSelf();
-      const verified = await crypto.subtle.verify('Ed25519', hostKey, decodeHex(signature),
+      const verified = !hostKey || await crypto.subtle.verify('Ed25519', hostKey, decodeHex(signature),
         peerProof(roomHash, id, self.peerId, peerId));
       if (verified && streams.get(id) === entry && !entry.peer) entry.open(peerId);
     } catch (_) {}
@@ -100,8 +102,7 @@ export function browserRoutes(token) {
       const ready = (async () => {
         const {room} = await roomCredentials(token);
         const pin = config.hostKeys.get(room);
-        if (!pin) throw new Error('No trusted peer key for this Relay key.');
-        const publicKey = await crypto.subtle.importKey('raw', decodeHex(pin), 'Ed25519', false, ['verify']);
+        const publicKey = pin ? await crypto.subtle.importKey('raw', decodeHex(pin), 'Ed25519', false, ['verify']) : null;
         const [spec] = await join({...config, providers:[provider]}, token);
         return {room:spec.room, open:peerWires(spec, publicKey)};
       })();
@@ -130,5 +131,11 @@ export function browserRoutes(token) {
 }
 
 window.TTYNetwork = Object.freeze({
-  enabled: Boolean(config.providers.length) || !config.relay, relay:config.relay, browserRoutes
+  relay:config.relay, capabilityToken, rendezvous, openRelay,
+  browserRoutes: token => [...brokerCandidates(config.routes, token, window.TTYShareVendor.connect), ...browserRoutes(token)],
+  discover: config.directory?.relays.length ? async (token, signal) => {
+    const routes = await discoverRoutes(config.directory, token, signal);
+    const additional = routes.filter(route => !config.routes.some(known => known.type === route.type && known.url === route.url));
+    return brokerCandidates(additional, token, window.TTYShareVendor.connect);
+  } : null
 });
