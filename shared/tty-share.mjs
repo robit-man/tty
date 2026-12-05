@@ -1,4 +1,4 @@
-export function createTTYShare(connect, location) {
+export function createTTYShare(connect, location, openCarriers) {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', {fatal: true});
   const relay = 'wss://demo.nats.io:8443';
@@ -74,7 +74,8 @@ export function createTTYShare(connect, location) {
     return pack(['tty-share-pin', version, room, attempt, mode, permissions ? [permissions.view, permissions.write] : null, pin]);
   }
 
-  async function openRelay() {
+  async function openRelay(invite, host) {
+    if (openCarriers) return openCarriers(invite, host, relay);
     return connect({servers: relay, reconnect: false, ignoreServerUpdates: true,
       timeout: 8000, pingInterval: 15000, maxPingOut: 2, waitOnFirstConnect: false});
   }
@@ -101,7 +102,7 @@ export function createTTYShare(connect, location) {
       this.lastHeard = performance.now();
     }
 
-    get route() { return 'NATS'; }
+    get route() { return this.carrier?.label || 'NATS'; }
 
     cipher(seq, host) {
       const iv = new Uint8Array(12);
@@ -131,7 +132,7 @@ export function createTTYShare(connect, location) {
         new DataView(frame.buffer).setUint32(header.length, this.outSeq++);
         frame.set(new Uint8Array(encrypted), header.length + 4);
         const subject = first ? '.join' : (this.host ? '.down.' : '.up.') + this.attempt;
-        this.nc.publish(route(this.invite.room) + subject, frame);
+        await this.nc.publish(route(this.invite.room) + subject, frame, this.carrier);
       }).catch(() => {
         this.close('The sharing relay disconnected.', false);
       }).finally(() => {
@@ -172,9 +173,11 @@ export function createTTYShare(connect, location) {
         }
         this.queuedIn += frame.length + 64;
         this.inbox = this.inbox.then(async () => {
-          if (this.closed) return;
+          if (this.closed || (this.carrier && (this.carrier.slot !== message.carrier?.slot ||
+              this.carrier.peer !== message.carrier?.peer))) return;
           const body = await this.decrypt(frame);
           if (!body || this.closed) return;
+          this.carrier ??= message.carrier;
           const type = body[0];
           if (type === kind.end) this.close('Terminal sharing ended.', false);
           else if (type !== kind.ping) this.onPacket(type, body.subarray(1));
@@ -210,7 +213,7 @@ export function createTTYShare(connect, location) {
     const keyPair = await generateKey();
     const invite = {room: randomId(), hostKey: await publicKey(keyPair)};
     const pin = newPIN();
-    const nc = await openRelay();
+    const nc = await openRelay(invite, true);
     const url = new URL(location.pathname, location.origin);
     url.hash = 'ttyshare=' + version + '.' + invite.room + '.' + invite.hostKey;
     const seen = new Set();
@@ -230,7 +233,7 @@ export function createTTYShare(connect, location) {
       onClose(message);
     }
 
-    async function handle(frame) {
+    async function handle(frame, carrier) {
       if (Date.now() >= expires) {
         close('The invite has expired.');
         return;
@@ -242,6 +245,7 @@ export function createTTYShare(connect, location) {
       try {
         const keys = await deriveKeys(invite, attempt, guestKey, keyPair, true);
         const candidate = new Pair(nc, invite, attempt, guestKey, keys, true, onPacket, close);
+        candidate.carrier = carrier;
         const body = await candidate.decrypt(frame.subarray(109));
         if (closed) return;
         if (body?.[0] !== kind.join) return;
@@ -277,7 +281,7 @@ export function createTTYShare(connect, location) {
     subscription = nc.subscribe(route(invite.room) + '.join', {callback: (error, message) => {
       if (error || closed || pending || message.data.length < 130 || message.data.length > 1024) return;
       pending = true;
-      handle(message.data).catch(() => {}).finally(() => { pending = false; });
+      handle(message.data, message.carrier).catch(() => {}).finally(() => { pending = false; });
     }});
     nc.closed().then(() => close('The sharing relay disconnected.', false));
     try {
@@ -297,7 +301,7 @@ export function createTTYShare(connect, location) {
     const guestKey = await publicKey(keyPair);
     const keys = await deriveKeys(invite, attempt, guestKey, keyPair, false);
     const proof = await crypto.subtle.sign('HMAC', keys.proof, pinProofLink(invite.room, attempt, mode, permissions, pin));
-    const nc = await openRelay();
+    const nc = await openRelay(invite, false);
     let approved = false;
     const pair = new Pair(nc, invite, attempt, guestKey, keys, false, (type, bytes) => {
       if (!approved && type === kind.reject) {

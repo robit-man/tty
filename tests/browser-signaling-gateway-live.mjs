@@ -35,8 +35,9 @@ if (provider === 'matrix') {
 }
 const hostPort = Number(new URL(JSON.parse(registry).providers.find(({type}) => type === provider).urls[0]).port);
 const listen = (server, port = 0) => new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
-const server = createServer(tls, (_req, res) => res.writeHead(200, {'Content-Type':'text/html'}).end(html));
-let html;
+const server = createServer(tls, (request, res) => res.writeHead(200, {'Content-Type':'text/html'})
+  .end(request.url === '/nested/guest/' ? guestHtml : html));
+let html, guestHtml;
 await listen(server);
 const origin = 'https://localhost:' + server.address().port;
 const hostGateway = await create({...publisher, origins:[origin], tls});
@@ -46,11 +47,14 @@ try {
   await listen(hostGateway.server, hostPort);
   if (!sameGateway) await listen(gateway.server);
   const route = 'wss://localhost:' + gateway.server.address().port + '/v1/' + provider;
-  const providers = [{type:provider, urls:[route]}];
-  html = (await readFile(new URL('../index.html', import.meta.url), 'utf8')).replace(
+  const source = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const configured = url => source.replace(
     '<script type="application/json" id="tty-network-config">{"providers":[]}</script>',
-    '<script type="application/json" id="tty-network-config">' + JSON.stringify({legacyRelay:false, providers}) + '</script>'
+    '<script type="application/json" id="tty-network-config">' +
+      JSON.stringify({legacyRelay:false, providers:[{type:provider, urls:[url]}]}) + '</script>'
   );
+  html = configured(route);
+  guestHtml = configured('wss://localhost:' + hostPort + '/v1/' + provider);
   await new Promise((resolve, reject) => {
     const denied = new WebSocket(route, {origin:'https://unapproved.example', ca:cert});
     denied.on('unexpected-response', (_request, response) => {
@@ -68,8 +72,8 @@ try {
     }
   }
   browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM,
-    args:['--host-resolver-rules=MAP *.pointblankllc.com ~NOTFOUND', '--disable-features=WebRtcHideLocalIpsWithMdns']});
-  const page = await browser.newPage({ignoreHTTPSErrors:true});
+    args:['--host-resolver-rules=MAP *.pointblankllc.com ~NOTFOUND, MAP demo.nats.io ~NOTFOUND', '--disable-features=WebRtcHideLocalIpsWithMdns']});
+  const page = await browser.newPage({ignoreHTTPSErrors:true, permissions:['clipboard-read', 'clipboard-write']});
   await page.goto(origin + '/nested/tty/');
   await page.locator('#endpoint').fill((await load('relay-key')).trim());
   await page.locator('#username').fill((await load('ssh-user')).trim());
@@ -85,6 +89,39 @@ try {
   assert.ok((await page.locator('.stats-session-detail').textContent()).endsWith(' · WebRTC (' + label + ' signaling)'));
   console.log('PASS Chromium authenticated a real OpenSSH session over WebRTC using ' +
     (sameGateway ? 'one shared ' + label + ' gateway' : 'two ' + label + ' gateways') + ' with Pointblank DNS blocked');
+  if (process.env.TTY_SIGNAL_TEST_SHARE) {
+    await page.locator('#session-status').click();
+    await page.getByRole('button', {name:/Terminal sharing for pane/}).first().click();
+    await page.locator('#share-pin').waitFor();
+    const pin = (await page.locator('#share-pin').textContent()).trim();
+    await page.getByRole('button', {name:'Copy invite', exact:true}).click();
+    const invite = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(invite.startsWith(origin + '/nested/tty/#ttyshare='));
+    const guest = await browser.newPage({ignoreHTTPSErrors:true});
+    try {
+      await guest.goto(origin + '/nested/guest/');
+      await guest.getByRole('button', {name:'Join share', exact:true}).click();
+      await guest.locator('#share-link').fill(invite);
+      for (const [index, char] of [...pin].entries()) await guest.locator('.share-pin-cell').nth(index).fill(char);
+      await guest.getByRole('button', {name:'Verify PIN', exact:true}).click();
+      await page.locator('#share-approval').waitFor({timeout:15000});
+      assert.equal(await guest.locator('.terminal-panel[data-guest=true]').count(), 0);
+      await page.locator('#share-approval-permissions').getByRole('button', {name:'Write', exact:true}).click();
+      await page.getByRole('button', {name:'Approve and share', exact:true}).click();
+      await guest.locator('#share-dialog').waitFor({state:'hidden'});
+      await guest.locator('.terminal-panel[data-guest=true] .xterm-helper-textarea').focus();
+      await guest.keyboard.type('browser-peer-signaling');
+      await guest.keyboard.press('Enter');
+      const output = 'SSH_RECEIVED:browser-peer-signaling';
+      await page.getByText(output, {exact:true}).waitFor({timeout:10000});
+      await guest.getByText(output, {exact:true}).waitFor({timeout:10000});
+      await page.getByRole('button', {name:/End sharing with peer/}).click();
+      await guest.getByText('Terminal sharing ended.', {exact:true}).waitFor({timeout:8000});
+      console.log('PASS browser-to-browser PIN, owner approval, SSH input and output, and revocation over ' + label);
+    } finally {
+      await guest.close();
+    }
+  }
   if (process.env.TTY_QUICK_TUNNEL) {
     await page.close();
     const test = join(process.env.TTY_QUICK_TUNNEL, 'tests', 'native-peer-client.py');

@@ -29,7 +29,7 @@ let rendered = existing;
   rendered = rendered.slice(0, first + marker.length) + source + rendered.slice(last);
 }
 for (const [name, install] of [
-  ['tty-share', 'window.TTYShare = createTTYShare(window.TTYShareVendor.connect, location);'],
+  ['tty-share', 'window.TTYShare = createTTYShare(window.TTYShareVendor.connect, location, (...args) => window.TTYNetwork.shareRelay(...args));'],
   ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
   ['tty-desktop', 'window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);']
 ]) {

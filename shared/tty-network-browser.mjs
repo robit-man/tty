@@ -3,6 +3,7 @@ import { peerWires } from './tty-peer-wire.mjs';
 import { brokerCandidates, capabilityToken, openRelay, rendezvous } from './tty-broker.mjs';
 import { discoverRoutes } from './tty-pkarr.mjs';
 import { nknAddress } from './tty-nkn.mjs';
+import { shareRelay } from './tty-share-carriers.mjs';
 
 const quiet = () => {};
 const join = createNetwork(window.TTYShareVendor.connect);
@@ -64,6 +65,7 @@ export function browserRoutes(token) {
 
 window.TTYNetwork = Object.freeze({
   relay:config.relay, capabilityToken, rendezvous, openRelay,
+  shareRelay:(invite, host, legacy) => shareRelay(config, window.TTYShareVendor.connect, invite, host, legacy),
   browserRoutes: token => [...brokerCandidates(config.routes, token, window.TTYShareVendor.connect), ...browserRoutes(token)],
   discover: config.directory?.relays.length ? async (token, signal) => {
     const routes = await discoverRoutes(config.directory, token, signal);

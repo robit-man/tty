@@ -94,6 +94,8 @@ For the browser test, set `TTY_SIGNAL_TEST_PROVIDER=libp2p` and put an array of 
 
 Native `wssh` and `qtty` remote sessions can use the same WebRTC providers. Point the native client's `node` and `companion` settings to Node and the current TTY checkout's `scripts/tty-peer-host.mjs`. Its sibling `tty-peer-client.mjs` supplies the WebRTC wire. The native client handles Noise and SSH authentication. Set `TTY_QUICK_TUNNEL` to the Quick Tunnel checkout when running the gateway fixture to test its native client against the same real OpenSSH host.
 
+Browser terminal invites also join the configured WebRTC providers. A configured NATS route can carry the invite directly. Legacy deployments can use the existing NATS share service for compatibility. The guest races the invite request across the available carriers. The PIN check and owner approval take place before terminal data is shared. After a carrier authenticates, the encrypted share uses that carrier for ordered delivery. The invite still contains only its room and ephemeral host public key. Set `TTY_SIGNAL_TEST_SHARE=1` to qualify browser-to-browser sharing across the two fixture gateways, including approval, remote terminal input and revocation.
+
 ## ESP-TTY compatibility
 
 The native v22 topic is `tty.esp.v1.<lookup>`. Publish client-to-host on `<topic>.in` and host-to-client on `<topic>.out.<clientID>`. Every connection chooses a fresh 128-bit random client ID in lowercase ASCII hexadecimal. A client envelope begins with those 32 bytes. A host envelope omits them. The next byte is `0x01` for a Noise frame or `0x02` with no body for optional close.
@@ -125,6 +127,8 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Zenoh 1.10.2 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using a shared gateway and two connected Zenoh nodes |
 | Matrix Synapse 1.166.0 | Chromium reached real OpenSSH over WebRTC through one gateway and through two gateways using distinct device sessions on a controlled homeserver. Pointblank DNS was blocked. Cross-homeserver federation remains unverified. |
 | libp2p 3.5.4 and GossipSub 17.2.4 | Chromium reached real OpenSSH with Pointblank DNS blocked, using one gateway and two gateways connected over authenticated libp2p. |
+| Native client via Waku, Zenoh, Matrix and libp2p | The native client authenticated Noise and exchanged terminal data with the isolated OpenSSH server over the four configured WebRTC providers. |
+| Browser terminal sharing via Waku, Zenoh, Matrix and libp2p | Separate Chromium profiles used the two fixture gateways. Guests verified the PIN, waited for owner approval, sent input to the SSH shell, received its output, and lost access upon revocation. Pointblank DNS and the legacy NATS share endpoint were blocked. |
 | NATS 2.10.7 and Mosquitto 2.0.18 | Resumed one OpenSSH PTY from NATS through MQTT with Pointblank DNS blocked, including with the legacy route enabled |
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |
