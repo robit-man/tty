@@ -31,6 +31,8 @@ The browser runs up to eight candidate attempts at once. It staggers new routes,
 
 ## Carrier formats
 
+Set `TTY_PUBLIC_TRANSPORTS` to the public registry JSON in the Workers Builds environment and as a GitHub Actions repository variable to ship the same defaults on both hosted frontends. The build validates and embeds the registry in the HTML. Use only public endpoints and public client configuration in this value.
+
 | Registry type | Framing | Operator prerequisites |
 | --- | --- | --- |
 | `relay` | Existing `/v1/host/<address>`, `/v1/terminal/<address>`, and `/v1/resolve` API | Run a compatible Relay or the standalone WebSocket relay below |
@@ -77,8 +79,8 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |
 | Native test mailboxes | Resumed one PTY from SSE through HTTPS polling |
-| Pkarr HTTPS and Mainline DHT | A fresh browser with no static routes used the signed route record and resumed on an alternate route in the HTTP fixture. Separate local gateways exchanged a signed record through a real Mainline DHT node over UDP. |
+| Pkarr HTTPS and Mainline DHT | A fresh browser with no static routes used the signed route record and resumed on an alternate route in the HTTP fixture. Separate gateways exchanged signed records through a private UDP DHT node and independently through public Mainline DHT. |
 | Invalid handshake and unavailable providers | Rejected the forged 48-byte Noise reply before application traffic, and surfaced a controlled failure with all routes unavailable |
 | ESP v22 wire fixture | Joined as `guest` using only the key and exchanged a chat command under the 2,064-byte frame limit |
 
-The ESP fixture exercises the wire and an independent Noise implementation in software. For physical acceptance, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Physical ESP32-C6, real CGNAT and network roaming, public Mainline DHT, and production broker qualification remain to be verified. NKN, Waku, Zenoh, and Matrix are extension points awaiting adapters.
+The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified. NKN, Waku, Zenoh, and Matrix are extension points awaiting adapters.

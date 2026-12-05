@@ -5,7 +5,11 @@ site=$1
 repo=robit-man/quick-tunnel
 node scripts/embed-share.mjs --check
 mkdir -p "$site"
-cp index.html "$site/index.html"
+if [[ -n ${TTY_PUBLIC_TRANSPORTS:-} ]]; then
+    node scripts/configure-transports.mjs - "$site/index.html"
+else
+    cp index.html "$site/index.html"
+fi
 
 # Resolve Latest once so every package and checksum comes from the same release.
 tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)

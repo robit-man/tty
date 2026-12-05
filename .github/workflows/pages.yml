@@ -24,6 +24,7 @@ jobs:
       - name: Stage TTY and verified tray installers
         env:
           GH_TOKEN: ${{ github.token }}
+          TTY_PUBLIC_TRANSPORTS: ${{ vars.TTY_PUBLIC_TRANSPORTS }}
         run: bash scripts/stage-site.sh site
       - uses: actions/upload-pages-artifact@v4
         with:
