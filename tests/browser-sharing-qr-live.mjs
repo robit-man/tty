@@ -167,9 +167,14 @@ try {
   await guest.getByText(marker, {exact:true}).waitFor();
   const guestInput = guest.locator('[data-guest=true] .xterm-helper-textarea');
   assert.equal(await guestInput.isEditable(), true);
+  await guest.locator('#share-dialog').waitFor({state:'hidden'});
+  await guest.locator('#session-status').click();
+  const detail = guest.locator('#connection-menu .stats-session-detail');
+  assert.match(await detail.textContent(), / · NATS$/);
   await owner.locator('#share-peers').getByRole('button', {name:/End sharing with peer/}).last().click();
   await guest.getByText('Terminal sharing ended.', {exact:true}).waitFor();
   assert.equal(await guestInput.isEditable(), false);
+  assert.doesNotMatch(await detail.textContent(), / · NATS$/);
   console.log('PASS scanned an invite, shared the terminal, and revoked guest input.');
 
   const connect = await openPage();

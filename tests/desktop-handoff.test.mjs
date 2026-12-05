@@ -29,7 +29,10 @@ test('Desktop keeps its dimensions and input mode through compression and transp
   class Socket {
     readyState = 1;
     sent = [];
-    constructor() { sockets.push(this); }
+    constructor(_host, _key, direct) {
+      this.route = direct ? 'Cloudflare Tunnel' : 'TTY Relay';
+      sockets.push(this);
+    }
     send(value) { this.sent.push(JSON.parse(value)); }
     close() { this.closed = true; }
     message(value) { return this.onmessage({data: JSON.stringify(value)}); }
@@ -69,6 +72,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
   try {
     desktop.open(session);
     const relay = sockets.at(-1);
+    assert.equal(desktop.route(session), undefined);
     await relay.message(ready);
     await relay.message({type:'desktop-selected', source:'desktop'});
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -78,6 +82,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     await relay.message(frame);
     await relay.pixels();
     assert.match(label(), /^TTY Relay/);
+    assert.equal(desktop.route(session), 'TTY Relay');
     assert.equal(session.frame.inert, true);
     assert.deepEqual(relay.sent.at(-1), {type:'desktop-control', enabled:true});
     const viewport = elements.get('.desktop-viewport');
@@ -134,6 +139,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     await incomplete.message(ready);
     assert.equal(relay.closed, undefined);
     assert.match(label(), /^TTY Relay/);
+    assert.equal(desktop.route(session), 'TTY Relay');
     incomplete.onclose();
     assert.equal(relay.closed, undefined);
     assert.match(label(), /^TTY Relay/);
@@ -146,6 +152,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     await complete.pixels();
     assert.equal(relay.closed, true);
     assert.match(label(), /^Cloudflare Tunnel/);
+    assert.equal(desktop.route(session), 'Cloudflare Tunnel');
     assert.deepEqual(complete.sent.at(-1), {type:'desktop-control', enabled:true});
 
     complete.onclose();
@@ -161,6 +168,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     t.mock.timers.enable({apis:['setTimeout']});
     recovered.onclose();
     assert.equal(desktop.isOpen(session), true);
+    assert.equal(desktop.route(session), undefined);
     assert.equal(screen.hidden, false);
     assert.equal(label(), 'Reconnecting desktop…');
     t.mock.timers.tick(500);

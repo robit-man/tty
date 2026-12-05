@@ -104,6 +104,11 @@ try {
     const winner = await page.evaluate(() => window.testTerminals[0].route);
     const display = route => route.type === 'relay' ? 'WebSocket relay' : route.type.toUpperCase();
     assert.ok(routes.some(route => display(route) === winner), winner);
+    await page.locator('#session-status').click();
+    const detail = page.locator('#connection-menu .stats-session-detail');
+    const protocolLabels = {HTTPS:'HTTPS polling', NOSTR:'Nostr', CENTRIFUGO:'Centrifugo'};
+    const protocol = route => protocolLabels[route] || route;
+    assert.ok((await detail.textContent()).endsWith(' · ' + protocol(winner)));
     await page.waitForFunction(() => window.testTerminals[0].candidates.size === 1);
     await page.evaluate(() => window.testTerminals[0].send(new TextEncoder().encode('first-route\r')));
     await page.getByText('SSH_RECEIVED:first-route', {exact:true}).waitFor();
@@ -118,6 +123,7 @@ try {
     await page.getByText(/Session \d+ reconnected\./).waitFor({timeout:30000});
     const alternate = await page.evaluate(() => window.testTerminals.at(-1).route);
     assert.notEqual(alternate, winner);
+    assert.ok((await detail.textContent()).endsWith(' · ' + protocol(alternate)));
     await page.evaluate(() => window.testTerminals.at(-1).send(new TextEncoder().encode('same-session\r')));
     await page.getByText('SSH_RECEIVED:same-session', {exact:true}).waitFor();
     assert.deepEqual(unexpected.filter(host => /pointblankllc\.com$/.test(host)), []);

@@ -24,6 +24,7 @@ export function createTTYDesktop(TerminalSocket) {
     },
     show,
     isOpen(session) { return panes.has(session); },
+    route(session) { return panes.get(session)?.route; },
     onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
     suspend(session) { panes.get(session)?.suspend(); },
     restore(session) {
@@ -1506,5 +1507,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   observer.observe(viewport);
   if (session.panel.dataset.active !== 'false') focus();
   fallback();
-  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume};
+  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+    get route() {
+      const peer = view.peer;
+      return peer?.ready && peer.socket.readyState === WebSocket.OPEN ? peer.socket.route : undefined;
+    }};
 }

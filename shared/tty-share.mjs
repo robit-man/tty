@@ -101,6 +101,8 @@ export function createTTYShare(connect, location) {
       this.lastHeard = performance.now();
     }
 
+    get route() { return 'NATS'; }
+
     cipher(seq, host) {
       const iv = new Uint8Array(12);
       new DataView(iv.buffer).setUint32(8, seq);

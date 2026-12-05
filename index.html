@@ -1882,6 +1882,8 @@ function createTTYShare(connect, location) {
       this.lastHeard = performance.now();
     }
 
+    get route() { return 'NATS'; }
+
     cipher(seq, host) {
       const iv = new Uint8Array(12);
       new DataView(iv.buffer).setUint32(8, seq);
@@ -21639,6 +21641,7 @@ function createTTYDesktop(TerminalSocket) {
     },
     show,
     isOpen(session) { return panes.has(session); },
+    route(session) { return panes.get(session)?.route; },
     onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
     suspend(session) { panes.get(session)?.suspend(); },
     restore(session) {
@@ -23121,7 +23124,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   observer.observe(viewport);
   if (session.panel.dataset.active !== 'false') focus();
   fallback();
-  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume};
+  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+    get route() {
+      const peer = view.peer;
+      return peer?.ready && peer.socket.readyState === WebSocket.OPEN ? peer.socket.route : undefined;
+    }};
 }
 window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 })();
@@ -23572,6 +23579,19 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's';
   }
 
+  const protocolNames = new Map([
+    ['nats', 'NATS'], ['mqtt', 'MQTT'], ['nostr', 'Nostr'], ['centrifugo', 'Centrifugo'],
+    ['https', 'HTTPS polling'], ['websocket', 'WebSocket'], ['torrent', 'WebTorrent'],
+    ['supabase', 'Supabase'], ['firebase', 'Firebase'],
+    ['tty relay', 'WebSocket (TTY Relay)'], ['cloudflare tunnel', 'WebSocket (Cloudflare Tunnel)']
+  ]);
+
+  function protocolDetail(route) {
+    const [name, transport] = route.split(' / ');
+    const label = protocolNames.get(name.toLowerCase()) || name;
+    return transport ? `${transport} (${label} signaling)` : label;
+  }
+
   function trafficSecond() { return Math.floor(performance.now() / 1000); }
 
   function recordTraffic(session, direction, bytes) {
@@ -23644,9 +23664,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       forget.hidden = !quickWorkspace || !session.quickPane;
       const {rx, tx, started, ended, handshake} = session.stats;
       const parts = ['↓ ' + formatBytes(rx), '↑ ' + formatBytes(tx)];
-      if (session.socket?.route) parts.push(session.socket.route);
       if (started) parts.push(formatDuration((ended || performance.now()) - started));
       if (handshake !== undefined) parts.push(Math.round(handshake) + (session.guest ? ' ms share setup' : ' ms handshake'));
+      if (session.state === 'online') {
+        const route = session.socket?.readyState === WebSocket.OPEN ? session.socket.route : session.share?.pair?.route;
+        if (route) parts.push(protocolDetail(route));
+        const desktopRoute = desktop.route(session);
+        if (desktopRoute && desktopRoute !== route) parts.push('Desktop via ' + protocolDetail(desktopRoute));
+      }
       detail.textContent = parts.join(' · ');
     }
     $('stats-empty').hidden = sessions.length !== 0;
