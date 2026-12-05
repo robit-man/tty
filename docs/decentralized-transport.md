@@ -45,6 +45,7 @@ Set `TTY_PUBLIC_TRANSPORTS` to the public registry JSON in the Workers Builds en
 | `sse` | The same mailbox with SSE for browser reception | An SSE-capable mailbox. The native host continues to poll |
 | WebRTC | Existing Trystero peer streams. Torrent trackers, NATS, MQTT, Nostr, and WebSocket signaling are supported along with provisioned Supabase or Firebase | Configure the host companion and ICE connectivity |
 | `waku` | Ephemeral Waku Relay messages carrying Trystero signaling for a WebRTC stream | Configure the host companion, Waku gateways on a shared shard, and ICE connectivity |
+| `zenoh` | Zenoh publication and subscription carrying Trystero signaling for a WebRTC stream | Configure the host companion, Zenoh gateways on connected nodes, and ICE connectivity |
 | NKN | Reliable NKN streams with length-prefixed Noise frames, reached by the browser and `wssh` through a TLS WebSocket gateway | Configure the Quick Tunnel Node companion and an authorized NKN gateway |
 
 Run `node scripts/tty-websocket-relay.mjs` or `node scripts/tty-mesh-mailbox.mjs` behind an operator-managed TLS reverse proxy. The processes listen on loopback and default to port 8080. Set `TTY_WS_RELAY_PORT` or `TTY_MAILBOX_PORT` when running both. The reference relays keep routing state in memory. Apply operator access policy and quotas before publishing an endpoint to the public internet. TLS and Noise still protect the application traffic.
@@ -66,6 +67,14 @@ Use `{"type":"waku","urls":["wss://gateway.example/v1/waku"]}` in `providers`. A
 Run `node scripts/tty-waku-gateway.mjs` behind a TLS reverse proxy. Set `TTY_WAKU_REST` to the local Waku node's HTTP REST origin, `TTY_WAKU_SHARD` to the node's configured shard such as `/waku/2/rs/9/0`, and `TTY_WAKU_ORIGINS` to a comma-separated list of permitted frontend origins. Set `TTY_WAKU_PORT` if the default loopback port 8080 is in use. Keep Waku's REST interface private and give each gateway its own node or its own shard receive cache because reading messages clears that cache. Apply access policy at the edge for clients without an Origin header, including the host companion. The gateway restricts requests to its configured shard and the TTY content topic prefix.
 
 Waku carries room announcements and signaling. WebRTC carries Noise frames for the SSH and desktop paths. Configure ICE for the networks you support. The native Python `wssh` and ESP-TTY firmware currently use the separately configured native carriers.
+
+## Zenoh signaling
+
+Set `{"type":"zenoh","urls":["wss://gateway.example/v1/zenoh"]}` in `providers`. Run `node scripts/tty-zenoh-gateway.mjs` behind a TLS reverse proxy. Set `TTY_ZENOH_REST` to the loopback REST origin of a Zenoh node and `TTY_ZENOH_ORIGINS` to a comma-separated list of permitted frontend origins. Set `TTY_ZENOH_PORT` to override the default port 8080. Apply edge access policy for clients that omit Origin, including the host companion.
+
+The gateway publishes JSON to `tty/signal/v1/<topic>` and receives samples using a subscription to `tty/signal/v1/*`. Keep the node's REST interface private. Use connected Zenoh nodes for multiple gateways. The browser and host keep the existing Noise and SSH authentication over WebRTC. Native `wssh` and ESP-TTY continue to use their configured carriers.
+
+Run `tests/browser-signaling-gateway-live.mjs` with `TTY_SIGNAL_TEST_PROVIDER` set to `waku` or `zenoh` and `TTY_SIGNAL_TEST_REST` set to the two private REST origins. Set `TTY_WAKU_SHARD` for Waku and use `TTY_SIGNAL_TEST_SHARED=1` to test one shared gateway. The Quick Tunnel fixture takes a `registry.json` that points its host companion at the test gateway.
 
 ## ESP-TTY compatibility
 
@@ -95,6 +104,7 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | --- | --- |
 | Public NKN | Chromium and native `wssh` opened real OpenSSH sessions through an authorized local TLS gateway and the public NKN network |
 | Waku Relay 0.41.1 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using both one shared gateway and two gateways backed by independent Waku nodes |
+| Zenoh 1.10.2 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using a shared gateway and two connected Zenoh nodes |
 | NATS 2.10.7 and Mosquitto 2.0.18 | Resumed one OpenSSH PTY from NATS through MQTT with Pointblank DNS blocked, including with the legacy route enabled |
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |
@@ -103,4 +113,4 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Invalid handshake and unavailable providers | Rejected the forged 48-byte Noise reply before application traffic, and surfaced a controlled failure with all routes unavailable |
 | ESP v22 wire fixture | Joined as `guest` using only the key and exchanged a chat command under the 2,064-byte frame limit |
 
-The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS and STOMP. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified. Zenoh and Matrix are extension points awaiting adapters.
+The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS and STOMP. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified. Matrix is an extension point awaiting an adapter.

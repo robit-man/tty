@@ -33,6 +33,8 @@ test('provider and directory configuration require TLS and allow disabling Point
   assert.deepEqual(networkConfig({legacyRelay:false, providers:[{type:'waku', urls:['wss://waku.example/v1/waku']}]}).providers,
     [{type:'waku', urls:['wss://waku.example/v1/waku']}]);
   assert.throws(() => networkConfig({providers:[{type:'waku', urls:['wss://waku.example/v1/waku?secret=value']}]}));
+  assert.deepEqual(networkConfig({legacyRelay:false, providers:[{type:'zenoh', urls:['wss://zenoh.example/v1/zenoh']}]}).providers,
+    [{type:'zenoh', urls:['wss://zenoh.example/v1/zenoh']}]);
 });
 
 test('derives the same NKN address as the native client from a 32-byte capability', async () => {

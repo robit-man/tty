@@ -75,7 +75,8 @@ function peerWires({type, room, roomHash}, hostKey) {
       }
     };
     Object.defineProperty(wire, 'readyState', {get:() => state});
-    wire.route = (type === 'waku' ? 'Waku' : type) + ' / WebRTC';
+    const providerLabel = {waku:'Waku', zenoh:'Zenoh'}[type] || type;
+    wire.route = providerLabel + ' / WebRTC';
     wire.send = data => {
       if (state !== 1) return;
       queued += data.byteLength;
