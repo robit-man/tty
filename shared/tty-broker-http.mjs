@@ -13,14 +13,17 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
   };
   const failed = () => { if (!closed) { close(); disconnected(); } };
   const request = async (method, body, stream = false) => {
-    const response = await fetch(url, {method, body, redirect:'error', credentials:'omit', cache:'no-store',
-      headers:{...(body ? {'Content-Type':'application/octet-stream'} : {}), ...(stream ? {Accept:'text/event-stream'} : {})},
-      signal:stream ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(3500)])});
-    if (response.status !== 200) {
+    const signal = stream ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]);
+    while (true) {
+      const response = await fetch(url, {method, body, redirect:'error', credentials:'omit', cache:'no-store',
+        headers:{...(body ? {'Content-Type':'application/octet-stream'} : {}), ...(stream ? {Accept:'text/event-stream'} : {})}, signal});
+      if (response.status === 200) return response;
       await response.body?.cancel();
-      throw new Error('TTY HTTP broker refused the request.');
+      // An overflowing mailbox rejects this frame before it can be queued.
+      if (method !== 'POST' || response.status !== 429) throw new Error('TTY HTTP broker refused the request.');
+      await new Promise(resolve => setTimeout(resolve, 100));
+      signal.throwIfAborted();
     }
-    return response;
   };
   const read = async response => {
     const length = Number(response.headers.get('Content-Length'));
@@ -42,6 +45,7 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
       }
       if (offset !== length) throw new Error('Incomplete TTY HTTP response.');
       if (offset) receive(packet);
+      return offset > 0;
     } finally {
       await reader.cancel();
     }
@@ -55,20 +59,20 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
     let text = '';
     for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
       text += chunk;
-      if (text.length > 2 * maxFrame) throw new Error('Oversized TTY event.');
       let end;
       while ((end = text.indexOf('\n')) !== -1) {
+        if (end > 2 * maxFrame) throw new Error('Oversized TTY event.');
         const event = text.slice(0, end);
         text = text.slice(end + 1);
         if (event.startsWith('data: ')) receive(Uint8Array.from(atob(event.slice(6)), char => char.charCodeAt(0)));
       }
+      if (text.length > 2 * maxFrame) throw new Error('Oversized TTY event.');
     }
     failed();
   };
   const poll = async () => {
     while (!closed) {
-      await read(await request('GET'));
-      await new Promise(resolve => setTimeout(resolve, 300));
+      if (!await read(await request('GET'))) await new Promise(resolve => setTimeout(resolve, 300));
     }
   };
   signal.addEventListener('abort', close, {once:true});
@@ -83,6 +87,7 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
       outbound = outbound.then(async () => {
         if (!closed) await (await request('POST', packet)).body?.cancel();
       }).catch(failed).finally(() => { queued -= packet.length; });
+      return outbound;
     }};
   } finally {
     signal.removeEventListener('abort', close);

@@ -39,10 +39,8 @@ export function meshMailbox({origin = '*', tls} = {}) {
 
   function deliver(mailbox, packet) {
     if (mailbox.stream) {
-      if (!mailbox.stream.write('data: ' + packet.toString('base64') + '\n\n')) {
-        mailbox.stream.destroy();
-        return false;
-      }
+      if (mailbox.stream.destroyed || mailbox.stream.writableNeedDrain) return false;
+      mailbox.stream.write('data: ' + packet.toString('base64') + '\n\n');
       return true;
     }
     if (mailbox.queue.length >= 32 || allocated + packet.length > 8 * 1024 * 1024) return false;

@@ -136,13 +136,13 @@ async function openBroker(route, token, signal, profile, connectNATS) {
     packet.set(tag);
     packet[tag.length] = kind;
     packet.set(bytes, tag.length + 1);
-    connection.publish(outbound, packet);
+    return connection.publish(outbound, packet);
   }
   wire.send = data => {
     if (state !== 1) return;
     const bytes = new Uint8Array(data);
     if (bytes.length > limit) throw new Error('TTY broker frame too large.');
-    publish(1, bytes);
+    return publish(1, bytes);
   };
   wire.close = () => {
     if (state === 1) {

@@ -109,6 +109,14 @@ test('native HTTP mailbox preserves v22 binary envelope and isolates client stre
     assert.deepEqual(Buffer.from(await (await fetch(peer)).arrayBuffer()), frame.subarray(32));
     assert.equal((await post(peer, Buffer.concat([Buffer.from('b'.repeat(32)), frame.subarray(32)]))).status, 400);
     assert.equal((await post(peer, Buffer.alloc(2100))).status, 413);
+    for (let i = 0; i < 32; i++) assert.equal((await post(peer, frame)).status, 200);
+    const retried = Buffer.concat([Buffer.from(client), Buffer.of(1), Buffer.alloc(48, 7)]);
+    assert.equal((await post(peer, retried)).status, 429);
+    assert.deepEqual(Buffer.from(await (await fetch(node)).arrayBuffer()), frame);
+    assert.equal((await post(peer, retried)).status, 200);
+    for (let i = 0; i < 31; i++) assert.deepEqual(Buffer.from(await (await fetch(node)).arrayBuffer()), frame);
+    assert.deepEqual(Buffer.from(await (await fetch(node)).arrayBuffer()), retried);
+    assert.equal((await (await fetch(node)).arrayBuffer()).byteLength, 0);
   } finally {
     await new Promise(resolve => service.close(resolve));
   }
