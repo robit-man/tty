@@ -46,9 +46,11 @@ export function networkConfig(input) {
     const {type, urls, url, key} = provider;
     if (names.has(type)) throw new Error('Combine endpoints of the same type in one provider.');
     names.add(type);
-    if (['nats', 'nostr', 'mqtt', 'torrent', 'websocket'].includes(type)) {
+    if (['nats', 'nostr', 'mqtt', 'torrent', 'websocket', 'waku'].includes(type)) {
       if (!Array.isArray(urls) || !urls.length || urls.length > 8) throw new Error('Invalid signaling relay list.');
-      return {type, urls: [...new Set(urls.map(value => validateURL(value, 'wss:')))]};
+      const endpoints = [...new Set(urls.map(value => validateURL(value, 'wss:')))];
+      if (type === 'waku' && endpoints.some(value => new URL(value).search)) throw new Error('Waku gateways may not contain queries.');
+      return {type, urls:endpoints};
     }
     if (type === 'firebase') return {type, url:validateURL(url, 'https:')};
     if (type === 'nkn') {
@@ -138,14 +140,15 @@ export function createNetwork(connect) {
       client.publish(appId + '.' + topic, encoder.encode(JSON.stringify(message)));
     }
   });
-  const strategies = {nats, nostr, mqtt, torrent, websocket, supabase, firebase};
+  const strategies = {nats, nostr, mqtt, torrent, websocket, waku:websocket, supabase, firebase};
   return async (config, token, options = {}) => {
     const {room, password} = await roomCredentials(token);
     return config.providers.filter(provider => provider.type !== 'nkn').map(provider => {
       const {type, urls, url, key} = provider;
       const relayConfig = type === 'supabase' ? {supabaseKey:key} : urls ? {urls, redundancy:urls.length} : {};
       return {type, roomHash:room, room:strategies[type]({
-        appId:url || appId, password, relayConfig, identity:'none', maxReceiveBytes:4 * peerFrameLimit,
+        appId:type === 'waku' ? appId + ':waku' : url || appId,
+        password, relayConfig, identity:'none', maxReceiveBytes:4 * peerFrameLimit,
         rtcConfig:{iceServers:config.iceServers}, ...options
       }, room)};
     });

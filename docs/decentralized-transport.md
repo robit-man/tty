@@ -38,12 +38,13 @@ Set `TTY_PUBLIC_TRANSPORTS` to the public registry JSON in the Workers Builds en
 | `relay` | Existing `/v1/host/<address>`, `/v1/terminal/<address>`, and `/v1/resolve` API | Run a compatible Relay or the standalone WebSocket relay below |
 | `nats` | Core binary publish and subscribe over WSS | Enable WebSocket and permit the TTY subjects |
 | `mqtt` | MQTT 3.1.1 QoS 0, non-retained messages on exact dotted topics | Enable WSS and permit the TTY topics |
-| `nostr` | NIP-01 ephemeral event 25081, `t` tag with the exact topic and standard Base64 in `content` | Allow signed ephemeral events. The Quick Tunnel Python runtime requires `coincurve` for Schnorr |
+| `nostr` | NIP-01 ephemeral event 25081, `t` tag with the exact topic and standard Base64 in `content` | Allow signed ephemeral events. Quick Tunnel signs with Coincurve or the system libsecp256k1 |
 | `stomp` | STOMP 1.2 over `v12.stomp`, destination `/topic/<topic>`, Base64 body | Configure authenticated access at the operator edge as appropriate and subscription receipts |
 | `centrifugo` | JSON WebSocket subscribe/publish with Base64 in `data.b` | Permit the browser origin and the applicable channel operations |
 | `https` | `PUT` registers, `POST` enqueues a single binary frame, `GET` returns the next frame | Run a v22-compatible mailbox |
 | `sse` | The same mailbox with SSE for browser reception | An SSE-capable mailbox. The native host continues to poll |
 | WebRTC | Existing Trystero peer streams. Torrent trackers, NATS, MQTT, Nostr, and WebSocket signaling are supported along with provisioned Supabase or Firebase | Configure the host companion and ICE connectivity |
+| `waku` | Ephemeral Waku Relay messages carrying Trystero signaling for a WebRTC stream | Configure the host companion, Waku gateways on a shared shard, and ICE connectivity |
 | NKN | Reliable NKN streams with length-prefixed Noise frames, reached by the browser and `wssh` through a TLS WebSocket gateway | Configure the Quick Tunnel Node companion and an authorized NKN gateway |
 
 Run `node scripts/tty-websocket-relay.mjs` or `node scripts/tty-mesh-mailbox.mjs` behind an operator-managed TLS reverse proxy. The processes listen on loopback and default to port 8080. Set `TTY_WS_RELAY_PORT` or `TTY_MAILBOX_PORT` when running both. The reference relays keep routing state in memory. Apply operator access policy and quotas before publishing an endpoint to the public internet. TLS and Noise still protect the application traffic.
@@ -57,6 +58,14 @@ Build TTY with `npm ci`. Add `{"type":"nkn","urls":["wss://gateway.example"]}` t
 Run `node scripts/tty-nkn-gateway.mjs --print-address` with the host's relay key on standard input to derive its public NKN address. Configure the gateway's comma-separated `TTY_NKN_ADDRESSES` with those public addresses, and use `TTY_NKN_ORIGINS` to permit the frontend origins and the gateway's own HTTPS origin for `wssh`. Run `node scripts/tty-nkn-gateway.mjs` on a Node host and put a TLS reverse proxy in front of its loopback listener, which defaults to port 8080. A gateway sees the public NKN address and Noise ciphertext. The capability stays on the participants, and a fresh Noise handshake still determines whether the connection can carry SSH.
 
 NKN uses the Quick Tunnel host companion. ESP32 peers require an external gateway to join NKN.
+
+## Waku signaling
+
+Use `{"type":"waku","urls":["wss://gateway.example/v1/waku"]}` in `providers`. Add further gateways on the same Waku cluster and shard for redundancy. The browser and Quick Tunnel companion may use different gateways. Both use Trystero's existing WebSocket signaling protocol, with a separate namespace for Waku.
+
+Run `node scripts/tty-waku-gateway.mjs` behind a TLS reverse proxy. Set `TTY_WAKU_REST` to the local Waku node's HTTP REST origin, `TTY_WAKU_SHARD` to the node's configured shard such as `/waku/2/rs/9/0`, and `TTY_WAKU_ORIGINS` to a comma-separated list of permitted frontend origins. Set `TTY_WAKU_PORT` if the default loopback port 8080 is in use. Keep Waku's REST interface private and give each gateway its own node or its own shard receive cache because reading messages clears that cache. Apply access policy at the edge for clients without an Origin header, including the host companion. The gateway restricts requests to its configured shard and the TTY content topic prefix.
+
+Waku carries room announcements and signaling. WebRTC carries Noise frames for the SSH and desktop paths. Configure ICE for the networks you support. The native Python `wssh` and ESP-TTY firmware currently use the separately configured native carriers.
 
 ## ESP-TTY compatibility
 
@@ -85,6 +94,7 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Local browser and host verification | Result |
 | --- | --- |
 | Public NKN | Chromium and native `wssh` opened real OpenSSH sessions through an authorized local TLS gateway and the public NKN network |
+| Waku Relay 0.41.1 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using both one shared gateway and two gateways backed by independent Waku nodes |
 | NATS 2.10.7 and Mosquitto 2.0.18 | Resumed one OpenSSH PTY from NATS through MQTT with Pointblank DNS blocked, including with the legacy route enabled |
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |
@@ -93,4 +103,4 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Invalid handshake and unavailable providers | Rejected the forged 48-byte Noise reply before application traffic, and surfaced a controlled failure with all routes unavailable |
 | ESP v22 wire fixture | Joined as `guest` using only the key and exchanged a chat command under the 2,064-byte frame limit |
 
-The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS and STOMP. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified. Waku, Zenoh, and Matrix are extension points awaiting adapters.
+The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS and STOMP. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified. Zenoh and Matrix are extension points awaiting adapters.

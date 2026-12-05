@@ -30,6 +30,9 @@ test('provider and directory configuration require TLS and allow disabling Point
   assert.throws(() => networkConfig({providers:[{type:'nkn', url:'ws://nkn.example'}]}));
   assert.deepEqual(networkConfig({legacyRelay:false, providers:[{type:'nkn', url:'wss://nkn.example'}]}).providers,
     [{type:'nkn', urls:['wss://nkn.example/']}]);
+  assert.deepEqual(networkConfig({legacyRelay:false, providers:[{type:'waku', urls:['wss://waku.example/v1/waku']}]}).providers,
+    [{type:'waku', urls:['wss://waku.example/v1/waku']}]);
+  assert.throws(() => networkConfig({providers:[{type:'waku', urls:['wss://waku.example/v1/waku?secret=value']}]}));
 });
 
 test('derives the same NKN address as the native client from a 32-byte capability', async () => {
