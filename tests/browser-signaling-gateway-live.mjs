@@ -8,6 +8,7 @@ import {WebSocket} from 'ws';
 import {wakuGateway} from '../scripts/tty-waku-gateway.mjs';
 import {zenohGateway} from '../scripts/tty-zenoh-gateway.mjs';
 import {matrixGateway} from '../scripts/tty-matrix-gateway.mjs';
+import {libp2pGateway} from '../scripts/tty-libp2p-gateway.mjs';
 
 const {chromium} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const load = name => readFile(join(process.env.TTY_TRANSPORT_FIXTURE, name), 'utf8');
@@ -16,12 +17,15 @@ const tls = {cert, key};
 const sameGateway = process.env.TTY_SIGNAL_TEST_SHARED === '1';
 const provider = process.env.TTY_SIGNAL_TEST_PROVIDER || 'waku';
 const adapters = {waku:{create:wakuGateway, label:'Waku'}, zenoh:{create:zenohGateway, label:'Zenoh'},
-  matrix:{create:matrixGateway, label:'Matrix'}};
+  matrix:{create:matrixGateway, label:'Matrix'}, libp2p:{create:libp2pGateway, label:'libp2p'}};
 const {create, label} = adapters[provider];
 let publisher, receiver;
 if (provider === 'matrix') {
   [publisher, receiver] = JSON.parse(await load('matrix-devices.json'));
   assert.notEqual(publisher.token, receiver.token);
+} else if (provider === 'libp2p') {
+  [publisher, receiver] = JSON.parse(await load('libp2p-peers.json'));
+  assert.notEqual(publisher.seed, receiver.seed);
 } else {
   const endpoints = process.env.TTY_SIGNAL_TEST_REST.split(',');
   assert.notEqual(endpoints[0], endpoints[1]);
@@ -33,8 +37,8 @@ const server = createServer(tls, (_req, res) => res.writeHead(200, {'Content-Typ
 let html;
 await listen(server);
 const origin = 'https://localhost:' + server.address().port;
-const hostGateway = create({...publisher, origins:[origin], tls});
-const gateway = sameGateway ? hostGateway : create({...receiver, origins:[origin], tls});
+const hostGateway = await create({...publisher, origins:[origin], tls});
+const gateway = sameGateway ? hostGateway : await create({...receiver, origins:[origin], tls});
 let browser;
 try {
   await listen(hostGateway.server, hostPort);

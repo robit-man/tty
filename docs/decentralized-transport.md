@@ -47,6 +47,7 @@ Set `TTY_PUBLIC_TRANSPORTS` to the public registry JSON in the Workers Builds en
 | `waku` | Ephemeral Waku Relay messages carrying Trystero signaling for a WebRTC stream | Configure the host companion, Waku gateways on a shared shard, and ICE connectivity |
 | `zenoh` | Zenoh publication and subscription carrying Trystero signaling for a WebRTC stream | Configure the host companion, Zenoh gateways on connected nodes, and ICE connectivity |
 | `matrix` | Matrix device messages carrying Trystero signaling for a WebRTC stream | Configure gateway device accounts on compatible homeservers, the host companion, and ICE connectivity |
+| `libp2p` | Signed GossipSub messages carrying Trystero signaling for a WebRTC stream | Configure libp2p gateways with known Peer IDs, the host companion, and ICE connectivity |
 | NKN | Reliable NKN streams with length-prefixed Noise frames, reached by the browser and `wssh` through a TLS WebSocket gateway | Configure the Quick Tunnel Node companion and an authorized NKN gateway |
 
 Run `node scripts/tty-websocket-relay.mjs` or `node scripts/tty-mesh-mailbox.mjs` behind an operator-managed TLS reverse proxy. The processes listen on loopback and default to port 8080. Set `TTY_WS_RELAY_PORT` or `TTY_MAILBOX_PORT` when running both. The reference relays keep routing state in memory. Apply operator access policy and quotas before publishing an endpoint to the public internet. TLS and Noise still protect the application traffic.
@@ -83,6 +84,14 @@ The gateway uses Matrix `sendToDevice` and `sync` with the event type `org.point
 
 Run `tests/browser-signaling-gateway-live.mjs` with `TTY_SIGNAL_TEST_PROVIDER` set to the carrier. For Waku and Zenoh, set `TTY_SIGNAL_TEST_REST` to the two private REST origins. Set `TTY_WAKU_SHARD` for Waku. For Matrix, save a private array of the two gateway configurations as `matrix-devices.json` in the test directory, with keys `homeserver`, `token`, and `peers`. Set `TTY_SIGNAL_TEST_SHARED=1` to test one shared gateway. The Quick Tunnel fixture takes a `registry.json` that points its host companion at the test gateway.
 
+## libp2p signaling
+
+Set `{"type":"libp2p","urls":["wss://gateway.example/v1/libp2p"]}` in `providers`. Run `node scripts/tty-libp2p-gateway.mjs` behind a TLS reverse proxy. Set `TTY_LIBP2P_SEED` to a distinct, persistent private 32-byte seed in hex for each gateway. The `--print-peer-id` option prints its public Peer ID for the other gateways' configuration. Configure `TTY_LIBP2P_LISTEN` as a TCP multiaddress, `TTY_LIBP2P_PEERS` as comma-separated destinations ending with `/p2p/<PeerID>`, and `TTY_LIBP2P_ACCEPT` as comma-separated Peer IDs that may connect inbound. Include every intended publisher in the accepted peer set. The libp2p listener defaults to loopback TCP port 4001.
+
+Set `TTY_LIBP2P_ORIGINS` to the permitted frontend origins and `TTY_LIBP2P_PORT` to override the gateway's default port 8080. Apply edge access policy for clients that omit Origin. The gateways carry only signaling over the libp2p mesh. WebRTC carries the end-to-end Noise frames. The browser, Quick Tunnel host, and ESP-TTY firmware require no inbound libp2p port.
+
+For the browser test, set `TTY_SIGNAL_TEST_PROVIDER=libp2p` and put an array of two gateway configurations in the private fixture file `libp2p-peers.json`. Each entry specifies its `seed`, `listen` address, and `peers` or `accept` list.
+
 ## ESP-TTY compatibility
 
 The native v22 topic is `tty.esp.v1.<lookup>`. Publish client-to-host on `<topic>.in` and host-to-client on `<topic>.out.<clientID>`. Every connection chooses a fresh 128-bit random client ID in lowercase ASCII hexadecimal. A client envelope begins with those 32 bytes. A host envelope omits them. The next byte is `0x01` for a Noise frame or `0x02` with no body for optional close.
@@ -113,6 +122,7 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Waku Relay 0.41.1 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using both one shared gateway and two gateways backed by independent Waku nodes |
 | Zenoh 1.10.2 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using a shared gateway and two connected Zenoh nodes |
 | Matrix Synapse 1.166.0 | Chromium reached real OpenSSH over WebRTC through one gateway and through two gateways using distinct device sessions on a controlled homeserver. Pointblank DNS was blocked. Cross-homeserver federation remains unverified. |
+| libp2p 3.5.4 and GossipSub 17.2.4 | Chromium reached real OpenSSH with Pointblank DNS blocked, using one gateway and two gateways connected over authenticated libp2p. |
 | NATS 2.10.7 and Mosquitto 2.0.18 | Resumed one OpenSSH PTY from NATS through MQTT with Pointblank DNS blocked, including with the legacy route enabled |
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |

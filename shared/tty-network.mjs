@@ -10,7 +10,7 @@ import { directoryConfig } from './tty-pkarr.mjs';
 
 const encoder = new TextEncoder();
 const appId = 'pointblank.tty.rendezvous.v1';
-const gatewayProviders = ['waku', 'zenoh', 'matrix'];
+const gatewayProviders = ['waku', 'zenoh', 'matrix', 'libp2p'];
 const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 const hexKey = /^[a-f0-9]{64}$/;
 export const streamId = /^[a-f0-9]{32}$/;

@@ -37,6 +37,8 @@ test('provider and directory configuration require TLS and allow disabling Point
     [{type:'zenoh', urls:['wss://zenoh.example/v1/zenoh']}]);
   assert.deepEqual(networkConfig({legacyRelay:false, providers:[{type:'matrix', urls:['wss://matrix.example/v1/matrix']}]}).providers,
     [{type:'matrix', urls:['wss://matrix.example/v1/matrix']}]);
+  assert.deepEqual(networkConfig({legacyRelay:false, providers:[{type:'libp2p', urls:['wss://peer.example/v1/libp2p']}]}).providers,
+    [{type:'libp2p', urls:['wss://peer.example/v1/libp2p']}]);
 });
 
 test('derives the same NKN address as the native client from a 32-byte capability', async () => {

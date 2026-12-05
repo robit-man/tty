@@ -43,7 +43,7 @@
         "type": "object",
         "required": ["type"],
         "properties": {
-          "type": {"enum": ["nats", "mqtt", "nostr", "torrent", "websocket", "waku", "zenoh", "matrix", "supabase", "firebase", "nkn"]},
+          "type": {"enum": ["nats", "mqtt", "nostr", "torrent", "websocket", "waku", "zenoh", "matrix", "libp2p", "supabase", "firebase", "nkn"]},
           "urls": {"type": "array", "maxItems": 8, "items": {"type": "string", "pattern": "^wss://"}},
           "url": {"type": "string", "pattern": "^(https|wss)://"},
           "key": {"type": "string", "maxLength": 2048}
