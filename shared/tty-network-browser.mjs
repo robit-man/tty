@@ -66,10 +66,12 @@ export function browserRoutes(token) {
 window.TTYNetwork = Object.freeze({
   relay:config.relay, capabilityToken, rendezvous, openRelay,
   shareRelay:(invite, host, legacy) => shareRelay(config, window.TTYShareVendor.connect, invite, host, legacy),
-  browserRoutes: token => [...brokerCandidates(config.routes, token, window.TTYShareVendor.connect), ...browserRoutes(token)],
-  discover: config.directory?.relays.length ? async (token, signal) => {
+  browserRoutes: (token, hostOnly) => [
+    ...brokerCandidates(config.routes, token, window.TTYShareVendor.connect, hostOnly), ...browserRoutes(token)
+  ],
+  discover: config.directory?.relays.length ? async (token, signal, hostOnly) => {
     const routes = await discoverRoutes(config.directory, token, signal);
     const additional = routes.filter(route => !config.routes.some(known => known.type === route.type && known.url === route.url));
-    return brokerCandidates(additional, token, window.TTYShareVendor.connect);
+    return brokerCandidates(additional, token, window.TTYShareVendor.connect, hostOnly);
   } : null
 });

@@ -113,6 +113,7 @@ async function openBroker(route, token, signal, profile, connectNATS) {
   let connection, state = 0;
   Object.defineProperty(wire, 'readyState', {get:() => state});
   wire.route = route.type.toUpperCase();
+  if (route.type === 'sse') wire.carrier = 'HTTPS';
   wire.frameLimit = limit;
   wire.profile = profile;
 
@@ -166,9 +167,10 @@ async function openBroker(route, token, signal, profile, connectNATS) {
   }
 }
 
-export function brokerCandidates(routes, token, connectNATS) {
+export function brokerCandidates(routes, token, connectNATS, hostOnly = false) {
   const now = Date.now();
-  const ordered = routes.flatMap(route => (route.type === 'relay' ? ['relay'] : ['host', 'esp']).map(profile => {
+  const brokerProfiles = hostOnly ? ['host'] : ['host', 'esp'];
+  const ordered = routes.flatMap(route => (route.type === 'relay' ? ['relay'] : brokerProfiles).map(profile => {
     const key = JSON.stringify([route.type, route.url, profile]);
     return {route, profile, key, health:healthByRoute.get(key)};
   })).sort((a, b) => (b.health?.success || 0) - (a.health?.success || 0));

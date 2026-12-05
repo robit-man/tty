@@ -29,6 +29,8 @@ See the [registry schema](transport-registry.schema.json). The `relay` boolean r
 
 The browser runs up to eight candidate attempts at once. It staggers new routes, temporarily delays failed endpoints, and prioritizes routes that recently completed a handshake. A route wins only after the Noise reply verifies. The browser then closes redundant connections and sends the application hello on the winner. After a transport loss, an existing SSH terminal can resume its PTY. A v22 chat reconnect opens a new chat attachment. Protected chat prompts for the room password again.
 
+The file explorer opens a separate Noise connection and gives an alternative carrier a short chance to authenticate. It can transfer files on one carrier while the terminal continues using another. WebRTC counts as one data carrier even when several protocols supply its signaling. HTTPS polling and SSE also share a data carrier. The explorer uses an available authenticated route when opening it and sends each file through that one route.
+
 ## Carrier formats
 
 Set `TTY_PUBLIC_TRANSPORTS` to the public registry JSON in the Workers Builds environment and as a GitHub Actions repository variable to ship the same defaults on both hosted frontends. The build validates and embeds the registry in the HTML. Use only public endpoints and public client configuration in this value.
@@ -138,5 +140,6 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | ESP v22 wire fixture | Joined as `guest` using only the key and exchanged a chat command under the 2,064-byte frame limit |
 | Quick Tunnel 2.12.5 Debian package | Two isolated hosts exercised browser-to-computer SSH, browser-to-browser PIN-approved sharing with live input, and native `qtty` reattachment to the same remote session over NATS. |
 | Quick Tunnel 2.12.6 Debian package | Two isolated Ubuntu 24.04 hosts used the published package to connect `qtty` to `qtty` over NATS, Waku, Zenoh, Matrix and libp2p. Each run verified the SSH fingerprint, authenticated with the test account, reattached to the remote session and checked a file written from that terminal. The same raw key worked on every carrier. Waku, Zenoh, Matrix and libp2p used the operator-configured Node companion. |
+| Concurrent terminal and file carriers | In Chromium with Pointblank DNS blocked, a terminal command ran over HTTPS polling during a 1.6 MB SFTP upload over NATS. The remote SHA-256 matched the source. On reopening the explorer with NATS blocked, it used HTTPS polling. |
 
 The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS and STOMP. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified.
