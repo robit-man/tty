@@ -3,9 +3,11 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const chromiumArgs = ['--no-sandbox'];
+if (process.env.TTY_CERT_SPKI) chromiumArgs.push('--ignore-certificate-errors-spki-list=' + process.env.TTY_CERT_SPKI);
 const browser = process.env.TTY_WEBKIT
   ? await webkit.launch({executablePath:process.env.TTY_WEBKIT})
-  : await chromium.launch({executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox']});
+  : await chromium.launch({executablePath:process.env.TTY_CHROMIUM, args:chromiumArgs});
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const marker = 'TTY_QR_SHARED_SCREEN';
 const mobile = Boolean(process.env.TTY_TEST_MOBILE);
@@ -160,9 +162,15 @@ try {
   assert.equal(await guest.locator('#share-mode').inputValue(), 'request');
   await enterPIN(guest, offer.pin);
   await guest.getByRole('button', {name:'Verify PIN', exact:true}).click();
+  await owner.locator('#share-approval-permissions').getByRole('button', {name:'Write', pressed:false}).click();
   await owner.getByRole('button', {name:'Approve and share'}).click();
   await guest.getByText(marker, {exact:true}).waitFor();
-  console.log('PASS scanned a standard invite, approved it, and received the owner’s terminal.');
+  const guestInput = guest.locator('[data-guest=true] .xterm-helper-textarea');
+  assert.equal(await guestInput.isEditable(), true);
+  await owner.locator('#share-peers').getByRole('button', {name:/End sharing with peer/}).last().click();
+  await guest.getByText('Terminal sharing ended.', {exact:true}).waitFor();
+  assert.equal(await guestInput.isEditable(), false);
+  console.log('PASS scanned an invite, shared the terminal, and revoked guest input.');
 
   const connect = await openPage();
   const key = 'b'.repeat(64);

@@ -24033,6 +24033,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.state = 'offline';
       session.stats.ended = performance.now();
       session.term.options.disableStdin = true;
+      if (session.term.textarea) session.term.textarea.readOnly = true;
       for (const peer of session.cursors.keys()) setPeerCursor(session, peer, null);
       session.term.writeln('\r\n' + (message || 'Terminal sharing ended.'));
       updateStatus();
