@@ -68,13 +68,13 @@ Use `{"type":"waku","urls":["wss://gateway.example/v1/waku"]}` in `providers`. A
 
 Run `node scripts/tty-waku-gateway.mjs` behind a TLS reverse proxy. Set `TTY_WAKU_REST` to the local Waku node's HTTP REST origin, `TTY_WAKU_SHARD` to the node's configured shard such as `/waku/2/rs/9/0`, and `TTY_WAKU_ORIGINS` to a comma-separated list of permitted frontend origins. Set `TTY_WAKU_PORT` if the default loopback port 8080 is in use. Keep Waku's REST interface private and give each gateway its own node or its own shard receive cache because reading messages clears that cache. Apply access policy at the edge for clients without an Origin header, including the host companion. The gateway restricts requests to its configured shard and the TTY content topic prefix.
 
-Waku carries room announcements and signaling. WebRTC carries Noise frames for the SSH and desktop paths. Configure ICE for the networks you support. The native Python `wssh` and ESP-TTY firmware currently use the separately configured native carriers.
+Waku carries room announcements and signaling. WebRTC carries Noise frames for SSH and desktop. Configure ICE for the networks you support. ESP-TTY uses its configured native carriers.
 
 ## Zenoh signaling
 
 Set `{"type":"zenoh","urls":["wss://gateway.example/v1/zenoh"]}` in `providers`. Run `node scripts/tty-zenoh-gateway.mjs` behind a TLS reverse proxy. Set `TTY_ZENOH_REST` to the loopback REST origin of a Zenoh node and `TTY_ZENOH_ORIGINS` to a comma-separated list of permitted frontend origins. Set `TTY_ZENOH_PORT` to override the default port 8080. Apply edge access policy for clients that omit Origin, including the host companion.
 
-The gateway publishes JSON to `tty/signal/v1/<topic>` and receives samples using a subscription to `tty/signal/v1/*`. Keep the node's REST interface private. Use connected Zenoh nodes for multiple gateways. The browser and host keep the existing Noise and SSH authentication over WebRTC. Native `wssh` and ESP-TTY continue to use their configured carriers.
+The gateway publishes JSON to `tty/signal/v1/<topic>` and receives samples using a subscription to `tty/signal/v1/*`. Keep the node's REST interface private. Use connected Zenoh nodes for multiple gateways. The browser and host keep the existing Noise and SSH authentication over WebRTC.
 
 ## Matrix signaling
 
@@ -91,6 +91,8 @@ Set `{"type":"libp2p","urls":["wss://gateway.example/v1/libp2p"]}` in `providers
 Set `TTY_LIBP2P_ORIGINS` to the permitted frontend origins and `TTY_LIBP2P_PORT` to override the gateway's default port 8080. Apply edge access policy for clients that omit Origin. The gateways carry only signaling over the libp2p mesh. WebRTC carries the end-to-end Noise frames. The browser, Quick Tunnel host, and ESP-TTY firmware require no inbound libp2p port.
 
 For the browser test, set `TTY_SIGNAL_TEST_PROVIDER=libp2p` and put an array of two gateway configurations in the private fixture file `libp2p-peers.json`. Each entry specifies its `seed`, `listen` address, and `peers` or `accept` list.
+
+Native `wssh` and `qtty` remote sessions can use the same WebRTC providers. Point the native client's `node` and `companion` settings to Node and the current TTY checkout's `scripts/tty-peer-host.mjs`. Its sibling `tty-peer-client.mjs` supplies the WebRTC wire. The native client handles Noise and SSH authentication. Set `TTY_QUICK_TUNNEL` to the Quick Tunnel checkout when running the gateway fixture to test its native client against the same real OpenSSH host.
 
 ## ESP-TTY compatibility
 

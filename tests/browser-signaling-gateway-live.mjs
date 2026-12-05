@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
 import {access, readFile} from 'node:fs/promises';
 import {createServer} from 'node:https';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
+import {promisify} from 'node:util';
 import {WebSocket} from 'ws';
 import {wakuGateway} from '../scripts/tty-waku-gateway.mjs';
 import {zenohGateway} from '../scripts/tty-zenoh-gateway.mjs';
@@ -83,6 +85,14 @@ try {
   assert.ok((await page.locator('.stats-session-detail').textContent()).endsWith(' · WebRTC (' + label + ' signaling)'));
   console.log('PASS Chromium authenticated a real OpenSSH session over WebRTC using ' +
     (sameGateway ? 'one shared ' + label + ' gateway' : 'two ' + label + ' gateways') + ' with Pointblank DNS blocked');
+  if (process.env.TTY_QUICK_TUNNEL) {
+    await page.close();
+    const test = join(process.env.TTY_QUICK_TUNNEL, 'tests', 'native-peer-client.py');
+    const {stdout} = await promisify(execFile)('python3', [test, process.env.TTY_TRANSPORT_FIXTURE, route, provider], {
+      env:{...process.env, NODE_EXTRA_CA_CERTS:join(process.env.TTY_TRANSPORT_FIXTURE, 'cert.pem')}, timeout:25000
+    });
+    console.log(stdout.trim());
+  }
 } finally {
   await browser?.close();
   await Promise.all([new Promise(resolve => server.close(resolve)), hostGateway.close(), !sameGateway && gateway.close()]);
