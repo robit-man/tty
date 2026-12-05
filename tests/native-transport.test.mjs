@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
+import DHT from 'bittorrent-dht';
 import {brokerRoutes, capabilityToken, rendezvous} from '../shared/tty-broker.mjs';
 import {networkConfig} from '../shared/tty-network.mjs';
 import {directoryIdentity, verifyRoutes} from '../shared/tty-pkarr.mjs';
 import {meshMailbox} from '../scripts/tty-mesh-mailbox.mjs';
+import {pkarrRelay, verifyMutable} from '../scripts/tty-pkarr-dht.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/transport-vectors.json', import.meta.url)));
 
@@ -38,6 +41,37 @@ test('validates Python-signed Pkarr records and rejects tampering, replay and un
   const corrupt = Buffer.from(signed);
   corrupt[corrupt.length - 1] ^= 1;
   await assert.rejects(verifyRoutes(corrupt, identity, origins, time), /signature/);
+});
+
+test('carries a signed Pkarr record between independent relays through a Mainline DHT node', async (t) => {
+  const seed = new DHT({bootstrap:false, verify:verifyMutable});
+  t.after(() => seed.destroy());
+  seed.listen(0, '127.0.0.1');
+  await once(seed, 'listening');
+  const bootstrap = [{host:'127.0.0.1', port:seed.address().port}];
+
+  async function relay(publishers) {
+    const dht = new DHT({bootstrap, verify:verifyMutable});
+    await once(dht, 'ready');
+    const server = pkarrRelay({dht, publishers, clock:() => fixture.time * 1000});
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return 'http://127.0.0.1:' + server.address().port + '/' + fixture.directory;
+  }
+
+  const writer = await relay([fixture.directory]);
+  const reader = await relay([]);
+  const signed = Buffer.from(fixture.signed, 'base64');
+  const put = (url, body) => fetch(url, {method:'PUT', body});
+  assert.equal((await fetch(reader)).status, 404);
+  assert.equal((await put(reader, signed)).status, 403);
+  const corrupt = Buffer.from(signed);
+  corrupt[0] ^= 1;
+  assert.equal((await put(writer, corrupt)).status, 400);
+  assert.equal((await put(writer, signed)).status, 204);
+  const read = await fetch(reader);
+  assert.equal(read.status, 200);
+  assert.deepEqual(Buffer.from(await read.arrayBuffer()), signed);
 });
 
 test('native HTTP mailbox preserves v22 binary envelope and isolates client streams', async () => {

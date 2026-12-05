@@ -63,6 +63,8 @@ An operator can add `directory.relays` containing multiple HTTPS Pkarr relays. O
 
 TTY derives a directory Ed25519 seed using HMAC-SHA256 with the binary capability as key and `tty-pkarr-signing-v1` as the label. The lookup name is that public key encoded in z-base-32. The BEP-44 value is one canonical DNS TXT record at `_tty.<lookup-name>`. Its UTF-8 content is a version 1 JSON manifest with the expiry in Unix seconds and the route list. The sequence is a Unix microsecond timestamp. The client verifies the BEP-44 signature, sequence freshness, expiry, size and configured destination policy. It retains the most recent valid sequence in memory for the browser session. Configure exact allowed origins separately from the directory relays. Any holder of the communication capability can reproduce the directory signing key. Existing host-owned WebRTC pins remain independent of this directory signature. [Pkarr relay protocol](https://github.com/pubky/pkarr/blob/main/design/relays.md)
 
+Run `node scripts/tty-pkarr-dht.mjs` to provide a Pkarr HTTPS gateway backed by Mainline DHT. The HTTP listener binds to loopback. Put it behind an HTTPS reverse proxy and add that base URL to the browser's and Quick Tunnel's `directory.relays`. Set `TTY_PKARR_PORT` to override port 8080 and `TTY_PKARR_PUBLISHERS` to the comma-separated public Pkarr names authorized to publish through this instance. Empty publisher lists make the instance read-only. Browsers can read from any compatible gateway that can reach the same DHT records. The gateway checks signatures, expiry, and size before accepting or serving records. Configure the broker destinations separately in the browser's `directory.allowOrigins`.
+
 ## Migration and verification
 
 Existing identities, v3 links, raw keys, and direct Cloudflare links continue to work with the default registry. Add and verify independent providers before turning off the legacy route. Make the switch in both the frontend deployment and the Quick Tunnel host registry. Rotating the key is only necessary to revoke a capability.
@@ -75,7 +77,7 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |
 | Native test mailboxes | Resumed one PTY from SSE through HTTPS polling |
-| Local Pkarr HTTP fixture | A fresh browser with no static routes connected using the signed route record and resumed on an alternate route |
+| Pkarr HTTPS and Mainline DHT | A fresh browser with no static routes used the signed route record and resumed on an alternate route in the HTTP fixture. Separate local gateways exchanged a signed record through a real Mainline DHT node over UDP. |
 | Invalid handshake and unavailable providers | Rejected the forged 48-byte Noise reply before application traffic, and surfaced a controlled failure with all routes unavailable |
 | ESP v22 wire fixture | Joined as `guest` using only the key and exchanged a chat command under the 2,064-byte frame limit |
 
