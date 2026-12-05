@@ -46,6 +46,7 @@ Set `TTY_PUBLIC_TRANSPORTS` to the public registry JSON in the Workers Builds en
 | WebRTC | Existing Trystero peer streams. Torrent trackers, NATS, MQTT, Nostr, and WebSocket signaling are supported along with provisioned Supabase or Firebase | Configure the host companion and ICE connectivity |
 | `waku` | Ephemeral Waku Relay messages carrying Trystero signaling for a WebRTC stream | Configure the host companion, Waku gateways on a shared shard, and ICE connectivity |
 | `zenoh` | Zenoh publication and subscription carrying Trystero signaling for a WebRTC stream | Configure the host companion, Zenoh gateways on connected nodes, and ICE connectivity |
+| `matrix` | Matrix device messages carrying Trystero signaling for a WebRTC stream | Configure gateway device accounts on compatible homeservers, the host companion, and ICE connectivity |
 | NKN | Reliable NKN streams with length-prefixed Noise frames, reached by the browser and `wssh` through a TLS WebSocket gateway | Configure the Quick Tunnel Node companion and an authorized NKN gateway |
 
 Run `node scripts/tty-websocket-relay.mjs` or `node scripts/tty-mesh-mailbox.mjs` behind an operator-managed TLS reverse proxy. The processes listen on loopback and default to port 8080. Set `TTY_WS_RELAY_PORT` or `TTY_MAILBOX_PORT` when running both. The reference relays keep routing state in memory. Apply operator access policy and quotas before publishing an endpoint to the public internet. TLS and Noise still protect the application traffic.
@@ -74,7 +75,13 @@ Set `{"type":"zenoh","urls":["wss://gateway.example/v1/zenoh"]}` in `providers`.
 
 The gateway publishes JSON to `tty/signal/v1/<topic>` and receives samples using a subscription to `tty/signal/v1/*`. Keep the node's REST interface private. Use connected Zenoh nodes for multiple gateways. The browser and host keep the existing Noise and SSH authentication over WebRTC. Native `wssh` and ESP-TTY continue to use their configured carriers.
 
-Run `tests/browser-signaling-gateway-live.mjs` with `TTY_SIGNAL_TEST_PROVIDER` set to `waku` or `zenoh` and `TTY_SIGNAL_TEST_REST` set to the two private REST origins. Set `TTY_WAKU_SHARD` for Waku and use `TTY_SIGNAL_TEST_SHARED=1` to test one shared gateway. The Quick Tunnel fixture takes a `registry.json` that points its host companion at the test gateway.
+## Matrix signaling
+
+Set `{"type":"matrix","urls":["wss://gateway.example/v1/matrix"]}` in `providers`. Run `node scripts/tty-matrix-gateway.mjs` behind a TLS reverse proxy. Set `TTY_MATRIX_HOMESERVER` to the HTTPS homeserver base URL and supply `TTY_MATRIX_TOKEN` through the gateway's secret environment. Use a dedicated device per gateway. Set `TTY_MATRIX_PEERS` to a JSON array of the other gateways' Matrix user and device IDs, for example `[{"user":"@tty-gateway:example.org","device":"TTY01"}]`. Set `TTY_MATRIX_ORIGINS` to the permitted frontend origins and `TTY_MATRIX_PORT` to override port 8080. Apply edge access policy for clients that omit Origin, including the host companion.
+
+The gateway uses Matrix `sendToDevice` and `sync` with the event type `org.pointblank.tty.signal.v1`. Matrix routes messages to the configured devices. The gateway ignores events from other users. Trystero derives each room from the capability and WebRTC carries the Noise frames. Matrix device credentials stay on gateways, and no Matrix account is needed in the frontend.
+
+Run `tests/browser-signaling-gateway-live.mjs` with `TTY_SIGNAL_TEST_PROVIDER` set to the carrier. For Waku and Zenoh, set `TTY_SIGNAL_TEST_REST` to the two private REST origins. Set `TTY_WAKU_SHARD` for Waku. For Matrix, save a private array of the two gateway configurations as `matrix-devices.json` in the test directory, with keys `homeserver`, `token`, and `peers`. Set `TTY_SIGNAL_TEST_SHARED=1` to test one shared gateway. The Quick Tunnel fixture takes a `registry.json` that points its host companion at the test gateway.
 
 ## ESP-TTY compatibility
 
@@ -105,6 +112,7 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Public NKN | Chromium and native `wssh` opened real OpenSSH sessions through an authorized local TLS gateway and the public NKN network |
 | Waku Relay 0.41.1 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using both one shared gateway and two gateways backed by independent Waku nodes |
 | Zenoh 1.10.2 | Chromium reached real OpenSSH over WebRTC with Pointblank DNS blocked, using a shared gateway and two connected Zenoh nodes |
+| Matrix Synapse 1.166.0 | Chromium reached real OpenSSH over WebRTC through one gateway and through two gateways using distinct device sessions on a controlled homeserver. Pointblank DNS was blocked. Cross-homeserver federation remains unverified. |
 | NATS 2.10.7 and Mosquitto 2.0.18 | Resumed one OpenSSH PTY from NATS through MQTT with Pointblank DNS blocked, including with the legacy route enabled |
 | Nostr relay and ActiveMQ Classic 6.2.0 | Resumed one PTY from Nostr through STOMP |
 | Centrifugo 6.10.4 and standalone WebSocket relay | Resumed one PTY from Centrifugo through the independent WebSocket relay |
@@ -112,5 +120,6 @@ Run `npm test` to verify the shared vectors, TLS policy, Pkarr signatures and bo
 | Pkarr HTTPS and Mainline DHT | A fresh browser with no static routes used the signed route record and resumed on an alternate route in the HTTP fixture. Separate gateways exchanged signed records through a private UDP DHT node and independently through public Mainline DHT. |
 | Invalid handshake and unavailable providers | Rejected the forged 48-byte Noise reply before application traffic, and surfaced a controlled failure with all routes unavailable |
 | ESP v22 wire fixture | Joined as `guest` using only the key and exchanged a chat command under the 2,064-byte frame limit |
+| Quick Tunnel 2.12.5 Debian package | Two isolated hosts exercised browser-to-computer SSH, browser-to-browser PIN-approved sharing with live input, and native `qtty` reattachment to the same remote session over NATS. |
 
-The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS and STOMP. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified. Matrix is an extension point awaiting an adapter.
+The ESP fixture exercises the wire and an independent Noise implementation in software. A physical ESP32-C6 also completed a Noise handshake and exchanged chat input and output over NATS and STOMP. For physical acceptance on additional carriers, set `TTY_TEST_ESP=1` and supply the authorized node's raw key and configured routes. For a protected chat, put its password in a private file and set `TTY_ESP_PASSWORD_FILE` to the path. Real CGNAT, network roaming, and production broker qualification remain to be verified.

@@ -7,26 +7,34 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {WebSocket} from 'ws';
 import {wakuGateway} from '../scripts/tty-waku-gateway.mjs';
 import {zenohGateway} from '../scripts/tty-zenoh-gateway.mjs';
+import {matrixGateway} from '../scripts/tty-matrix-gateway.mjs';
 
 const {chromium} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const load = name => readFile(join(process.env.TTY_TRANSPORT_FIXTURE, name), 'utf8');
 const [cert, key, registry] = await Promise.all(['cert.pem', 'key.pem', 'registry.json'].map(load));
 const tls = {cert, key};
-const [publisher, receiver] = process.env.TTY_SIGNAL_TEST_REST.split(',');
-assert.notEqual(publisher, receiver);
 const sameGateway = process.env.TTY_SIGNAL_TEST_SHARED === '1';
 const provider = process.env.TTY_SIGNAL_TEST_PROVIDER || 'waku';
-const adapters = {waku:wakuGateway, zenoh:zenohGateway};
-assert.ok(Object.hasOwn(adapters, provider));
-const shard = process.env.TTY_WAKU_SHARD;
+const adapters = {waku:{create:wakuGateway, label:'Waku'}, zenoh:{create:zenohGateway, label:'Zenoh'},
+  matrix:{create:matrixGateway, label:'Matrix'}};
+const {create, label} = adapters[provider];
+let publisher, receiver;
+if (provider === 'matrix') {
+  [publisher, receiver] = JSON.parse(await load('matrix-devices.json'));
+  assert.notEqual(publisher.token, receiver.token);
+} else {
+  const endpoints = process.env.TTY_SIGNAL_TEST_REST.split(',');
+  assert.notEqual(endpoints[0], endpoints[1]);
+  [publisher, receiver] = endpoints.map(rest => ({rest, shard:process.env.TTY_WAKU_SHARD}));
+}
 const hostPort = Number(new URL(JSON.parse(registry).providers.find(({type}) => type === provider).urls[0]).port);
 const listen = (server, port = 0) => new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
 const server = createServer(tls, (_req, res) => res.writeHead(200, {'Content-Type':'text/html'}).end(html));
 let html;
 await listen(server);
 const origin = 'https://localhost:' + server.address().port;
-const hostGateway = adapters[provider]({rest:publisher, shard, origins:[origin], tls});
-const gateway = sameGateway ? hostGateway : adapters[provider]({rest:receiver, shard, origins:[origin], tls});
+const hostGateway = create({...publisher, origins:[origin], tls});
+const gateway = sameGateway ? hostGateway : create({...receiver, origins:[origin], tls});
 let browser;
 try {
   await listen(hostGateway.server, hostPort);
@@ -68,10 +76,9 @@ try {
   await page.keyboard.press('Enter');
   await page.getByText('SSH_RECEIVED:real-' + provider + '-signaling', {exact:true}).waitFor();
   await page.locator('#session-status').click();
-  const label = provider === 'waku' ? 'Waku' : 'Zenoh';
   assert.ok((await page.locator('.stats-session-detail').textContent()).endsWith(' · WebRTC (' + label + ' signaling)'));
   console.log('PASS Chromium authenticated a real OpenSSH session over WebRTC using ' +
-    (sameGateway ? 'one shared ' + label + ' gateway' : 'two independent ' + label + ' nodes') + ' with Pointblank DNS blocked');
+    (sameGateway ? 'one shared ' + label + ' gateway' : 'two ' + label + ' gateways') + ' with Pointblank DNS blocked');
 } finally {
   await browser?.close();
   await Promise.all([new Promise(resolve => server.close(resolve)), hostGateway.close(), !sameGateway && gateway.close()]);

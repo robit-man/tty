@@ -10,7 +10,7 @@ import { directoryConfig } from './tty-pkarr.mjs';
 
 const encoder = new TextEncoder();
 const appId = 'pointblank.tty.rendezvous.v1';
-const gatewayProviders = ['waku', 'zenoh'];
+const gatewayProviders = ['waku', 'zenoh', 'matrix'];
 const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 const hexKey = /^[a-f0-9]{64}$/;
 export const streamId = /^[a-f0-9]{32}$/;
@@ -143,13 +143,14 @@ export function createNetwork(connect) {
       client.publish(appId + '.' + topic, encoder.encode(JSON.stringify(message)));
     }
   });
-  const strategies = {nats, nostr, mqtt, torrent, websocket, waku:websocket, zenoh:websocket, supabase, firebase};
+  const strategies = {nats, nostr, mqtt, torrent, websocket, supabase, firebase};
   return async (config, token, options = {}) => {
     const {room, password} = await roomCredentials(token);
     return config.providers.filter(provider => provider.type !== 'nkn').map(provider => {
       const {type, urls, url, key} = provider;
       const relayConfig = type === 'supabase' ? {supabaseKey:key} : urls ? {urls, redundancy:urls.length} : {};
-      return {type, roomHash:room, room:strategies[type]({
+      const strategy = gatewayProviders.includes(type) ? websocket : strategies[type];
+      return {type, roomHash:room, room:strategy({
         appId:gatewayProviders.includes(type) ? appId + ':' + type : url || appId,
         password, relayConfig, identity:'none', maxReceiveBytes:4 * peerFrameLimit,
         rtcConfig:{iceServers:config.iceServers}, ...options
