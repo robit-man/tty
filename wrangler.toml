@@ -11,8 +11,21 @@ command = "node scripts/stage-worker.mjs"
 [assets]
 directory = "./cloudflare/assets"
 binding = "ASSETS"
-run_worker_first = ["/mcp", "/v1/resolve", "/v1/browser/*", "/v1/terminal/*", "/v1/workspace-sso-enabled", "/v1/workspace-sso/*"]
+run_worker_first = ["/mcp", "/v1/resolve", "/v1/browser/*", "/v1/terminal/*", "/v1/workspace-sso-enabled", "/v1/workspace-sso/*", "/v1/carriers/*"]
 
 [[services]]
 binding = "TTY_RELAY"
 service = "pointblank-tty-relay"
+
+[[durable_objects.bindings]]
+name = "TTY_CARRIERS"
+class_name = "TTYCarrierIngress"
+
+[[migrations]]
+tag = "carrier-ingress-v1"
+new_sqlite_classes = ["TTYCarrierIngress"]
+
+[[ratelimits]]
+name = "CARRIER_LIMIT"
+namespace_id = "4013728134"
+simple = { limit = 120, period = 60 }
