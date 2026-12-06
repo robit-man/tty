@@ -84,7 +84,7 @@ export async function shareRelay(config, connect, invite, host, legacy, {browser
   let joinFrame;
   let opening = 0;
   const topicPattern = browserPeer ? browserTopic : roleTopic;
-  const names = config.routes.filter(route => route.type === 'nats').map(route => route.url);
+  const names = config.routes.filter(route => route.type === 'nats' && !route.espOnly).map(route => route.url);
   if (config.relay) names.push(legacy);
   const starts = [...new Set(names)].map(url => () => openNats(connect, url));
   if (typeof RTCPeerConnection === 'function') {

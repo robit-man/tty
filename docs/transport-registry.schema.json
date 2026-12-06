@@ -19,7 +19,8 @@
         "additionalProperties": false,
         "properties": {
           "type": {"enum": ["relay", "nats", "mqtt", "nostr", "stomp", "centrifugo", "https", "sse"]},
-          "url": {"type": "string", "maxLength": 2048}
+          "url": {"type": "string", "maxLength": 2048},
+          "espOnly": {"type": "boolean", "description": "Use only the v22-native firmware framing on this browser route."}
         },
         "if": {"properties": {"type": {"enum": ["https", "sse"]}}},
         "then": {"properties": {"url": {"pattern": "^https://[^?#\\s]+$"}}},

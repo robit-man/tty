@@ -6,7 +6,7 @@ The browser converts the key into an unpadded Base64URL token locally. The looku
 
 ## Configure operators and hosts
 
-The standalone HTML and Quick Tunnel 2.12.13 installers include public Nostr relays and WebTorrent trackers for signaling. Once Noise authenticates a peer, the terminal runs over the negotiated WebRTC data channel. The Pointblank Relay also stays available for older hosts and for networks where WebRTC cannot establish a connection. The public trackers and Nostr relays carry signaling only.
+The standalone HTML and Quick Tunnel installers include public Nostr relays and WebTorrent trackers for signaling. The live site also registers NATS, Waku, Zenoh, Matrix and libp2p through its [managed carrier ingress](production-carriers.md). Once Noise authenticates a peer, the terminal runs over the negotiated WebRTC data channel. The Pointblank Relay also stays available for older hosts and for networks where WebRTC cannot establish a connection. The public trackers and Nostr relays carry signaling only.
 
 Configure at least two brokers run by independent operators when a deployment needs redundancy. The endpoints in the ESP-TTY v22 sketch are test infrastructure. To require independent routes, set `legacyRelay` to `false` in your registry. Each participant needs at least one reachable shared route or directory, including after a network change.
 

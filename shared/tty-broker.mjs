@@ -22,8 +22,9 @@ export async function rendezvous(token, purpose = 'lookup') {
 export function brokerRoutes(routes = []) {
   if (!Array.isArray(routes) || routes.length > 12) throw new Error('Invalid TTY broker routes.');
   const seen = new Set();
-  return routes.map(({type, url}) => {
+  return routes.map(({type, url, espOnly}) => {
     if (!['mqtt', 'nats', 'nostr', 'stomp', 'centrifugo', 'https', 'sse', 'relay'].includes(type) || typeof url !== 'string') throw new Error('Unsupported TTY broker route.');
+    if ((espOnly !== undefined && typeof espOnly !== 'boolean') || (espOnly && type === 'relay')) throw new Error('Invalid ESP route scope.');
     const endpoint = new URL(url);
     const protocol = ['https', 'sse'].includes(type) ? 'https:' : 'wss:';
     if (endpoint.protocol !== protocol || endpoint.username || endpoint.password ||
@@ -31,7 +32,7 @@ export function brokerRoutes(routes = []) {
     const key = type + ':' + endpoint.href;
     if (seen.has(key)) throw new Error('Duplicate TTY broker route.');
     seen.add(key);
-    return {type, url:endpoint.href};
+    return {type, url:endpoint.href, ...(espOnly ? {espOnly:true} : {})};
   });
 }
 
@@ -170,10 +171,13 @@ async function openBroker(route, token, signal, profile, connectNATS) {
 export function brokerCandidates(routes, token, connectNATS, hostOnly = false) {
   const now = Date.now();
   const brokerProfiles = hostOnly ? ['host'] : ['host', 'esp'];
-  const ordered = routes.flatMap(route => (route.type === 'relay' ? ['relay'] : brokerProfiles).map(profile => {
-    const key = JSON.stringify([route.type, route.url, profile]);
-    return {route, profile, key, health:healthByRoute.get(key)};
-  })).sort((a, b) => (b.health?.success || 0) - (a.health?.success || 0));
+  const ordered = routes.flatMap(route => {
+    const profiles = route.type === 'relay' ? ['relay'] : brokerProfiles.filter(profile => !route.espOnly || profile === 'esp');
+    return profiles.map(profile => {
+      const key = JSON.stringify([route.type, route.url, profile]);
+      return {route, profile, key, health:healthByRoute.get(key)};
+    });
+  }).sort((a, b) => (b.health?.success || 0) - (a.health?.success || 0));
   const candidates = ordered.map(({route, profile, key, health}, index) => {
     const delay = (health?.until > now ? Math.min(5000, health.until - now) : 0) +
       index * 90 + (profile === 'esp' ? 600 : 0);

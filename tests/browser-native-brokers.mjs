@@ -10,13 +10,16 @@ const load = async name => await readFile(fixture + '/' + name, 'utf8');
 const malicious = process.env.TTY_TEST_MALICIOUS_RELAY === '1';
 const offline = process.env.TTY_TEST_BROKERS_DOWN === '1';
 const esp = process.env.TTY_TEST_ESP === '1';
+const publicBroker = process.env.TTY_TEST_LIVE_BROKER === '1';
 const legacyDNS = process.env.TTY_TEST_LEGACY_DNS === '1';
 const discovery = process.env.TTY_TEST_PKARR === '1' ? JSON.parse(await load('directory.json')) : null;
 const fake = {type:'relay', url:'wss://localhost:24222/fake'};
 const routes = malicious ? [fake] : JSON.parse(await load('routes.json'));
+const publicRoutes = new Set(publicBroker ? routes.map(({url}) => new URL(url).href) : []);
 const html = embedTransportConfig(await readFile(new URL('../index.html', import.meta.url), 'utf8'), {legacyRelay:legacyDNS, routes:discovery ? [] : routes, directory:discovery});
 const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM,
-  args:['--host-resolver-rules=MAP *.pointblankllc.com ~NOTFOUND, MAP pointblankllc.com ~NOTFOUND']});
+  args:[publicBroker ? '--host-resolver-rules=MAP tty-relay.pointblankllc.com ~NOTFOUND' :
+    '--host-resolver-rules=MAP *.pointblankllc.com ~NOTFOUND, MAP pointblankllc.com ~NOTFOUND']});
 const site = createServer({cert:await load('cert.pem'), key:await load('key.pem')}, (request, response) => {
   if (request.url !== '/mirror/terminal/') { response.writeHead(404).end(); return; }
   response.writeHead(200, {'Content-Type':'text/html'}).end(html);
@@ -52,7 +55,7 @@ try {
       return;
     }
     if (offline) { socket.close(); return; }
-    if (new URL(socket.url()).hostname === 'localhost') return socket.connectToServer();
+    if (new URL(socket.url()).hostname === 'localhost' || publicRoutes.has(new URL(socket.url()).href)) return socket.connectToServer();
     unexpected.push(new URL(socket.url()).hostname);
     socket.close();
   });

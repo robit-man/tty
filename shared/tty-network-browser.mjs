@@ -67,7 +67,7 @@ export function browserRoutes(token) {
 const connect = window.TTYShareVendor.connect;
 const openBrowserPeer = (invite, host, signal) =>
   shareRelay({...config, relay:false}, connect, invite, host, undefined, {browserPeer:true, signal});
-const browserPeer = config.routes.some(({type}) => type === 'nats') || config.providers.some(({type}) => type !== 'nkn') ? {
+const browserPeer = config.routes.some(({type, espOnly}) => type === 'nats' && !espOnly) || config.providers.some(({type}) => type !== 'nkn') ? {
   serve:(key, signal, onMessage) => serveBrowserPeer(openBrowserPeer, key, signal, onMessage),
   request:(key, signal) => requestBrowserInvite(openBrowserPeer, key, signal)
 } : null;
