@@ -1,3 +1,4 @@
+import {embedTransportConfig} from '../scripts/configure-transports.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:https';
@@ -13,11 +14,7 @@ const legacyDNS = process.env.TTY_TEST_LEGACY_DNS === '1';
 const discovery = process.env.TTY_TEST_PKARR === '1' ? JSON.parse(await load('directory.json')) : null;
 const fake = {type:'relay', url:'wss://localhost:24222/fake'};
 const routes = malicious ? [fake] : JSON.parse(await load('routes.json'));
-const html = (await readFile(new URL('../index.html', import.meta.url), 'utf8')).replace(
-  '<script type="application/json" id="tty-network-config">{"providers":[]}</script>',
-  '<script type="application/json" id="tty-network-config">' +
-    JSON.stringify({legacyRelay:legacyDNS, routes:discovery ? [] : routes, directory:discovery}) + '</script>'
-);
+const html = embedTransportConfig(await readFile(new URL('../index.html', import.meta.url), 'utf8'), {legacyRelay:legacyDNS, routes:discovery ? [] : routes, directory:discovery});
 const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM,
   args:['--host-resolver-rules=MAP *.pointblankllc.com ~NOTFOUND, MAP pointblankllc.com ~NOTFOUND']});
 const site = createServer({cert:await load('cert.pem'), key:await load('key.pem')}, (request, response) => {

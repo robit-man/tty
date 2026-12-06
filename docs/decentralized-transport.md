@@ -6,7 +6,9 @@ The browser converts the key into an unpadded Base64URL token locally. The looku
 
 ## Configure operators and hosts
 
-Configure at least two brokers run by independent operators when a deployment needs redundancy. Use operators that authorize this traffic. The endpoints in the ESP-TTY v22 sketch are test infrastructure. The checked-in default HTML enables the existing Pointblank Relay for upgrades from earlier releases. To operate independently, provision the other routes and set `legacyRelay` to `false`. Each participant needs at least one reachable shared route or directory, including after a network change.
+The standalone HTML and Quick Tunnel 2.12.13 installers include public Nostr relays and WebTorrent trackers for signaling. Once Noise authenticates a peer, the terminal runs over the negotiated WebRTC data channel. The Pointblank Relay also stays available for older hosts and for networks where WebRTC cannot establish a connection. The public trackers and Nostr relays carry signaling only.
+
+Configure at least two brokers run by independent operators when a deployment needs redundancy. The endpoints in the ESP-TTY v22 sketch are test infrastructure. To require independent routes, set `legacyRelay` to `false` in your registry. Each participant needs at least one reachable shared route or directory, including after a network change.
 
 For example, save a registry with the endpoints you operate or are authorized to use.
 
@@ -35,7 +37,7 @@ The file explorer opens a separate Noise connection and gives an alternative car
 
 The **Browser peer key** under terminal sharing can receive invite requests over a configured NATS route or a WebRTC signaling provider. Open a signed-in terminal and enable **Accept requests**. A peer can paste the key into **Join share**, including from a different HTTPS static host. The owner selects a terminal and sends the one-time invite, then supplies the four-character PIN separately and approves access. Reloading the owner’s origin preserves its key and request preference. **Rotate key** switches discovery to the new key.
 
-Browser peers derive a separate rendezvous room and directional AES-GCM keys locally. Independent brokers receive derived topic identifiers and ciphertext. TTY bounds and deduplicates pending requests and expires them after two minutes. The key is a bearer capability for requesting an invite, and the one-time share still requires a PIN and explicit owner approval. Registries with independent browser carriers use them for key-based discovery. Sites with the legacy relay enabled and no independent browser carrier retain the hosted browser-key and MCP flow.
+Browser peers derive a separate rendezvous room and directional AES-GCM keys locally. Independent brokers receive derived topic identifiers and ciphertext. TTY bounds and deduplicates pending requests and expires them after two minutes. The key is a bearer capability for requesting an invite, and the one-time share still requires a PIN and explicit owner approval. A browser can register on both hosted and independent routes. Hosted browser keys and MCP remain available with the legacy relay enabled. A browser request can use an independent route if the hosted route is unavailable.
 
 ## Carrier formats
 

@@ -1,3 +1,4 @@
+import {embedTransportConfig} from '../scripts/configure-transports.mjs';
 import assert from 'node:assert/strict';
 import {createHash, X509Certificate} from 'node:crypto';
 import {execFile} from 'node:child_process';
@@ -55,12 +56,8 @@ try {
   if (!native && !sameGateway) await listen(gateway.server);
   const route = native ? hostUrl : 'wss://localhost:' + gateway.server.address().port + '/v1/' + provider;
   const source = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const configured = url => source.replace(
-    '<script type="application/json" id="tty-network-config">{"providers":[]}</script>',
-    '<script type="application/json" id="tty-network-config">' +
-      JSON.stringify({legacyRelay:false, routes:native ? [{type:'nats', url}] : backup ? [{type:'nats', url:backup}] : [],
-        providers:native ? [] : [{type:provider, urls:[url]}]}) + '</script>'
-  );
+  const configured = url => embedTransportConfig(source, {legacyRelay:false, routes:native ? [{type:'nats', url}] : backup ? [{type:'nats', url:backup}] : [],
+        providers:native ? [] : [{type:provider, urls:[url]}]});
   html = configured(route);
   guestHtml = configured(hostUrl);
   if (!native) await new Promise((resolve, reject) => {

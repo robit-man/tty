@@ -1,3 +1,4 @@
+import {embedTransportConfig} from '../scripts/configure-transports.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
@@ -11,11 +12,7 @@ const pin = JSON.parse(await readFile(process.env.TTY_PIN_FILE || fixture + '/pe
 const hostKeys = {[pin.room]: process.env.TTY_BAD_PIN ? '0'.repeat(64) : pin.public_key};
 const selected = process.env.TTY_PROVIDER?.split(',');
 const providers = config.providers.filter(({type}) => !selected || selected.includes(type));
-const html = (await readFile(new URL('../index.html', import.meta.url), 'utf8')).replace(
-  '<script type="application/json" id="tty-network-config">{"providers":[]}</script>',
-  '<script type="application/json" id="tty-network-config">' +
-  JSON.stringify({providers, relay, iceServers, hostKeys}) + '</script>'
-);
+const html = embedTransportConfig(await readFile(new URL('../index.html', import.meta.url), 'utf8'), {providers, relay, iceServers, hostKeys});
 const server = createServer({cert:await readFile(fixture + '/cert.pem'), key:await readFile(fixture + '/key.pem')},
   (_request, response) => response.writeHead(200, {'Content-Type':'text/html'}).end(html));
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

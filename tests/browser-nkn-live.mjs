@@ -1,3 +1,4 @@
+import {embedTransportConfig} from '../scripts/configure-transports.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:https';
@@ -18,10 +19,7 @@ const endpoint = new URL(provider.urls?.[0] ?? provider.url);
 const address = await nknAddress(capabilityToken(rawKey.trim()));
 const tls = {cert, key};
 const gateway = nknGateway({tls, addresses:[address]});
-const html = (await readFile(new URL('../index.html', import.meta.url), 'utf8')).replace(
-  '<script type="application/json" id="tty-network-config">{"providers":[]}</script>',
-  '<script type="application/json" id="tty-network-config">' + JSON.stringify({legacyRelay:false, providers}) + '</script>'
-);
+const html = embedTransportConfig(await readFile(new URL('../index.html', import.meta.url), 'utf8'), {legacyRelay:false, providers});
 const site = createServer(tls, (_req, res) => res.writeHead(200, {'Content-Type':'text/html'}).end(html));
 await Promise.all([
   new Promise(resolve => gateway.listen(Number(endpoint.port), '127.0.0.1', resolve)),
