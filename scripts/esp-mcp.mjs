@@ -8,6 +8,9 @@ const pin = z.union([z.number().int().min(0).max(48), z.string().regex(/^(?:D(?:
   .describe('Board pad such as D0 or LED, or raw ESP GPIO number.');
 const name = z.string().regex(/^[a-z0-9_-]{1,15}$/i);
 const level = z.number().int().min(0).max(255).describe('Digital output level 0 or 1, or PWM level from 0 to 255.');
+const hex = z.string().regex(/^(?:[0-9a-f]{2}){1,64}$/i).describe('One to 64 bytes as hexadecimal pairs.');
+const count = z.number().int().min(1).max(64);
+const i2cAddress = z.number().int().min(0x08).max(0x77).describe('Seven-bit I²C device address.');
 const gpio = new EspGpio(await espOptions());
 const server = new McpServer({name:'esp-tty-gpio', version:'1.0.0'});
 const result = (value, isError = false) => ({
@@ -44,7 +47,26 @@ operation('mode','mode','Set the pin mode, with an optional initial output level
 operation('write','write','Set a digital output level or change a configured PWM duty or waveform peak.',{pin,value:level});
 operation('osc','osc','Set a pin waveform, frequency in Hz, and optional 0–255 duty or peak level.',{
   pin,waveform:z.enum(['square','sine','triangle','saw']),
-  frequencyHz:z.number().int().positive().max(0xffffffff),value:level.optional()
+  frequencyHz:z.number().min(0.001).max(0xffffffff/1000),value:level.optional()
+});
+operation('i2c','i2c','Configure I²C pins or scan, read, write, or perform a repeated-start write/read (xfer).',{
+  action:z.enum(['on','off','status','scan','read','write','xfer']),
+  sda:pin.optional(),scl:pin.optional(),hz:z.number().int().min(10000).max(100000).optional(),
+  address:i2cAddress.optional(),hex:hex.optional(),count:count.optional()
+});
+operation('spi','spi','Configure an SPI bus or exchange bytes with its active-low chip select (xfer).',{
+  action:z.enum(['on','off','status','xfer']),
+  sck:pin.optional(),mosi:pin.optional(),miso:pin.optional(),cs:pin.optional(),
+  hz:z.number().int().min(1000).max(10000000).optional(),mode:z.number().int().min(0).max(3).optional(),
+  hex:hex.optional()
+});
+operation('uart','uart','Configure an 8N1 UART or read and write bytes. Reads return immediately. Check written for the accepted byte count.',{
+  action:z.enum(['on','off','status','read','write']),
+  tx:pin.optional(),rx:pin.optional(),baud:z.number().int().min(1200).max(2000000).optional(),
+  hex:hex.optional(),count:count.optional()
+});
+operation('usb','usb','Read or write bytes through the ESP USB CDC port. The physically attached computer enables the bridge by sending b.',{
+  action:z.enum(['status','read','write']),hex:hex.optional(),count:count.optional()
 });
 operation('label','label','Label this pin in the live GPIO configuration. An empty label clears it.',{
   pin,label:z.string().max(16).regex(/^[ -~]*$/)

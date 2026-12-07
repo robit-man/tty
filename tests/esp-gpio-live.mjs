@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {open, readFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
@@ -27,9 +29,61 @@ async function restore(pin, settings) {
 }
 const profile = 'mcp-' + randomBytes(4).toString('hex');
 let led, analog, saved = false, browser;
+const started = new Set();
+async function startBus(bus, config) {
+  const settings = await call(bus,{action:'on',...config});
+  started.add(bus);
+  assert.equal(settings.enabled,true);
+  return settings;
+}
+async function stopBus(bus) {
+  assert.equal((await call(bus,{action:'off'})).enabled,false);
+  started.delete(bus);
+}
+async function testUsb(path) {
+  execFileSync('stty',['-F',path,'115200','raw','-echo']);
+  const port = await open(path,constants.O_RDWR | constants.O_NOCTTY | constants.O_NONBLOCK);
+  const buffer = Buffer.alloc(512);
+  async function receiveUsb(expected, timeout) {
+    const end = Date.now()+timeout;
+    let input = Buffer.alloc(0);
+    while (Date.now() < end) {
+      try {
+        const {bytesRead} = await port.read(buffer,0,buffer.length,null);
+        input = Buffer.concat([input,buffer.subarray(0,bytesRead)]);
+        if (input.includes(expected)) return;
+      } catch (error) {
+        if (error.code !== 'EAGAIN') throw error;
+      }
+      await delay(25);
+    }
+    assert.fail('Timed out reading the expected bytes on the physical USB port');
+  }
+  try {
+    assert.equal((await call('usb',{action:'status'})).enabled,false);
+    await call('usb',{action:'write',hex:'42'},/attached computer/);
+    await port.write(Buffer.from('b'));
+    await receiveUsb(Buffer.from('USB bridge on.'),5000);
+    assert.equal((await call('usb',{action:'status'})).enabled,true);
+    const fromHost = Buffer.from([0,0x0a,0x0d,0x6b,0xff,0x80]);
+    assert.equal((await port.write(fromHost)).bytesWritten,fromHost.length);
+    let received = '';
+    for (let i=0;i<20 && received.length < fromHost.length*2;i++) {
+      received += (await call('usb',{action:'read',count:fromHost.length})).hex;
+      await delay(100);
+    }
+    assert.equal(received,fromHost.toString('hex'));
+    const toHost = Buffer.from([0xaa,0,0x0d,0x0a,0xff]);
+    assert.equal((await call('usb',{action:'write',hex:toHost.toString('hex')})).written,toHost.length);
+    await receiveUsb(toHost,5000);
+    console.log('PASS ESP USB CDC binary data in both directions between Linux and remote MCP');
+  } finally {
+    await port.close();
+  }
+}
 try {
   await client.connect(transport);
-  assert.equal((await client.listTools()).tools.length,13);
+  assert.equal((await client.listTools()).tools.length,17);
   const {pins,board,chip} = await call('list');
   assert.equal(board,'XIAO_ESP32C6');
   assert.equal(chip,'ESP32-C6');
@@ -60,11 +114,15 @@ try {
     assert.equal((await call('read',{pin:'LED'})).value,level);
   }
   assert.equal((await call('osc',{pin:'LED',waveform:'square',frequencyHz:700,value:127})).frequencyHz,700);
-  await call('osc',{pin:'LED',waveform:'sine',frequencyHz:101},/1-100 Hz/);
+  assert.equal((await call('osc',{pin:'LED',waveform:'square',frequencyHz:0.5,value:127})).frequencyHz,0.5);
+  const squareSamples = await call('watch',{pin:'LED',samples:5,intervalMs:325});
+  assert.deepEqual([...new Set(squareSamples.readings.map(({sample}) => sample.duty))].sort((a,b) => a-b),[0,255]);
+  await call('osc',{pin:'LED',waveform:'sine',frequencyHz:101},/0\.001-100 Hz/);
+  await call('osc',{pin:'LED',waveform:'square',frequencyHz:101.5},/0\.001-100 Hz/);
   for (const waveform of ['sine','triangle','saw']) {
-    const configured = await call('osc',{pin:'LED',waveform,frequencyHz:7,value:192});
+    const configured = await call('osc',{pin:'LED',waveform,frequencyHz:7.375,value:192});
     assert.equal(configured.waveform,waveform);
-    assert.equal(configured.frequencyHz,7);
+    assert.equal(configured.frequencyHz,7.375);
     assert.equal(configured.level,192);
   }
   const waveSamples = await call('watch',{pin:'LED',samples:5,intervalMs:253});
@@ -75,11 +133,38 @@ try {
   await call('profile_use',{name:profile});
   const restored = await call('read',{pin:'LED'});
   assert.equal(restored.waveform,'saw');
-  assert.equal(restored.frequencyHz,7);
+  assert.equal(restored.frequencyHz,7.375);
   assert.equal(restored.level,192);
   await call('mode',{pin:'LED',mode:'out',value:1});
   console.log('PASS physical XIAO GPIO enumeration, reserved pins, ADC, output readback, labels, profiles, and MCP sampling');
   console.log('PASS LEDC duty readback, oscillator waveforms, changing hardware duty, and saved frequency and waveform');
+
+  if (process.env.ESP_TTY_TEST_BUSES === '1') {
+    for (const pad of ['D4','D5','D6','D7']) assert.equal(pins.find(({pin}) => pin === pad).mode,'off');
+    for (const bus of ['i2c','spi','uart','usb']) assert.equal((await call(bus,{action:'status'})).enabled,false);
+    await call('usb',{action:'read',count:1},/attached computer/);
+    await call('i2c',{action:'on',sda:'D4',scl:'D4'},/distinct bus pins/);
+    assert.equal((await startBus('i2c',{sda:'D4',scl:'D5'})).hz,100000);
+    assert.equal((await call('read',{pin:'D4'})).mode,'i2c');
+    await call('mode',{pin:'D4',mode:'out'},/active bus/);
+    await call('uart',{action:'on',tx:'D4',rx:'D6'},/pin in use/);
+    assert.deepEqual((await call('i2c',{action:'scan'})).addresses,[]);
+    await call('i2c',{action:'read',address:0x48,count:1},/did not acknowledge/);
+    await call('i2c',{action:'write',address:0x48,hex:'00'},/did not acknowledge/);
+    await call('i2c',{action:'xfer',address:0x48,hex:'00',count:2},/did not acknowledge/);
+    await stopBus('i2c');
+    assert.equal((await call('read',{pin:'D4'})).mode,'off');
+    assert.equal((await startBus('spi',{sck:'D4',mosi:'D5',miso:'D6',cs:'D7',mode:3})).mode,3);
+    const spi = await call('spi',{action:'xfer',hex:'0102ff00'});
+    assert.equal(spi.count,4);
+    assert.match(spi.hex,/^[0-9a-f]{8}$/);
+    await stopBus('spi');
+    assert.equal((await startBus('uart',{tx:'D6',rx:'D7',baud:9600})).baud,9600);
+    assert.equal((await call('uart',{action:'read',count:8})).count,0);
+    assert.equal((await call('uart',{action:'write',hex:'00137f80ff'})).written,5);
+    await stopBus('uart');
+    console.log('PASS physical I²C empty scan and NACKs, SPI transfer, UART writes, and pin reservation');
+  }
 
   if (process.env.TTY_PLAYWRIGHT) {
     const {chromium} = await import(process.env.TTY_PLAYWRIGHT);
@@ -146,12 +231,24 @@ try {
     await current.getByText(/^> gpio read D0$/).waitFor({timeout:10000});
     await page.keyboard.press('Enter');
     await current.getByText(/D0 \(GPIO0\).*analog/).waitFor({timeout:10000});
-    await command('gpio osc LED square 800 27');
-    await current.getByText(/LED \(GPIO15\).*square.*800 Hz.*level 27/).waitFor({timeout:10000});
+    await command('gpio osc LED square 12.375 27');
+    await current.getByText(/LED \(GPIO15\).*square.*12.375 Hz.*level 27/).waitFor({timeout:10000});
+    if (process.env.ESP_TTY_TEST_BUSES === '1') {
+      await command('gpio i2c on D4 D5');
+      started.add('i2c');
+      await current.getByText(/"bus":"i2c","enabled":true/).waitFor({timeout:10000});
+      await command('gpio i2c scan');
+      await current.getByText('I2C addresses: (none)',{exact:true}).waitFor({timeout:10000});
+      await command('gpio i2c xfer 0x48 00 2');
+      await current.getByText(/device did not acknowledge/).waitFor({timeout:10000});
+      await stopBus('i2c');
+    }
     console.log('PASS Chromium clear, GPIO watch, pinmap alignment, live waveforms, cursor editing, and command recall');
   }
+  if (process.env.ESP_TTY_USB_PORT) await testUsb(process.env.ESP_TTY_USB_PORT);
 } finally {
   await browser?.close();
+  for (const bus of started) await stopBus(bus).catch(error => console.error(error.message));
   if (saved) await call('profile_delete',{name:profile}).catch(error => console.error(error.message));
   if (led) await restore('LED',led).catch(error => console.error(error.message));
   if (analog) await restore('D0',analog).catch(error => console.error(error.message));
