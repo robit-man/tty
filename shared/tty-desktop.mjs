@@ -315,6 +315,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   let rightClick = false, buttons = 0, closed = false, suspended = false, cover = false;
   let panX = .5, panY = .5, zoom = 1;
   let relativeTouch = false, twoFinger = null, multiTouch = false, touchFrame = 0, touchWheelRemainder = 0;
+  let holdTimer = 0;
+  const touchSlop = 6, holdDelay = 500;
   const wheelStep = 48; // Three standard 16 CSS pixel lines per wheel notch.
   let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
   let pasteIntent = null, pasteTimer = 0;
@@ -1005,18 +1007,19 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     }
   }
 
-  function touchPoint() {
-    const [a, b] = fingers.values();
+  function touchPoint(a, b) {
     return {x:(a.x + b.x) / 2, y:(a.y + b.y) / 2, distance:Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))};
   }
 
   function beginTwoFinger() {
     multiTouch = true;
+    cancelHold();
     if (buttons && view.control) movePointer(cursor, 0);
     const bounds = viewport.getBoundingClientRect(), image = layout(bounds);
     if (!image) return;
-    const start = touchPoint();
-    twoFinger = {start, zoom, mode:null, scrollY:start.y,
+    const [a, b] = Array.from(fingers.values(), ({x, y}) => ({x, y}));
+    const start = touchPoint(a, b);
+    twoFinger = {start, a, b, zoom, mode:null, scrollY:start.y,
       x:clamp((start.x - bounds.left - image.x) / image.w),
       y:clamp((start.y - bounds.top - image.y) / image.h)};
   }
@@ -1024,13 +1027,24 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   function updateTwoFinger() {
     const gesture = twoFinger;
     if (!gesture || fingers.size !== 2) return;
-    const point = touchPoint(), {start} = gesture;
+    const [a, b] = fingers.values();
+    const point = touchPoint(a, b), {start} = gesture;
     if (!gesture.mode) {
-      const x = Math.abs(point.x - start.x), y = Math.abs(point.y - start.y);
-      const spread = Math.abs(point.distance - start.distance);
-      if (spread >= 8 && spread > 1.25 * Math.hypot(x, y)) gesture.mode = 'zoom';
-      else if (view.control && y >= 8 && y > x && y >= spread) gesture.mode = 'scroll';
-      else return;
+      const dyA = a.y - gesture.a.y, dyB = b.y - gesture.b.y;
+      const dxA = a.x - gesture.a.x, dxB = b.x - gesture.b.x;
+      const vertical = Math.abs(dyA + dyB), horizontal = Math.abs(dxA) + Math.abs(dxB);
+      if (dyA * dyB > 0 && Math.min(Math.abs(dyA), Math.abs(dyB)) >= touchSlop && vertical > horizontal) {
+        gesture.mode = 'scroll';
+      } else {
+        // A delayed update from one finger can change the apparent spacing.
+        // Require both contacts to contribute to a pinch along their original axis.
+        const axisX = (gesture.b.x - gesture.a.x) / start.distance;
+        const axisY = (gesture.b.y - gesture.a.y) / start.distance;
+        const alongA = dxA * axisX + dyA * axisY, alongB = dxB * axisX + dyB * axisY;
+        if (alongA * alongB >= 0 || Math.min(Math.abs(alongA), Math.abs(alongB)) < touchSlop ||
+            Math.abs(point.distance - start.distance) < 2 * touchSlop) return;
+        gesture.mode = 'zoom';
+      }
     }
     if (gesture.mode === 'scroll') {
       if (!view.control) return;
@@ -1061,6 +1075,18 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     touchFrame = 0;
   }
 
+  function cancelHold() {
+    clearTimeout(holdTimer);
+    holdTimer = 0;
+  }
+
+  function clickTouch(point, button) {
+    if (!view.control) return;
+    if (relativeTouch) movePointer(cursor, button);
+    else if (!pointer(point, button, 0, true)) return;
+    movePointer(cursor, 0);
+  }
+
   function moveRelative(dx, dy) {
     const bounds = viewport.getBoundingClientRect(), image = layout(bounds);
     if (!image) return;
@@ -1084,8 +1110,16 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       focus();
       viewport.setPointerCapture(event.pointerId);
       const {clientX:x, clientY:y} = event;
-      fingers.set(event.pointerId, {x, y, startX:x, startY:y, dragging:false});
+      const finger = {x, y, startX:x, startY:y, dragging:false, held:false};
+      fingers.set(event.pointerId, finger);
       if (fingers.size === 2) beginTwoFinger();
+      else if (fingers.size === 1 && view.control) {
+        holdTimer = setTimeout(() => {
+          holdTimer = 0;
+          finger.held = true;
+          clickTouch({clientX:x, clientY:y}, 2);
+        }, holdDelay);
+      }
       return;
     }
     const button = [1, 4, 2][event.button] || 0;
@@ -1111,8 +1145,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
         updateTwoFinger();
       });
     }
-    if (multiTouch || !view.control) return;
-    if (!finger.dragging && Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < 6) return;
+    if (multiTouch || finger.held || !view.control) return;
+    if (!finger.dragging && Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < touchSlop) return;
+    cancelHold();
     if (relativeTouch) moveRelative(finger.x - previous.x, finger.y - previous.y);
     else {
       if (!finger.dragging) {
@@ -1126,6 +1161,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   function endTouch(event, canceled = false) {
     const finger = fingers.get(event.pointerId);
     if (!finger) return;
+    cancelHold();
     if (touchFrame) {
       cancelTouchFrame();
       if (!canceled) updateTwoFinger();
@@ -1135,14 +1171,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     if (fingers.size === 2) beginTwoFinger();
     if (view.control && !multiTouch) {
       if (buttons) movePointer(cursor, 0);
-      else if (!finger.dragging && !canceled) {
-        if (relativeTouch) {
-          movePointer(cursor, rightClick ? 2 : 1);
-          movePointer(cursor, 0);
-        } else if (pointer(event, rightClick ? 2 : 1, 0, true)) {
-          movePointer(cursor, 0);
-        }
-      }
+      else if (!finger.dragging && !finger.held && !canceled) clickTouch(event, rightClick ? 2 : 1);
     }
     if (!fingers.size) {
       multiTouch = false;
@@ -1219,6 +1248,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     shortcutKeys.clear();
     buttons = 0;
     fingers.clear();
+    cancelHold();
     cancelTouchFrame();
     twoFinger = null;
     multiTouch = false;

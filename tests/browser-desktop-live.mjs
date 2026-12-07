@@ -182,15 +182,33 @@ try {
         await touch('touchEnd', []);
       }
       if (events) {
+        const beforeHold = (await contents()).length;
+        await touch('touchStart', [[cx, cy]]);
+        for (let attempt = 0; attempt < 20 && !(await contents()).slice(beforeHold).includes('blue button 3'); attempt++) {
+          await page.waitForTimeout(60);
+        }
+        await touch('touchEnd', []);
+        await page.waitForTimeout(150);
+        assert.deepEqual((await contents()).slice(beforeHold).match(/blue button [123]\b/g), ['blue button 3']);
+
         const starting = (await contents()).length;
         await swipe(48, 6);
         await swipe(-96, 1);
+        // Staggered events from vertically stacked fingers temporarily widen
+        // their spacing even though both are moving up for a scroll.
+        await touch('touchStart', [[cx, cy - 16]]);
+        await touch('touchStart', [[cx, cy - 16], [cx, cy + 16]]);
+        await touch('touchMove', [[cx, cy - 82], [cx, cy + 16]]);
+        await page.waitForTimeout(100);
+        assert.equal((await canvas.boundingBox()).width, rect.width);
+        await touch('touchMove', [[cx, cy - 82], [cx, cy - 14]]);
+        await touch('touchEnd', []);
         for (let attempt = 0; attempt < 40; attempt++) {
-          if (((await contents()).slice(starting).match(/blue button [45]\b/g) || []).length === 3) break;
+          if (((await contents()).slice(starting).match(/blue button [45]\b/g) || []).length === 4) break;
           await page.waitForTimeout(50);
         }
         const observed = (await contents()).slice(starting);
-        assert.deepEqual(observed.match(/blue button [45]\b/g), ['blue button 5', 'blue button 4', 'blue button 4']);
+        assert.deepEqual(observed.match(/blue button [45]\b/g), ['blue button 5', 'blue button 4', 'blue button 4', 'blue button 5']);
         assert.doesNotMatch(observed, /button [123]|drag|orange/);
         assert.equal((await canvas.boundingBox()).width, rect.width);
       }
@@ -218,7 +236,7 @@ try {
       await page.waitForTimeout(150);
       assert.equal(mouseLocation(), x1);
       await panel.getByRole('button', {name:'Touch mode: Relative'}).click();
-      console.log('PASS two-finger scroll and zoom, relative drag, and relative tap at the existing cursor');
+      console.log('PASS long-press right click, staggered scroll, pinch zoom, and relative input');
     }
     await panel.locator('.desktop-right').click();
     await viewport.tap({position:targetPoint});
