@@ -172,6 +172,28 @@ try {
       const rect = await canvas.boundingBox(), cx = rect.x + rect.width * .5, cy = rect.y + rect.height * .5;
       // Let the previous direct tap reach the fixture before measuring the pinch.
       await page.waitForTimeout(250);
+      async function swipe(distance, moves) {
+        const points = y => [[cx - 26, y], [cx + 26, y]];
+        await touch('touchStart', [points(cy)[0]]);
+        await touch('touchStart', points(cy));
+        for (let step = 1; step <= moves; step++) {
+          await touch('touchMove', points(cy - distance * step / moves));
+        }
+        await touch('touchEnd', []);
+      }
+      if (events) {
+        const starting = (await contents()).length;
+        await swipe(48, 6);
+        await swipe(-96, 1);
+        for (let attempt = 0; attempt < 40; attempt++) {
+          if (((await contents()).slice(starting).match(/blue button [45]\b/g) || []).length === 3) break;
+          await page.waitForTimeout(50);
+        }
+        const observed = (await contents()).slice(starting);
+        assert.deepEqual(observed.match(/blue button [45]\b/g), ['blue button 5', 'blue button 4', 'blue button 4']);
+        assert.doesNotMatch(observed, /button [123]|drag|orange/);
+        assert.equal((await canvas.boundingBox()).width, rect.width);
+      }
       const beforePinch = (await contents()).length;
       await touch('touchStart', [[cx - 26, cy]]);
       await touch('touchStart', [[cx - 26, cy], [cx + 26, cy]]);
@@ -196,7 +218,7 @@ try {
       await page.waitForTimeout(150);
       assert.equal(mouseLocation(), x1);
       await panel.getByRole('button', {name:'Touch mode: Relative'}).click();
-      console.log('PASS two-finger zoom without a click, relative drag, and relative tap at the existing cursor');
+      console.log('PASS two-finger scroll and zoom, relative drag, and relative tap at the existing cursor');
     }
     await panel.locator('.desktop-right').click();
     await viewport.tap({position:targetPoint});

@@ -21972,7 +21972,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   let selectedSource = '';
   let rightClick = false, buttons = 0, closed = false, suspended = false, cover = false;
   let panX = .5, panY = .5, zoom = 1;
-  let relativeTouch = false, pinch = null, pinched = false;
+  let relativeTouch = false, twoFinger = null, multiTouch = false, touchFrame = 0, touchWheelRemainder = 0;
+  const wheelStep = 48; // Three standard 16 CSS pixel lines per wheel notch.
   let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
   let pasteIntent = null, pasteTimer = 0;
   const shortcutKeys = new Set();
@@ -22667,26 +22668,55 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     return {x:(a.x + b.x) / 2, y:(a.y + b.y) / 2, distance:Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))};
   }
 
-  function beginPinch() {
-    pinched = true;
+  function beginTwoFinger() {
+    multiTouch = true;
+    if (buttons && view.control) movePointer(cursor, 0);
     const bounds = viewport.getBoundingClientRect(), image = layout(bounds);
     if (!image) return;
-    if (buttons && view.control) movePointer(cursor, 0);
-    const point = touchPoint();
-    pinch = {distance:point.distance, zoom,
-      x:clamp((point.x - bounds.left - image.x) / image.w),
-      y:clamp((point.y - bounds.top - image.y) / image.h)};
+    const start = touchPoint();
+    twoFinger = {start, zoom, mode:null, scrollY:start.y,
+      x:clamp((start.x - bounds.left - image.x) / image.w),
+      y:clamp((start.y - bounds.top - image.y) / image.h)};
   }
 
-  function zoomTouch() {
-    if (!pinch) return;
-    const bounds = viewport.getBoundingClientRect(), point = touchPoint();
-    zoom = Math.max(1, Math.min(4, pinch.zoom * point.distance / pinch.distance));
+  function updateTwoFinger() {
+    const gesture = twoFinger;
+    if (!gesture || fingers.size !== 2) return;
+    const point = touchPoint(), {start} = gesture;
+    if (!gesture.mode) {
+      const x = Math.abs(point.x - start.x), y = Math.abs(point.y - start.y);
+      const spread = Math.abs(point.distance - start.distance);
+      if (spread >= 8 && spread > 1.25 * Math.hypot(x, y)) gesture.mode = 'zoom';
+      else if (view.control && y >= 8 && y > x && y >= spread) gesture.mode = 'scroll';
+      else return;
+    }
+    if (gesture.mode === 'scroll') {
+      if (!view.control) return;
+      // Keep sub-notch distance so small moves and large moves scroll at the
+      // same rate. An upward swipe scrolls down through the remote content.
+      touchWheelRemainder += gesture.scrollY - point.y;
+      gesture.scrollY = point.y;
+      const steps = Math.trunc(touchWheelRemainder / wheelStep);
+      touchWheelRemainder -= steps * wheelStep;
+      const wheel = Math.sign(steps);
+      for (let i = 0; i < Math.abs(steps); i++) {
+        if (relativeTouch) movePointer(cursor, 0, wheel);
+        else if (!pointer({clientX:start.x, clientY:start.y}, 0, wheel, true)) break;
+      }
+      return;
+    }
+    const bounds = viewport.getBoundingClientRect();
+    zoom = Math.max(1, Math.min(4, gesture.zoom * point.distance / start.distance));
     const image = layout(bounds);
     if (!image) return;
-    panX = image.w > bounds.width ? clamp((point.x - bounds.left - pinch.x * image.w) / (bounds.width - image.w)) : .5;
-    panY = image.h > bounds.height ? clamp((point.y - bounds.top - pinch.y * image.h) / (bounds.height - image.h)) : .5;
+    panX = image.w > bounds.width ? clamp((point.x - bounds.left - gesture.x * image.w) / (bounds.width - image.w)) : .5;
+    panY = image.h > bounds.height ? clamp((point.y - bounds.top - gesture.y * image.h) / (bounds.height - image.h)) : .5;
     layout(bounds);
+  }
+
+  function cancelTouchFrame() {
+    if (touchFrame) cancelAnimationFrame(touchFrame);
+    touchFrame = 0;
   }
 
   function moveRelative(dx, dy) {
@@ -22713,7 +22743,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       viewport.setPointerCapture(event.pointerId);
       const {clientX:x, clientY:y} = event;
       fingers.set(event.pointerId, {x, y, startX:x, startY:y, dragging:false});
-      if (fingers.size === 2) beginPinch();
+      if (fingers.size === 2) beginTwoFinger();
       return;
     }
     const button = [1, 4, 2][event.button] || 0;
@@ -22732,11 +22762,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     const previous = {x:finger.x, y:finger.y};
     finger.x = event.clientX;
     finger.y = event.clientY;
-    if (fingers.size >= 2) {
-      zoomTouch();
-      return;
+    if (fingers.size === 2 && !touchFrame) {
+      // Browsers deliver each finger's move separately. Read the pair together.
+      touchFrame = requestAnimationFrame(() => {
+        touchFrame = 0;
+        updateTwoFinger();
+      });
     }
-    if (pinched || !view.control) return;
+    if (multiTouch || !view.control) return;
     if (!finger.dragging && Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < 6) return;
     if (relativeTouch) moveRelative(finger.x - previous.x, finger.y - previous.y);
     else {
@@ -22751,13 +22784,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   function endTouch(event, canceled = false) {
     const finger = fingers.get(event.pointerId);
     if (!finger) return;
-    fingers.delete(event.pointerId);
-    if (fingers.size >= 2) {
-      beginPinch();
-      return;
+    if (touchFrame) {
+      cancelTouchFrame();
+      if (!canceled) updateTwoFinger();
     }
-    pinch = null;
-    if (view.control && !pinched) {
+    fingers.delete(event.pointerId);
+    twoFinger = null;
+    if (fingers.size === 2) beginTwoFinger();
+    if (view.control && !multiTouch) {
       if (buttons) movePointer(cursor, 0);
       else if (!finger.dragging && !canceled) {
         if (relativeTouch) {
@@ -22769,7 +22803,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       }
     }
     if (!fingers.size) {
-      pinched = false;
+      multiTouch = false;
       resetRightClick();
     }
   }
@@ -22843,8 +22877,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     shortcutKeys.clear();
     buttons = 0;
     fingers.clear();
-    pinch = null;
-    pinched = false;
+    cancelTouchFrame();
+    twoFinger = null;
+    multiTouch = false;
+    touchWheelRemainder = 0;
     resetRightClick();
   }
   function leaveDesktopInput(event) {
