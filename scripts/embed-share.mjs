@@ -30,10 +30,15 @@ let rendered = existing;
 }
 for (const [name, install] of [
   ['tty-share', 'window.TTYShare = createTTYShare(window.TTYShareVendor.connect, location, (...args) => window.TTYNetwork.shareRelay(...args));'],
+  ['tty-noise', `window.TTYTerminalSocket = function (host, secret, desktop, activeCarrier) {
+  const network = window.TTYNetwork;
+  return network && host.startsWith('relay.')
+    ? new RacingSocket(host, secret, desktop, network, activeCarrier) : new NoiseSocket(host, secret, desktop);
+};`],
   ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
   ['tty-desktop', 'window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);']
 ]) {
-  const source = (await readFile(new URL('../shared/' + name + '.mjs', import.meta.url), 'utf8')).replace(/^export /, '');
+  const source = (await readFile(new URL('../shared/' + name + '.mjs', import.meta.url), 'utf8')).replace(/^export /gm, '');
   const start = '<script id="' + name + '-transport">';
   const first = rendered.indexOf(start);
   const last = rendered.indexOf('</script>', first);

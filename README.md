@@ -134,6 +134,28 @@ Call `tty_join` with the invite and PIN, then `tty_status` with the returned ses
 
 The MCP service acts as the invited guest. It renders the approved screen in memory and delivers tool results over HTTPS. Use a trusted MCP client and treat the returned session handle as a credential.
 
+### ESP-TTY GPIO MCP
+
+For an ESP node running the [GPIO firmware](https://github.com/robit-man/esp-tty#gpio-console), add a local stdio MCP server to your agent. Run `npm ci` in this repository with Node.js 24 or later. Point your MCP client at the absolute script and a private file containing the node's 64-character relay key.
+
+```json
+{
+  "mcpServers": {
+    "esp-tty": {
+      "command": "node",
+      "args": ["/absolute/path/to/tty/scripts/esp-mcp.mjs"],
+      "env": { "ESP_TTY_KEY_FILE": "/absolute/path/to/esp-key" }
+    }
+  }
+}
+```
+
+Set `ESP_TTY_PASSWORD_FILE` to a private file containing the room password if the node requires one. The server connects directly over the same Noise and broker protocol as the browser. It uses the built-in ESP routes by default. Set `ESP_TTY_ROUTES_FILE` to a local provider registry for a firmware build with different brokers.
+
+The tools list and read GPIOs, collect timed samples, configure modes, drive outputs, label pins, and manage saved and boot profiles. Results include the measured pin reading and, for output pins, the requested drive level. GPIO state is shared by console users and MCP clients. Give this server the key only for nodes the agent may control.
+
+Run `ESP_TTY_KEY_FILE=/path/to/test-node-key node tests/esp-gpio-live.mjs` to verify the stdio tools against a test node. The check temporarily changes its onboard LED and D0 mode. Set `TTY_PLAYWRIGHT` to a Playwright module path to also check the browser console and live updates from MCP. `TTY_CHROMIUM` and `TTY_SITE_URL` can select the browser executable and website.
+
 ## QR sharing
 
 Open terminal sharing and choose **Show QR** or **Scan QR**. The camera starts only when you choose **Start camera**. Its square preview traces a detected code and accepts either light or dark QR dots. Tap the flash icon in the preview to turn on the camera light when available.
