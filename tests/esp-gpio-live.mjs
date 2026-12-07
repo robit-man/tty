@@ -117,6 +117,10 @@ try {
     await current.getByText(/LED \(GPIO15\).*out.*0.*MCP live test/).waitFor({timeout:10000});
     await command('pinmap');
     await current.getByText(/D0 \/ GPIO0 ADC.*5V/).waitFor({timeout:10000});
+    const columns = await current.evaluate(rows => [...rows.children].map(row => row.textContent)
+      .filter(line => /\+---USB-C---\+|o\||\+-----------\+/.test(line))
+      .map(line => Math.max(line.indexOf('+'),line.indexOf('|'))));
+    assert.ok(columns.length >= 9 && columns.every(column => column === columns[0]), 'Pin map borders must align');
     await command('pinmap --live');
     await current.getByText(/Pinmap live/).waitFor({timeout:10000});
     await call('osc',{pin:'LED',waveform:'triangle',frequencyHz:9,value:128});
@@ -128,13 +132,23 @@ try {
     await current.getByText(/Pinmap live/).waitFor({timeout:10000});
     await page.keyboard.press('Control+c');
     await page.keyboard.insertText('pindraft');
+    await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('ArrowDown');
-    await current.getByText(/^> pindraft$/).waitFor({timeout:10000});
+    await page.keyboard.insertText('!');
+    await current.getByText(/^> pindraf!t$/).waitFor({timeout:10000});
     await page.keyboard.press('Control+c');
+    await page.keyboard.insertText('gpio rexyad D0');
+    for (let i=0;i<7;i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Delete');
+    await current.getByText(/^> gpio read D0$/).waitFor({timeout:10000});
+    await page.keyboard.press('Enter');
+    await current.getByText(/D0 \(GPIO0\).*analog/).waitFor({timeout:10000});
     await command('gpio osc LED square 800 27');
     await current.getByText(/LED \(GPIO15\).*square.*800 Hz.*level 27/).waitFor({timeout:10000});
-    console.log('PASS Chromium clear, GPIO watch, pinmap, live waveform updates, command recall, and oscillator command');
+    console.log('PASS Chromium clear, GPIO watch, pinmap alignment, live waveforms, cursor editing, and command recall');
   }
 } finally {
   await browser?.close();
