@@ -4,10 +4,10 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {z} from 'zod';
 import {EspGpio, espOptions} from './esp-gpio.mjs';
 
-const pin = z.union([z.number().int().min(0).max(30), z.string().regex(/^(?:D(?:10|[0-9])|LED|(?:GPIO)?[0-9]{1,2})$/i)])
+const pin = z.union([z.number().int().min(0).max(48), z.string().regex(/^(?:D(?:10|[0-9])|LED|(?:GPIO)?[0-9]{1,2})$/i)])
   .describe('Board pad such as D0 or LED, or raw ESP GPIO number.');
 const name = z.string().regex(/^[a-z0-9_-]{1,15}$/i);
-const level = z.union([z.literal(0), z.literal(1)]);
+const level = z.number().int().min(0).max(255).describe('Digital output level 0 or 1, or PWM level from 0 to 255.');
 const gpio = new EspGpio(await espOptions());
 const server = new McpServer({name:'esp-tty-gpio', version:'1.0.0'});
 const result = (value, isError = false) => ({
@@ -25,12 +25,27 @@ function operation(suffix, op, description, schema, annotations) {
   tool(suffix, description, schema, args => gpio.request(op, args), annotations);
 }
 const readOnly = {readOnlyHint:true};
-operation('list','list','List pin names, modes, labels and current GPIO readings.',{},readOnly);
+async function listPins() {
+  const first = await gpio.request('list');
+  const {next, ...result} = first;
+  for (let cursor = next; Number.isInteger(cursor) && cursor === result.pins.length && cursor < 49;) {
+    const page = await gpio.request('list', {start:cursor});
+    if (!page.pins.length) throw new Error('The node returned an empty GPIO page.');
+    result.pins.push(...page.pins);
+    cursor = page.next;
+  }
+  return result;
+}
+tool('list','Identify the board and list pin names, modes, labels and current GPIO readings.',{},listPins,readOnly);
 operation('read','read','Read one ESP-TTY GPIO.',{pin},readOnly);
 operation('mode','mode','Set the pin mode, with an optional initial output level.',{
-  pin, mode:z.enum(['off','in','pullup','pulldown','out','open-drain','analog']), value:level.optional()
+  pin, mode:z.enum(['off','in','pullup','pulldown','out','open-drain','analog','pwm']), value:level.optional()
 });
-operation('write','write','Drive a configured output low or high.',{pin,value:level});
+operation('write','write','Set a digital output level or change a configured PWM duty or waveform peak.',{pin,value:level});
+operation('osc','osc','Set a pin waveform, frequency in Hz, and optional 0–255 duty or peak level.',{
+  pin,waveform:z.enum(['square','sine','triangle','saw']),
+  frequencyHz:z.number().int().positive().max(0xffffffff),value:level.optional()
+});
 operation('label','label','Label this pin in the live GPIO configuration. An empty label clears it.',{
   pin,label:z.string().max(16).regex(/^[ -~]*$/)
 });
@@ -49,7 +64,7 @@ tool('watch','Collect a timed series of live readings from one pin or all pins.'
   for (let i=0;i<samples;i++) {
     if (i) await delay(intervalMs, undefined, {signal});
     signal.throwIfAborted();
-    const sample = pin === undefined ? await gpio.request('list') : await gpio.request('read',{pin});
+    const sample = pin === undefined ? await listPins() : await gpio.request('read',{pin});
     readings.push({elapsedMs:Math.round(performance.now()-start), sample});
   }
   return {readings};

@@ -152,7 +152,7 @@ For an ESP node running the [GPIO firmware](https://github.com/robit-man/esp-tty
 
 Set `ESP_TTY_PASSWORD_FILE` to a private file containing the room password if the node requires one. The server connects directly over the same Noise and broker protocol as the browser. It uses the built-in ESP routes by default. Set `ESP_TTY_ROUTES_FILE` to a local provider registry for a firmware build with different brokers.
 
-The tools list and read GPIOs, collect timed samples, configure modes, drive outputs, label pins, and manage saved and boot profiles. Results include the measured pin reading and, for output pins, the requested drive level. GPIO state is shared by console users and MCP clients. Give this server the key only for nodes the agent may control.
+The tools identify the ESP board, list and read GPIOs, collect timed samples, configure modes, drive outputs, set waveforms with `esp_gpio_osc`, label pins, and manage saved and boot profiles. PWM uses levels 0–255. GPIO state is shared by console users and MCP clients. Give this server the key only for nodes the agent may control.
 
 Run `ESP_TTY_KEY_FILE=/path/to/test-node-key node tests/esp-gpio-live.mjs` to verify the stdio tools against a test node. The check temporarily changes its onboard LED and D0 mode. Set `TTY_PLAYWRIGHT` to a Playwright module path to also check the browser console and live updates from MCP. `TTY_CHROMIUM` and `TTY_SITE_URL` can select the browser executable and website.
 
