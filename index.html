@@ -992,7 +992,9 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 }
 .desktop-actions button:hover, .desktop-actions button[aria-pressed="true"],
 .desktop-source[aria-expanded="true"] { background: var(--hover); }
-.desktop-actions .desktop-mode, .desktop-actions .desktop-control { display: grid; place-items: center; min-inline-size: 25px; }
+.desktop-actions .desktop-mode, .desktop-actions .desktop-control,
+.desktop-actions .desktop-capture:not([hidden]) { display: grid; place-items: center; min-inline-size: 25px; }
+.terminal-panel:fullscreen { background: var(--bg, #000); }
 .desktop-actions button[aria-pressed="true"] .desktop-icon-off,
 .desktop-actions button[aria-pressed="false"] .desktop-icon-on { display: none; }
 .desktop-source {
@@ -1293,6 +1295,9 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
     <button class="desktop-control" type="button" aria-label="Desktop input: Control" title="Desktop input: Control" aria-pressed="true">
       <svg class="control-icon desktop-icon-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v11l3-3 2 4 2-1-2-4 4-1z"/></svg>
       <svg class="control-icon desktop-icon-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/></svg>
+    </button>
+    <button class="desktop-capture" type="button" aria-label="Capture browser shortcuts (fullscreen)" title="Capture browser shortcuts such as Ctrl+W and Ctrl+Shift+N (fullscreen; hold Esc to exit)" aria-pressed="false" hidden>
+      <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5V1h4m6 0h4v4M1 11v4h4m6 0h4v-4"/><rect x="4" y="6" width="8" height="4.5" rx=".8"/><path d="M6 8.3h4"/></svg>
     </button>
     <button class="desktop-audio" type="button" aria-label="Remote audio" title="Remote audio" aria-pressed="false" hidden>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10L5 10H2zM11 5a4.5 4.5 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/></svg>
@@ -21993,6 +21998,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const sourceLabel = $('source-label'), sourceMenu = $('source-menu'), touchMode = $('touch-mode');
   const field = $('typing'), notice = $('notice'), status = $('status'), setup = $('setup');
   const clipboardStatus = $('clipboard-status');
+  const capture = $('capture');
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
@@ -22174,6 +22180,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function close() {
     closed = true;
+    if (document.fullscreenElement === session.panel) void document.exitFullscreen?.().catch(() => {});
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     clearTimeout(view.retryTimer);
     cancelUpgrade();
@@ -23332,6 +23339,36 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     right.setAttribute('aria-pressed', String(rightClick));
   });
   keyboard.addEventListener('click', () => field.focus({preventScroll:true}));
+  // Browsers keep shortcuts such as Ctrl+W, Ctrl+N and Ctrl+Shift+N for themselves.
+  // The Keyboard Lock API hands them to the page, but only while it is fullscreen.
+  if (capture && navigator.keyboard?.lock && session.panel.requestFullscreen) {
+    capture.hidden = false;
+    capture.addEventListener('click', async () => {
+      if (document.fullscreenElement === session.panel) {
+        await document.exitFullscreen().catch(() => {});
+        return;
+      }
+      try {
+        await session.panel.requestFullscreen({navigationUI:'hide'});
+        await navigator.keyboard.lock();
+      } catch (error) {
+        status.textContent = 'Could not capture browser shortcuts: ' + (error?.message || error);
+      }
+      focus();
+    });
+    let wasCaptured = false;
+    document.addEventListener('fullscreenchange', () => {
+      const captured = document.fullscreenElement === session.panel;
+      capture.setAttribute('aria-pressed', String(captured));
+      const left = wasCaptured && !captured;
+      wasCaptured = captured;
+      if (left) {
+        navigator.keyboard.unlock?.();
+        releaseInput();
+      }
+      layout();
+    }, {signal:listeners.signal});
+  }
   window.addEventListener('online', () => {
     if (!view.retryTimer) return;
     clearTimeout(view.retryTimer);

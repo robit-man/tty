@@ -314,6 +314,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const sourceLabel = $('source-label'), sourceMenu = $('source-menu'), touchMode = $('touch-mode');
   const field = $('typing'), notice = $('notice'), status = $('status'), setup = $('setup');
   const clipboardStatus = $('clipboard-status');
+  const capture = $('capture');
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
@@ -495,6 +496,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function close() {
     closed = true;
+    if (document.fullscreenElement === session.panel) void document.exitFullscreen?.().catch(() => {});
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     clearTimeout(view.retryTimer);
     cancelUpgrade();
@@ -1653,6 +1655,36 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     right.setAttribute('aria-pressed', String(rightClick));
   });
   keyboard.addEventListener('click', () => field.focus({preventScroll:true}));
+  // Browsers keep shortcuts such as Ctrl+W, Ctrl+N and Ctrl+Shift+N for themselves.
+  // The Keyboard Lock API hands them to the page, but only while it is fullscreen.
+  if (capture && navigator.keyboard?.lock && session.panel.requestFullscreen) {
+    capture.hidden = false;
+    capture.addEventListener('click', async () => {
+      if (document.fullscreenElement === session.panel) {
+        await document.exitFullscreen().catch(() => {});
+        return;
+      }
+      try {
+        await session.panel.requestFullscreen({navigationUI:'hide'});
+        await navigator.keyboard.lock();
+      } catch (error) {
+        status.textContent = 'Could not capture browser shortcuts: ' + (error?.message || error);
+      }
+      focus();
+    });
+    let wasCaptured = false;
+    document.addEventListener('fullscreenchange', () => {
+      const captured = document.fullscreenElement === session.panel;
+      capture.setAttribute('aria-pressed', String(captured));
+      const left = wasCaptured && !captured;
+      wasCaptured = captured;
+      if (left) {
+        navigator.keyboard.unlock?.();
+        releaseInput();
+      }
+      layout();
+    }, {signal:listeners.signal});
+  }
   window.addEventListener('online', () => {
     if (!view.retryTimer) return;
     clearTimeout(view.retryTimer);
