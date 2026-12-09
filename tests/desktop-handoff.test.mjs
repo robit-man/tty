@@ -95,6 +95,39 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.deepEqual(relay.sent.filter(message => message.type === 'desktop-key'), [
       {type:'desktop-key', code:'KeyL', down:true, tap:true}
     ]);
+
+    // A latched toolbar modifier applies to the next typed character.
+    let latched = {Ctrl:true, Shift:false, Alt:false};
+    desktop.useModifiers({peek:() => latched, clear:() => { latched = {Ctrl:false, Shift:false, Alt:false}; }});
+    const typing = elements.get('.desktop-typing');
+    let mark = relay.sent.length;
+    typing.value = 'c';
+    typing.emit('input');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(relay.sent.slice(mark), [
+      {type:'desktop-key', code:'ControlLeft', down:true},
+      {type:'desktop-key', code:'KeyC', down:true, tap:true},
+      {type:'desktop-key', code:'ControlLeft', down:false}
+    ]);
+    assert.equal(latched.Ctrl, false);
+    mark = relay.sent.length;
+    typing.value = 'c';
+    typing.emit('input');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(relay.sent.slice(mark), [{type:'desktop-text', text:'c'}]);
+
+    const touch = (type, clientX, clientY, timeStamp) =>
+      viewport.emit(type, {pointerType:'touch', pointerId:7, clientX, clientY, timeStamp});
+    const pointerButtons = from => relay.sent.slice(from).filter(message => message.type === 'desktop-pointer')
+      .map(message => message.buttons);
+    // Double tap and hold presses the left button and drags until the finger lifts.
+    mark = relay.sent.length;
+    touch('pointerdown', 120, 60, 10000);
+    touch('pointerup', 120, 60, 10080);
+    touch('pointerdown', 124, 62, 10250);
+    touch('pointermove', 150, 60, 10300);
+    touch('pointerup', 150, 60, 10400);
+    assert.deepEqual(pointerButtons(mark), [1, 0, 1, 1, 0]);
     assert.equal(screen.style.width, '120px');
     assert.equal(screen.style.transform, 'translate(60px, 0px)');
     elements.get('.desktop-mode').emit('click');
@@ -119,6 +152,13 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     const nextRequest = relay.sent.at(-1);
     assert.equal(nextRequest.width, initialRequest.width);
     assert(nextRequest.quality < initialRequest.quality);
+    // A long press tolerates small finger movement and right-clicks.
+    mark = relay.sent.length;
+    touch('pointerdown', 60, 30, 20000);
+    touch('pointermove', 70, 30, 20100);
+    await new Promise(resolve => setTimeout(resolve, 560));
+    touch('pointerup', 70, 30, 20600);
+    assert.deepEqual(pointerButtons(mark), [2, 0]);
 
     const trigger = elements.get('.desktop-source');
     const menu = elements.get('.desktop-source-menu');

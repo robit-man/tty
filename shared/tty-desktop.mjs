@@ -2,6 +2,8 @@ export function createTTYDesktop(TerminalSocket) {
   const template = document.getElementById('desktop-template');
   const panes = new WeakMap();
   const selections = new WeakMap();
+  // The page's on-screen modifier toolbar: {peek() -> {Ctrl,Shift,Alt}, clear()}.
+  const hooks = {modifiers:null};
   function show(session) {
     if (panes.has(session)) return true;
     if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
@@ -10,7 +12,7 @@ export function createTTYDesktop(TerminalSocket) {
       selection = sourcePreference(session);
       selections.set(session, selection);
     }
-    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session)));
+    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session), hooks));
     return true;
   }
   return {
@@ -39,7 +41,8 @@ export function createTTYDesktop(TerminalSocket) {
       return Boolean(pane);
     },
     isTyping(session) { return panes.get(session)?.isTyping() ?? false; },
-    sendKey(session, code, modifiers) { panes.get(session)?.sendKey(code, modifiers); }
+    sendKey(session, code, modifiers) { panes.get(session)?.sendKey(code, modifiers); },
+    useModifiers(source) { hooks.modifiers = source; }
   };
 }
 
@@ -57,7 +60,21 @@ function sourcePreference(session) {
   });
   const identity = source => source.key || (source.id === 'desktop' ? 'desktop' :
     source.id.startsWith('screen.') ? 'display:' + source.title.replace(/ \(\d+ × \d+\)$/, '') : 'window:' + source.title);
+  const settingsKey = storageKey.then(key => key && [paneKey(key) + '-settings', key + '-settings']);
   return {
+    async loadSettings() {
+      const keys = await settingsKey;
+      try {
+        const value = keys && JSON.parse(localStorage.getItem(keys[0]) ?? localStorage.getItem(keys[1]));
+        return value && typeof value === 'object' ? value : {};
+      } catch (_) { return {}; }
+    },
+    saveSettings(value) {
+      void settingsKey.then(keys => {
+        if (!keys) return;
+        try { for (const key of new Set(keys)) localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+      });
+    },
     async restore(sources) {
       const choice = await saved;
       if (!choice) return null;
@@ -287,7 +304,7 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
   };
 }
 
-function mountDesktop(TerminalSocket, template, session, selection, unmount) {
+function mountDesktop(TerminalSocket, template, session, selection, unmount, hooks = {}) {
   const fragment = template.content.cloneNode(true);
   const $ = name => fragment.querySelector('.desktop-' + name);
   const actions = $('actions'), surface = $('surface'), viewport = $('viewport');
@@ -317,6 +334,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   let relativeTouch = false, twoFinger = null, multiTouch = false, touchFrame = 0, touchWheelRemainder = 0;
   let holdTimer = 0;
   const touchSlop = 6, holdDelay = 500;
+  // A finger rarely stays perfectly still for a long press.
+  const holdSlop = 14;
+  // A second touch soon after a tap, near it, presses and holds the left button.
+  const doubleTapDelay = 350, doubleTapSlop = 32;
+  let lastTap = null;
   const wheelStep = 48; // Three standard 16 CSS pixel lines per wheel notch.
   let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
   let pasteIntent = null, pasteTimer = 0;
@@ -1100,7 +1122,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     panX = visible(x, bounds.width, image.x, image.w, panX);
     panY = visible(y, bounds.height, image.y, image.h, panY);
     layout(bounds);
-    movePointer(next, 0);
+    movePointer(next, buttons);
   }
 
   viewport.addEventListener('pointerdown', event => {
@@ -1110,13 +1132,24 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       focus();
       viewport.setPointerCapture(event.pointerId);
       const {clientX:x, clientY:y} = event;
-      const finger = {x, y, startX:x, startY:y, dragging:false, held:false};
+      const finger = {x, y, startX:x, startY:y, dragging:false, held:false, pressed:false};
       fingers.set(event.pointerId, finger);
+      const tap = lastTap;
+      lastTap = null;
       if (fingers.size === 2) beginTwoFinger();
       else if (fingers.size === 1 && view.control) {
+        if (tap && event.timeStamp - tap.time <= doubleTapDelay &&
+            Math.hypot(x - tap.x, y - tap.y) <= doubleTapSlop) {
+          // Double tap and hold: press the left button and keep it down until the finger lifts.
+          finger.pressed = true;
+          if (relativeTouch) movePointer(cursor, 1);
+          else if (!pointer({clientX:x, clientY:y}, 1, 0, true)) finger.pressed = false;
+          if (finger.pressed) return;
+        }
         holdTimer = setTimeout(() => {
           holdTimer = 0;
           finger.held = true;
+          navigator.vibrate?.(15);
           clickTouch({clientX:x, clientY:y}, 2);
         }, holdDelay);
       }
@@ -1146,7 +1179,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
       });
     }
     if (multiTouch || finger.held || !view.control) return;
-    if (!finger.dragging && Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < touchSlop) return;
+    if (finger.pressed) {
+      finger.dragging = true;
+      if (relativeTouch) moveRelative(finger.x - previous.x, finger.y - previous.y);
+      else pointer(event, buttons | 1);
+      return;
+    }
+    if (!finger.dragging &&
+        Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < (holdTimer ? holdSlop : touchSlop)) return;
     cancelHold();
     if (relativeTouch) moveRelative(finger.x - previous.x, finger.y - previous.y);
     else {
@@ -1171,7 +1211,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     if (fingers.size === 2) beginTwoFinger();
     if (view.control && !multiTouch) {
       if (buttons) movePointer(cursor, 0);
-      else if (!finger.dragging && !finger.held && !canceled) clickTouch(event, rightClick ? 2 : 1);
+      else if (!finger.dragging && !finger.held && !canceled) {
+        clickTouch(event, rightClick ? 2 : 1);
+        if (!rightClick && !fingers.size) lastTap = {time:event.timeStamp, x:event.clientX, y:event.clientY};
+      }
     }
     if (!fingers.size) {
       multiTouch = false;
@@ -1264,10 +1307,43 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
   field.addEventListener('blur', leaveDesktopInput);
   window.addEventListener('blur', releaseInput, {signal:listeners.signal});
 
+  const typedCodes = {' ':'Space', '-':'Minus', '=':'Equal', '[':'BracketLeft', ']':'BracketRight',
+    '\\':'Backslash', ';':'Semicolon', "'":'Quote', '`':'Backquote', ',':'Comma', '.':'Period', '/':'Slash'};
+  const shiftedCodes = Object.fromEntries(Array.from('_+{}|:"~<>?', (character, index) =>
+    [character, ['Minus', 'Equal', 'BracketLeft', 'BracketRight', 'Backslash', 'Semicolon', 'Quote',
+      'Backquote', 'Comma', 'Period', 'Slash'][index]]));
+  const shiftedDigits = ')!@#$%^&*(';
+  function typedKey(character) {
+    if (/^[a-z]$/i.test(character)) {
+      return {code:'Key' + character.toUpperCase(), shift:character !== character.toLowerCase()};
+    }
+    if (/^[0-9]$/.test(character)) return {code:'Digit' + character, shift:false};
+    if (shiftedDigits.includes(character)) return {code:'Digit' + shiftedDigits.indexOf(character), shift:true};
+    if (typedCodes[character]) return {code:typedCodes[character], shift:false};
+    if (shiftedCodes[character]) return {code:shiftedCodes[character], shift:true};
+    return null;
+  }
+  // Text typed while the toolbar's Ctrl, Alt or Shift is latched goes out as key chords.
+  function toolbarChord(value) {
+    const source = hooks.modifiers, latched = source?.peek?.();
+    if (!latched || !(latched.Ctrl || latched.Shift || latched.Alt)) return false;
+    const characters = Array.from(value);
+    if (characters.length !== 1) return false;
+    const key = typedKey(characters[0]);
+    source.clear?.();
+    if (!key) return false;
+    const modifiers = {Ctrl:!!latched.Ctrl, Alt:!!latched.Alt, Shift:!!latched.Shift || key.shift};
+    const peer = view.peer;
+    const symbol = key.code.startsWith('Key') ? undefined : characters[0].codePointAt(0);
+    void queueInput(peer, () => chord(peer, key.code, modifiers, symbol));
+    return true;
+  }
+
   function flushText(event) {
     if (!view.control || event.isComposing || !field.value) return;
     const peer = view.peer, value = field.value;
     field.value = '';
+    if (toolbarChord(value)) return;
     void queueInput(peer, () => {
       if (peer.guacamole) {
         for (const character of Array.from(value)) {
@@ -1331,7 +1407,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     emitKey(peer, code, down, symbol);
   }
 
-  function chord(peer, code, modifiers) {
+  function chord(peer, code, modifiers, typed) {
     const held = peer.heldModifiers ?? new Map();
     const released = [...held].filter(([key]) => !modifiers[modifierNames.get(key)]);
     const added = Object.entries(modifierCodes).filter(([name, codes]) =>
@@ -1339,7 +1415,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     for (const [key, symbol] of released) emitKey(peer, key, false, symbol);
     for (const key of added) emitKey(peer, key, true);
     const letter = code.startsWith('Key') ? code[3] : '';
-    const symbol = letter ? (modifiers.Shift ? letter : letter.toLowerCase()).charCodeAt(0) : undefined;
+    const symbol = letter ? (modifiers.Shift ? letter : letter.toLowerCase()).charCodeAt(0) :
+      typed ?? (code === 'Space' ? 0x20 : undefined);
     tapKey(peer, code, symbol);
     for (const key of added.reverse()) emitKey(peer, key, false);
     for (const [key, symbol] of released) emitKey(peer, key, true, symbol);
@@ -1355,7 +1432,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     if (view.control && !event.isComposing && Object.hasOwn(special, event.code) &&
         !modifierNames.has(event.code)) {
       event.preventDefault();
-      sendKey(event.code, {Ctrl:event.ctrlKey, Shift:event.shiftKey, Alt:event.altKey});
+      const latched = hooks.modifiers?.peek?.() ?? {};
+      if (latched.Ctrl || latched.Shift || latched.Alt) hooks.modifiers.clear?.();
+      sendKey(event.code, {Ctrl:event.ctrlKey || !!latched.Ctrl, Shift:event.shiftKey || !!latched.Shift,
+        Alt:event.altKey || !!latched.Alt});
     }
   });
 
@@ -1521,31 +1601,52 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount) {
     closeSourceMenu();
     sources.focus({preventScroll:true});
   }, {capture:true, signal:listeners.signal});
-  mode.addEventListener('click', () => {
-    cover = !cover;
+  function saveSettings() {
+    selection.saveSettings?.({cover, control:view.wantsControl, relativeTouch});
+  }
+  function setCover(value) {
+    cover = value;
     zoom = 1;
     panX = panY = .5;
     mode.setAttribute('aria-pressed', String(cover));
     mode.title = 'Viewport mode: ' + (cover ? 'Cover' : 'Fit');
     mode.setAttribute('aria-label', mode.title);
     layout();
-    focus();
-  });
-  control.addEventListener('click', () => {
-    view.wantsControl = !view.wantsControl;
+  }
+  function setControl(value) {
+    view.wantsControl = value;
     control.title = 'Desktop input: ' + (view.wantsControl ? 'Control' : 'View only');
     control.setAttribute('aria-label', control.title);
     control.setAttribute('aria-pressed', String(view.wantsControl));
     allowInput();
-    focus();
-  });
-  touchMode.addEventListener('click', () => {
+  }
+  function setRelativeTouch(value) {
     releaseInput();
-    relativeTouch = !relativeTouch;
+    relativeTouch = value;
     touchMode.setAttribute('aria-pressed', String(relativeTouch));
     touchMode.title = 'Touch mode: ' + (relativeTouch ? 'Relative' : 'Direct');
     touchMode.setAttribute('aria-label', touchMode.title);
+  }
+  mode.addEventListener('click', () => {
+    setCover(!cover);
+    saveSettings();
     focus();
+  });
+  control.addEventListener('click', () => {
+    setControl(!view.wantsControl);
+    saveSettings();
+    focus();
+  });
+  touchMode.addEventListener('click', () => {
+    setRelativeTouch(!relativeTouch);
+    saveSettings();
+    focus();
+  });
+  void selection.loadSettings?.().then(saved => {
+    if (closed || !saved) return;
+    if (typeof saved.cover === 'boolean' && saved.cover !== cover) setCover(saved.cover);
+    if (typeof saved.control === 'boolean' && saved.control !== view.wantsControl) setControl(saved.control);
+    if (typeof saved.relativeTouch === 'boolean' && saved.relativeTouch !== relativeTouch) setRelativeTouch(saved.relativeTouch);
   });
   right.addEventListener('click', () => {
     rightClick = !rightClick;
