@@ -339,6 +339,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const holdSlop = 14;
   // A second touch soon after a tap, near it, presses and holds the left button.
   const doubleTapDelay = 350, doubleTapSlop = 32;
+  // How long the second touch must stay down before a double tap becomes a press and drag.
+  const dragHoldDelay = 200;
   let lastTap = null;
   const wheelStep = 48; // Three standard 16 CSS pixel lines per wheel notch.
   let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
@@ -1142,7 +1144,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       focus();
       viewport.setPointerCapture(event.pointerId);
       const {clientX:x, clientY:y} = event;
-      const finger = {x, y, startX:x, startY:y, dragging:false, held:false, pressed:false};
+      const finger = {x, y, startX:x, startY:y, dragging:false, held:false, pressed:false, second:null};
       fingers.set(event.pointerId, finger);
       const tap = lastTap;
       lastTap = null;
@@ -1150,11 +1152,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       else if (fingers.size === 1 && view.control) {
         if (tap && event.timeStamp - tap.time <= doubleTapDelay &&
             Math.hypot(x - tap.x, y - tap.y) <= doubleTapSlop) {
-          // Double tap and hold: press the left button and keep it down until the finger lifts.
-          finger.pressed = true;
-          if (relativeTouch) movePointer(cursor, 1);
-          else if (!pointer({clientX:x, clientY:y}, 1, 0, true)) finger.pressed = false;
-          if (finger.pressed) return;
+          // Second tap of a double tap. A quick release is a double-click; holding or
+          // moving presses the left button and drags until the finger lifts.
+          finger.second = {x:tap.x, y:tap.y};
+          holdTimer = setTimeout(() => {
+            holdTimer = 0;
+            pressSecondTap(finger);
+          }, dragHoldDelay);
+          return;
         }
         holdTimer = setTimeout(() => {
           holdTimer = 0;
@@ -1170,6 +1175,15 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     event.preventDefault();
     viewport.setPointerCapture(event.pointerId);
   });
+  function pressSecondTap(finger) {
+    if (finger.pressed || !view.control) return;
+    finger.pressed = true;
+    navigator.vibrate?.(10);
+    // Press where the first tap clicked so the remote sees one spot.
+    if (relativeTouch) movePointer(cursor, 1);
+    else if (!pointer({clientX:finger.second.x, clientY:finger.second.y}, 1, 0, true)) finger.pressed = false;
+  }
+
   viewport.addEventListener('pointermove', event => {
     if (event.pointerType !== 'touch') {
       const captured = viewport.hasPointerCapture(event.pointerId);
@@ -1189,6 +1203,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       });
     }
     if (multiTouch || finger.held || !view.control) return;
+    if (finger.second && !finger.pressed) {
+      if (Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < touchSlop) return;
+      cancelHold();
+      pressSecondTap(finger);
+      if (!finger.pressed) return;
+    }
     if (finger.pressed) {
       finger.dragging = true;
       if (relativeTouch) moveRelative(finger.x - previous.x, finger.y - previous.y);
@@ -1221,7 +1241,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     if (fingers.size === 2) beginTwoFinger();
     if (view.control && !multiTouch) {
       if (buttons) movePointer(cursor, 0);
-      else if (!finger.dragging && !finger.held && !canceled) {
+      else if (finger.second && !canceled) {
+        // Quick second tap: click again on the first tap's spot to form a double-click.
+        clickTouch({clientX:finger.second.x, clientY:finger.second.y}, 1);
+      } else if (!finger.dragging && !finger.held && !canceled) {
         clickTouch(event, rightClick ? 2 : 1);
         if (!rightClick && !fingers.size) lastTap = {time:event.timeStamp, x:event.clientX, y:event.clientY};
       }

@@ -128,6 +128,16 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     touch('pointermove', 150, 60, 10300);
     touch('pointerup', 150, 60, 10400);
     assert.deepEqual(pointerButtons(mark), [1, 0, 1, 1, 0]);
+    // A quick double tap is a double-click on the first tap's spot, with no drag.
+    mark = relay.sent.length;
+    touch('pointerdown', 120, 60, 30000);
+    touch('pointerup', 120, 60, 30060);
+    touch('pointerdown', 126, 63, 30200);
+    touch('pointermove', 128, 64, 30230);
+    touch('pointerup', 128, 64, 30260);
+    const clicks = relay.sent.slice(mark).filter(message => message.type === 'desktop-pointer');
+    assert.deepEqual(clicks.map(message => message.buttons), [1, 0, 1, 0]);
+    assert.deepEqual(clicks.map(message => [message.x, message.y]), Array(4).fill([.5, .5]));
     assert.equal(screen.style.width, '120px');
     assert.equal(screen.style.transform, 'translate(60px, 0px)');
     elements.get('.desktop-mode').emit('click');
@@ -159,6 +169,15 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     await new Promise(resolve => setTimeout(resolve, 560));
     touch('pointerup', 70, 30, 20600);
     assert.deepEqual(pointerButtons(mark), [2, 0]);
+    // Holding the second tap still presses the button before the finger lifts.
+    mark = relay.sent.length;
+    touch('pointerdown', 60, 30, 40000);
+    touch('pointerup', 60, 30, 40060);
+    touch('pointerdown', 60, 30, 40200);
+    await new Promise(resolve => setTimeout(resolve, 240));
+    assert.deepEqual(pointerButtons(mark), [1, 0, 1]);
+    touch('pointerup', 60, 30, 40600);
+    assert.deepEqual(pointerButtons(mark), [1, 0, 1, 0]);
 
     const trigger = elements.get('.desktop-source');
     const menu = elements.get('.desktop-source-menu');
