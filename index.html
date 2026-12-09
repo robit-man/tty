@@ -1052,7 +1052,10 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 @media (any-pointer: coarse) {
   .desktop-source-menu button { min-block-size: 25px; }
 }
-.desktop-viewport { outline: 0; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+.desktop-viewport { outline: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+/* Taps on a remote desktop are mouse input; keep the browser from selecting page text. */
+.terminal-panel[data-desktop], .terminal-panel[data-desktop] * { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.terminal-panel[data-desktop] .desktop-typing { user-select: text; -webkit-user-select: text; }
 .desktop-screen { display: block; position: absolute; inset: 0 auto auto 0; pointer-events: none; }
 .desktop-notice {
   position: absolute;
@@ -22811,10 +22814,18 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     movePointer(next, buttons);
   }
 
+  // Browser touch defaults (double-tap word selection, drag selection, double-tap zoom)
+  // fight the remote mouse. Pointer events still arrive after touchstart is cancelled.
+  viewport.addEventListener('touchstart', event => { if (event.cancelable) event.preventDefault(); }, {passive:false});
+  for (const type of ['selectstart', 'dblclick']) {
+    surface.addEventListener(type, event => { if (event.target !== field) event.preventDefault(); });
+  }
   viewport.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch') {
       if (canvas.hidden) return;
       event.preventDefault();
+      const selection = globalThis.getSelection?.();
+      if (selection && !selection.isCollapsed && !field.contains(selection.anchorNode)) selection.removeAllRanges();
       focus();
       viewport.setPointerCapture(event.pointerId);
       const {clientX:x, clientY:y} = event;

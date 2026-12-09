@@ -1127,10 +1127,18 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     movePointer(next, buttons);
   }
 
+  // Browser touch defaults (double-tap word selection, drag selection, double-tap zoom)
+  // fight the remote mouse. Pointer events still arrive after touchstart is cancelled.
+  viewport.addEventListener('touchstart', event => { if (event.cancelable) event.preventDefault(); }, {passive:false});
+  for (const type of ['selectstart', 'dblclick']) {
+    surface.addEventListener(type, event => { if (event.target !== field) event.preventDefault(); });
+  }
   viewport.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch') {
       if (canvas.hidden) return;
       event.preventDefault();
+      const selection = globalThis.getSelection?.();
+      if (selection && !selection.isCollapsed && !field.contains(selection.anchorNode)) selection.removeAllRanges();
       focus();
       viewport.setPointerCapture(event.pointerId);
       const {clientX:x, clientY:y} = event;
