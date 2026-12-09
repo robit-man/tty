@@ -146,7 +146,7 @@ button:not(:disabled):active { transform: scale(.96); }
   stroke-width: 1.5;
   stroke-linecap: round;
 }
-.tab-close .control-icon, :is(.pane-minimize, .pane-close) .control-icon {
+.tab-close .control-icon, :is(.pane-minimize, .pane-maximize, .pane-close) .control-icon {
   inline-size: 13px;
   block-size: 13px;
 }
@@ -368,7 +368,7 @@ button:not(:disabled):active { transform: scale(.96); }
   font-size: .75rem;
   font-variant-numeric: tabular-nums;
 }
-:is(.pane-minimize, .pane-close) {
+:is(.pane-minimize, .pane-maximize, .pane-close) {
   position: relative;
   display: grid;
   place-items: center;
@@ -380,7 +380,51 @@ button:not(:disabled):active { transform: scale(.96); }
   border-radius: 6px;
   background: transparent;
 }
-:is(.pane-minimize, .pane-close):hover { background: var(--hover); }
+:is(.pane-minimize, .pane-maximize, .pane-close):hover { background: var(--hover); }
+/* Full window is for remote desktop panes. */
+.pane-actions > .pane-maximize, .pane-pull-tab { display: none; }
+.terminal-panel[data-desktop] .pane-actions > .pane-maximize { display: grid; }
+.pane-maximize .control-icon + .control-icon, .terminal-panel[data-full-window] .pane-maximize .control-icon:first-child { display: none; }
+.terminal-panel[data-full-window] .pane-maximize .control-icon + .control-icon { display: block; }
+.terminal-panel[data-desktop][data-full-window] {
+  position: fixed;
+  inset: 0 0 auto;
+  block-size: calc(var(--viewport-height) - var(--soft-keys-height, 0px));
+  z-index: 20;
+  background: var(--black);
+}
+.terminal-panel[data-desktop][data-full-window] .pane-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 10;
+  transform: translateY(-100%);
+  transition: transform .18s ease;
+}
+.terminal-panel[data-desktop][data-full-window][data-bar-open] .pane-bar { transform: none; }
+.terminal-panel[data-desktop][data-full-window] .pane-pull-tab {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 100% auto auto 50%;
+  translate: -50% 0;
+  inline-size: 64px;
+  block-size: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 9px 9px;
+  background: rgb(30 30 30 / .78);
+  color: var(--muted);
+  cursor: pointer;
+  touch-action: none;
+}
+.pane-pull-tab::before {
+  content: '';
+  inline-size: 26px;
+  block-size: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.terminal-panel[data-full-window] .pane-pull-tab:hover { color: var(--text); }
 .pane-divider {
   position: relative;
   min-inline-size: 0;
@@ -1100,6 +1144,8 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 <svg class="icon-definitions" width="0" height="0" aria-hidden="true" focusable="false">
   <symbol id="icon-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9" /></symbol>
   <symbol id="icon-minus" viewBox="0 0 16 16"><path d="M3.5 8h9" /></symbol>
+  <symbol id="icon-expand" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2.5 6V2.5H6m4 0h3.5V6m0 4v3.5H10m-4 0H2.5V10" /></symbol>
+  <symbol id="icon-collapse" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M6 2.5V6H2.5m11 0H10V2.5m0 11V10h3.5m-11 0H6v3.5" /></symbol>
   <symbol id="icon-share" viewBox="0 0 16 16"><circle cx="12" cy="3.5" r="1.75" /><circle cx="4" cy="8" r="1.75" /><circle cx="12" cy="12.5" r="1.75" /><path d="m5.55 7.2 4.9-2.9M5.55 8.8l4.9 2.9" /></symbol>
   <symbol id="icon-trash" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.5h6.6l.7-8.5M6.75 7v4M9.25 7v4" /></symbol>
   <symbol id="icon-fork" viewBox="0 0 16 16"><circle cx="5" cy="3" r="1.6" /><circle cx="5" cy="13" r="1.6" /><circle cx="11" cy="4.5" r="1.6" /><path d="M5 4.6v6.8M11 6.1c0 3.4-6 2.4-6 5.3" /></symbol>
@@ -22196,6 +22242,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     actions.remove();
     surface.remove();
     delete session.panel.dataset.desktop;
+    delete session.panel.dataset.fullWindow;
+    delete session.panel.dataset.barOpen;
+    session.panel.querySelector?.('.pane-maximize')?.setAttribute('aria-pressed', 'false');
     session.frame.inert = false;
     session.desktopButton.setAttribute('aria-pressed', 'false');
     session.desktopButton.setAttribute('aria-label', 'Open desktop for terminal pane ' + session.id);
@@ -25635,6 +25684,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const desktopButton = document.createElement('button');
     const forkButton = document.createElement('button');
     const minimize = document.createElement('button');
+    const maximize = document.createElement('button');
+    const pullTab = document.createElement('button');
     const paneClose = document.createElement('button');
     const body = document.createElement('div');
     const frame = document.createElement('div');
@@ -25666,6 +25717,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     minimize.setAttribute('aria-label', 'Minimize session ' + id);
     minimize.title = 'Minimize pane';
     minimize.append(controlIcon('minus'));
+    maximize.className = 'pane-maximize';
+    maximize.type = 'button';
+    maximize.title = 'Fill window';
+    maximize.setAttribute('aria-label', 'Fill window with pane ' + id);
+    maximize.setAttribute('aria-pressed', 'false');
+    maximize.append(controlIcon('expand'), controlIcon('collapse'));
+    pullTab.className = 'pane-pull-tab';
+    pullTab.type = 'button';
+    pullTab.title = 'Show pane controls';
+    pullTab.setAttribute('aria-label', 'Show controls for pane ' + id);
+    pullTab.setAttribute('aria-expanded', 'false');
     paneClose.className = 'pane-close';
     paneClose.type = 'button';
     paneClose.title = 'Close session';
@@ -25708,8 +25770,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     desktopButton.setAttribute('aria-pressed', 'false');
     desktopButton.append(controlIcon('monitor'));
     desktopButton.hidden = true;
-    paneActions.append(shareButton, fileButton, serialButton, desktopButton, forkButton, minimize, paneClose);
-    paneBar.append(paneLabel, paneActions);
+    paneActions.append(shareButton, fileButton, serialButton, desktopButton, forkButton, maximize, minimize, paneClose);
+    paneBar.append(paneLabel, paneActions, pullTab);
     body.className = 'pane-body';
     frame.className = 'terminal-with-padding';
     content.className = 'terminal-content';
@@ -25776,8 +25838,50 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (event.pointerType === 'touch' || (!event.pointerType && mobile.matches)) event.preventDefault();
     });
     paneBar.addEventListener('pointerdown', event => {
+      if (panel.dataset.fullWindow !== undefined) return;
       if (!event.target.closest('.pane-actions')) beginDrag(event, session);
     });
+    const setBarOpen = open => {
+      panel.toggleAttribute('data-bar-open', open);
+      pullTab.setAttribute('aria-expanded', String(open));
+      pullTab.title = open ? 'Hide pane controls' : 'Show pane controls';
+    };
+    maximize.addEventListener('click', () => {
+      const full = panel.dataset.fullWindow === undefined;
+      panel.toggleAttribute('data-full-window', full);
+      maximize.setAttribute('aria-pressed', String(full));
+      maximize.title = full ? 'Restore pane' : 'Fill window';
+      maximize.setAttribute('aria-label', (full ? 'Restore pane ' : 'Fill window with pane ') + id);
+      setBarOpen(false);
+      setActive(session, true);
+    });
+    // Tap the tab, or drag it down or up, to show or hide the pane controls.
+    let pull = null;
+    pullTab.addEventListener('pointerdown', event => {
+      event.stopPropagation();
+      event.preventDefault();
+      pull = {y:event.clientY, moved:false};
+      pullTab.setPointerCapture(event.pointerId);
+    });
+    pullTab.addEventListener('pointermove', event => {
+      if (!pull) return;
+      const dy = event.clientY - pull.y;
+      if (Math.abs(dy) < 12) return;
+      pull.moved = true;
+      setBarOpen(dy > 0);
+    });
+    pullTab.addEventListener('pointerup', () => {
+      if (pull && !pull.moved) setBarOpen(panel.dataset.barOpen === undefined);
+      pull = null;
+    });
+    pullTab.addEventListener('pointercancel', () => { pull = null; });
+    pullTab.addEventListener('click', event => {
+      // Keyboard activation; pointer taps are handled on pointerup.
+      if (event.detail === 0) setBarOpen(panel.dataset.barOpen === undefined);
+    });
+    body.addEventListener('pointerdown', () => {
+      if (panel.dataset.barOpen !== undefined) setBarOpen(false);
+    }, true);
     paneLabel.addEventListener('click', () => toggleFontMenu(session));
     paneBar.addEventListener('click', event => {
       if (!event.target.closest('button')) setActive(session, true);
@@ -29044,6 +29148,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       && (!active.guest || active.share?.permissions.write)
       && (document.activeElement === active.term.textarea || desktop.isTyping(active)) && !connectDialog.open && !closeDialog.open
       && !shareDialog.open && !installDialog.open);
+    // A full-window desktop pane stops above the on-screen key row.
+    document.documentElement.style.setProperty('--soft-keys-height', (softKeys.hidden ? 0 : softKeys.offsetHeight) + 'px');
     positionConnectPanel();
     positionFontMenu();
   }

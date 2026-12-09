@@ -509,6 +509,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     actions.remove();
     surface.remove();
     delete session.panel.dataset.desktop;
+    delete session.panel.dataset.fullWindow;
+    delete session.panel.dataset.barOpen;
+    session.panel.querySelector?.('.pane-maximize')?.setAttribute('aria-pressed', 'false');
     session.frame.inert = false;
     session.desktopButton.setAttribute('aria-pressed', 'false');
     session.desktopButton.setAttribute('aria-label', 'Open desktop for terminal pane ' + session.id);
