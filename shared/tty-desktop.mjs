@@ -2,7 +2,7 @@ export function createTTYDesktop(TerminalSocket) {
   const template = document.getElementById('desktop-template');
   const panes = new WeakMap();
   const selections = new WeakMap();
-  // The page's on-screen modifier toolbar: {peek() -> {Ctrl,Shift,Alt}, clear()}.
+  // peek reads the toolbar state; take snapshots and clears its one-shot modifiers.
   const hooks = {modifiers:null};
   function show(session) {
     if (panes.has(session)) return true;
@@ -346,6 +346,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   let clipboardNumber = 0, clipboardRequest = null, clipboardTimer = 0, inputEpoch = 0;
   let pasteIntent = null, pasteTimer = 0;
   const shortcutKeys = new Set();
+  let composing = false, textCommitTimer;
   let cursor = {x:.5, y:.5};
   const clamp = value => Math.max(0, Math.min(1, value));
   const coverPan = fraction => clamp((fraction - .25) * 2);
@@ -1325,6 +1326,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     view.peer?.pressedKeys?.clear();
     guacKeyboard.reset?.();
     shortcutKeys.clear();
+    clearTimeout(textCommitTimer);
+    composing = false;
+    field.value = '';
     buttons = 0;
     fingers.clear();
     cancelHold();
@@ -1350,6 +1354,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       'Backquote', 'Comma', 'Period', 'Slash'][index]]));
   const shiftedDigits = ')!@#$%^&*(';
   function typedKey(character) {
+    if (!character || character.length !== 1) return null;
     if (/^[a-z]$/i.test(character)) {
       return {code:'Key' + character.toUpperCase(), shift:character !== character.toLowerCase()};
     }
@@ -1359,28 +1364,29 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     if (shiftedCodes[character]) return {code:shiftedCodes[character], shift:true};
     return null;
   }
-  // Text typed while the toolbar's Ctrl, Alt or Shift is latched goes out as key chords.
-  function toolbarChord(value) {
-    const source = hooks.modifiers, latched = source?.peek?.();
-    if (!latched || !(latched.Ctrl || latched.Shift || latched.Alt)) return false;
-    const characters = Array.from(value);
-    if (characters.length !== 1) return false;
-    const key = typedKey(characters[0]);
-    source.clear?.();
-    if (!key) return false;
-    const modifiers = {Ctrl:!!latched.Ctrl, Alt:!!latched.Alt, Shift:!!latched.Shift || key.shift};
+  function flushText() {
+    clearTimeout(textCommitTimer);
+    if (!view.control || composing || !field.value) return;
     const peer = view.peer;
-    const symbol = key.code.startsWith('Key') ? undefined : characters[0].codePointAt(0);
-    void queueInput(peer, () => chord(peer, key.code, modifiers, symbol));
-    return true;
-  }
-
-  function flushText(event) {
-    if (!view.control || event.isComposing || !field.value) return;
-    const peer = view.peer, value = field.value;
+    let value = field.value;
     field.value = '';
-    if (toolbarChord(value)) return;
+
+    // Virtual keyboards may commit multiple characters in a single edit.
+    // Apply the toolbar to the first character and forward the rest in order.
+    const [character] = value;
+    const source = hooks.modifiers, latched = source?.peek();
+    const selected = latched && (latched.Ctrl || latched.Shift || latched.Alt) ? source.take() : null;
+    const key = selected && typedKey(character);
+    if (key) value = value.slice(character.length);
+    else if (selected?.Shift && !selected.Ctrl && !selected.Alt) {
+      value = character.toUpperCase() + value.slice(character.length);
+    }
     void queueInput(peer, () => {
+      if (key) {
+        const modifiers = {...selected, Shift:selected.Shift || key.shift};
+        const symbol = key.code.startsWith('Key') ? undefined : character.codePointAt(0);
+        chord(peer, key.code, modifiers, symbol);
+      }
       if (peer.guacamole) {
         for (const character of Array.from(value)) {
           const code = character.codePointAt(0);
@@ -1392,8 +1398,17 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       }
     });
   }
-  field.addEventListener('input', flushText);
-  field.addEventListener('compositionend', flushText);
+  field.addEventListener('input', event => { if (!event.isComposing) flushText(); });
+  field.addEventListener('compositionstart', () => {
+    flushText();
+    composing = true;
+  });
+  field.addEventListener('compositionend', () => {
+    composing = false;
+    clearTimeout(textCommitTimer);
+    // Some keyboards finalize the textarea value after compositionend.
+    textCommitTimer = setTimeout(flushText, 0);
+  });
 
   const special = {
     Backspace:0xff08, Tab:0xff09, Enter:0xff0d, Escape:0xff1b, Home:0xff50, ArrowLeft:0xff51,
@@ -1458,21 +1473,26 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     for (const [key, symbol] of released) emitKey(peer, key, true, symbol);
   }
 
-  function sendKey(code, modifiers = {}) {
+  function sendKey(code, modifiers = {}, symbol) {
     if (view.control) {
       const peer = view.peer;
-      void queueInput(peer, () => chord(peer, code, modifiers));
+      void queueInput(peer, () => chord(peer, code, modifiers, symbol));
     }
   }
   field.addEventListener('keydown', event => {
-    if (view.control && !event.isComposing && Object.hasOwn(special, event.code) &&
-        !modifierNames.has(event.code)) {
-      event.preventDefault();
-      const latched = hooks.modifiers?.peek?.() ?? {};
-      if (latched.Ctrl || latched.Shift || latched.Alt) hooks.modifiers.clear?.();
-      sendKey(event.code, {Ctrl:event.ctrlKey || !!latched.Ctrl, Shift:event.shiftKey || !!latched.Shift,
-        Alt:event.altKey || !!latched.Alt});
-    }
+    if (!view.control || composing || event.isComposing || event.keyCode === 229) return;
+    const code = Object.hasOwn(special, event.code) ? event.code : event.key;
+    const controlKey = Object.hasOwn(special, code) && !modifierNames.has(code);
+    // A hardware modifier can suppress the textarea edit altogether.
+    // Ordinary printable input still comes from the textarea, once.
+    const modified = (event.ctrlKey || event.altKey || event.metaKey) && !event.getModifierState?.('AltGraph');
+    const typed = modified && (typedKey(event.key) || (/^(Key[A-Z]|Digit[0-9])$/.test(event.code) && {code:event.code}));
+    if (!controlKey && !typed) return;
+    event.preventDefault();
+    const selected = hooks.modifiers?.take() ?? {};
+    const modifiers = {Ctrl:event.ctrlKey || selected.Ctrl, Shift:event.shiftKey || selected.Shift || typed?.shift,
+      Alt:event.altKey || selected.Alt, Meta:event.metaKey};
+    sendKey(controlKey ? code : typed.code, modifiers, typed && event.key?.length === 1 ? event.key.codePointAt(0) : undefined);
   });
 
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));

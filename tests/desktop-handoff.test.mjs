@@ -96,25 +96,55 @@ test('Desktop keeps its dimensions and input mode through compression and transp
       {type:'desktop-key', code:'KeyL', down:true, tap:true}
     ]);
 
-    // A latched toolbar modifier applies to the next typed character.
-    let latched = {Ctrl:true, Shift:false, Alt:false};
-    desktop.useModifiers({peek:() => latched, clear:() => { latched = {Ctrl:false, Shift:false, Alt:false}; }});
+    // The toolbar clears its state in place. Capture it before clearing and
+    // check every letter for each possible combination of the three latches.
+    const empty = {Ctrl:false, Shift:false, Alt:false};
+    const latched = {...empty};
+    desktop.useModifiers({peek:() => latched, take:() => {
+      const selected = {...latched};
+      Object.assign(latched, empty);
+      return selected;
+    }});
     const typing = elements.get('.desktop-typing');
-    let mark = relay.sent.length;
-    typing.value = 'c';
-    typing.emit('input');
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual(relay.sent.slice(mark), [
-      {type:'desktop-key', code:'ControlLeft', down:true},
-      {type:'desktop-key', code:'KeyC', down:true, tap:true},
-      {type:'desktop-key', code:'ControlLeft', down:false}
-    ]);
-    assert.equal(latched.Ctrl, false);
+    const sentKeys = from => relay.sent.slice(from).filter(message => message.type === 'desktop-key')
+      .map(({code, down, tap}) => [code, down, tap ?? false]);
+    let mark;
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const names = ['Ctrl', 'Shift', 'Alt'], codes = ['ControlLeft', 'ShiftLeft', 'AltLeft'];
+    for (let mask = 1; mask < 8; mask++) {
+      const held = codes.filter((code, index) => mask & (1 << index));
+      for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
+        for (const [index, name] of names.entries()) latched[name] = !!(mask & (1 << index));
+        mark = relay.sent.length;
+        typing.value = letter;
+        typing.emit('input');
+        await tick();
+        assert.deepEqual(sentKeys(mark), [
+          ...held.map(code => [code, true, false]),
+          ['Key' + letter.toUpperCase(), true, true],
+          ...held.slice().reverse().map(code => [code, false, false])
+        ]);
+        assert.deepEqual(latched, empty);
+      }
+    }
     mark = relay.sent.length;
-    typing.value = 'c';
+    latched.Ctrl = true;
+    typing.value = 'ab';
     typing.emit('input');
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual(relay.sent.slice(mark), [{type:'desktop-text', text:'c'}]);
+    await tick();
+    assert.deepEqual(sentKeys(mark), [['ControlLeft', true, false], ['KeyA', true, true], ['ControlLeft', false, false]]);
+    assert.deepEqual(relay.sent.slice(mark).filter(message => message.type === 'desktop-text'), [{type:'desktop-text', text:'b'}]);
+
+    mark = relay.sent.length;
+    latched.Shift = true;
+    typing.emit('keydown', {key:'Tab', code:''});
+    typing.emit('keydown', {key:'Escape', code:'Unidentified'});
+    typing.emit('keydown', {key:'x', code:'KeyX', ctrlKey:true});
+    await tick();
+    assert.deepEqual(sentKeys(mark), [
+      ['ShiftLeft', true, false], ['Tab', true, true], ['ShiftLeft', false, false],
+      ['Escape', true, true], ['ControlLeft', true, false], ['KeyX', true, true], ['ControlLeft', false, false]
+    ]);
 
     const touch = (type, clientX, clientY, timeStamp) =>
       viewport.emit(type, {pointerType:'touch', pointerId:7, clientX, clientY, timeStamp});
@@ -159,7 +189,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     viewport.emit('pointerdown', {clientX:60, clientY:30, button:0, buttons:1});
 
     await new Promise(resolve => setTimeout(resolve, 25));
-    const nextRequest = relay.sent.at(-1);
+    const nextRequest = relay.sent.findLast(message => message.type === 'desktop-frame');
     assert.equal(nextRequest.width, initialRequest.width);
     assert(nextRequest.quality < initialRequest.quality);
     // A long press tolerates small finger movement and right-clicks.
