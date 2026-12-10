@@ -29288,6 +29288,31 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     softKeys.append(button);
   }
 
+  // Finish touch taps before the keyboard can deliver its next edit. A
+  // compatibility click can arrive later, when the next letter is already in.
+  let softKeyTouch;
+  softKeys.addEventListener('touchstart', event => {
+    const button = event.target.closest('button');
+    const touch = event.touches[0];
+    softKeyTouch = button && event.touches.length === 1 ? {button, touch} : null;
+  }, {passive:true});
+  softKeys.addEventListener('touchmove', event => {
+    const touch = event.touches[0];
+    if (softKeyTouch && (event.touches.length !== 1 ||
+        Math.hypot(touch.clientX - softKeyTouch.touch.clientX, touch.clientY - softKeyTouch.touch.clientY) > 8)) {
+      softKeyTouch = null;
+    }
+  }, {passive:true});
+  softKeys.addEventListener('touchcancel', () => { softKeyTouch = null; });
+  softKeys.addEventListener('touchend', event => {
+    const tap = softKeyTouch, touch = event.changedTouches[0];
+    softKeyTouch = null;
+    if (!tap || event.touches.length || touch.identifier !== tap.touch.identifier ||
+        !tap.button.contains(document.elementFromPoint(touch.clientX, touch.clientY))) return;
+    event.preventDefault();
+    tap.button.click();
+  }, {passive:false});
+
   function dismissOnOutside(dialog, dismiss) {
     let startedOutside = false;
     dialog.addEventListener('pointerdown', event => { startedOutside = event.target === dialog; });
