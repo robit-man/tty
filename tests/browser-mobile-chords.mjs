@@ -100,46 +100,71 @@ try {
     if (cdp) await permission('granted');
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
     await page.locator('.desktop-screen').waitFor();
-    // Toolbar Ctrl followed by a letter is safe even in windowed mode.
-    await page.getByRole('button', {name:'Desktop keyboard', exact:true}).click();
-    await page.getByRole('button', {name:'Ctrl', exact:true}).click();
-    await page.keyboard.insertText('w');
-    await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyW'));
-
-    await page.getByRole('button', {name:/Fill window with pane/}).click();
     const capture = page.getByRole('button', {name:'Capture browser shortcuts (fullscreen)', exact:true});
-    await page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'true');
+    const captured = () => page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'true');
+    const released = () => page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'false');
+    // Opening the pane must acquire capture without a second button press.
+    await captured();
     assert(await page.evaluate(() => document.fullscreenElement?.matches('[data-desktop]')));
     await page.evaluate(() => { document.title = 'TTY keyboard capture fixture'; window.input.desktop.length = 0; });
     const windowId = execFileSync('xdotool', ['search', '--sync', '--onlyvisible', '--name', 'TTY keyboard capture fixture'],
       {encoding:'utf8', timeout:5000}).trim().split('\n').at(-1);
-    execFileSync('xdotool', ['windowfocus', '--sync', windowId, 'key', '--clearmodifiers', '--delay', '70', 'ctrl+a', 'ctrl+w'],
-      {timeout:5000});
+    const press = (...keys) => execFileSync('xdotool', ['windowfocus', '--sync', windowId, 'key',
+      '--clearmodifiers', '--delay', '70', ...keys], {timeout:5000});
+    press('ctrl+a', 'ctrl+w');
     await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyW'));
+    // Focus is still inside the pane when one of its controls has focus.
+    await page.locator('.desktop-source').focus();
+    press('ctrl+shift+n');
+    await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyN'));
     const letters = await page.evaluate(() => window.input.desktop
       .filter(entry => /^Key[A-Z]$/.test(entry.code ?? '')).map(entry => [entry.code, entry.tap]));
-    assert.deepEqual(letters, [['KeyA',true], ['KeyW',true]]);
+    assert.deepEqual(letters, [['KeyA',true], ['KeyW',true], ['KeyN',true]]);
     assert.equal(await capture.getAttribute('aria-pressed'), 'true');
     const sequence = await page.evaluate(() => window.input.desktop.map(({code,down}) => [code,down]));
-    let ctrl = false;
+    let ctrl = false, shift = false;
     for (const [code, down] of sequence) {
       if (code === 'ControlLeft' || code === 'ControlRight') ctrl = down;
-      if (code === 'KeyA' || code === 'KeyW') assert(ctrl, code + ' reached the remote without Ctrl');
+      if (code === 'ShiftLeft' || code === 'ShiftRight') shift = down;
+      if (['KeyA', 'KeyW', 'KeyN'].includes(code)) assert(ctrl, code + ' reached the remote without Ctrl');
+      if (code === 'KeyN') assert(shift, 'KeyN reached the remote without Shift');
     }
     await page.evaluate(() => document.exitFullscreen());
-    await page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'false');
+    await released();
+    await page.locator('.desktop-viewport').click();
+    assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+
+    // A pane mounted without an opening gesture engages capture on first use.
+    await page.getByRole('button', {name:/Return to terminal pane/}).click();
+    await page.evaluate(() => {
+      const open = window.TTYDesktop.open;
+      window.TTYDesktop.open = session => open(session);
+    });
+    await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
+    await page.locator('.desktop-screen').waitFor();
+    assert.equal(await capture.getAttribute('aria-pressed'), 'false');
+    await page.locator('.desktop-viewport').click();
+    await captured();
+    await page.evaluate(() => document.exitFullscreen());
+    await released();
+
+    // Toolbar Ctrl followed by a letter is safe even in windowed mode.
+    await page.evaluate(() => { window.input.desktop.length = 0; });
+    await page.getByRole('button', {name:'Desktop keyboard', exact:true}).click();
+    await page.getByRole('button', {name:'Ctrl', exact:true}).click();
+    await page.keyboard.insertText('w');
+    await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyW'));
     if (cdp) {
       await page.evaluate(() => {
         navigator.keyboard.lock = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
       });
-      await page.getByRole('button', {name:/Show controls for pane/}).click();
       await capture.click();
       await page.getByText('Browser shortcut capture is unavailable. Use Desktop keyboard for shortcuts.').waitFor();
       assert.equal(await capture.getAttribute('aria-pressed'), 'false');
       assert.equal(await page.evaluate(() => document.fullscreenElement), null);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS', engine.name(), 'physical Ctrl+A and Ctrl+W reached the remote while the tab stayed open');
+    console.log('PASS', engine.name(), 'physical Ctrl+A, Ctrl+W and Ctrl+Shift+N reached the focused remote pane');
   } else {
     const terminal = page.locator('.xterm-helper-textarea');
     await terminal.focus();

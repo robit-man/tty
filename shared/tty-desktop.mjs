@@ -16,13 +16,15 @@ export function createTTYDesktop(TerminalSocket) {
     return true;
   }
   return {
-    open(session) {
+    open(session, {capture = false} = {}) {
       const current = panes.get(session);
       if (current) {
         current.close();
         return false;
       }
-      return show(session);
+      if (!show(session)) return false;
+      if (capture) panes.get(session).captureOnOpen();
+      return true;
     },
     show,
     isOpen(session) { return panes.has(session); },
@@ -317,7 +319,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const field = $('typing'), notice = $('notice'), status = $('status'), setup = $('setup');
   const clipboardStatus = $('clipboard-status');
   const capture = $('capture');
-  let shortcutsCaptured = false, capturePending = false;
+  let shortcutsCaptured = false, capturePending = false, captureAttempted = false;
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
@@ -1274,6 +1276,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     if (event.pointerType === 'touch') endTouch(event, true);
     else if (buttons) releaseInput();
   });
+  viewport.addEventListener('click', event => {
+    // A restored pane did not get a user gesture when it was opened.
+    if (view.control && event.isTrusted && event.button === 0 && event.pointerType !== 'touch') {
+      void captureShortcuts(true);
+    }
+  });
   viewport.addEventListener('contextmenu', event => { if (view.control) event.preventDefault(); });
   viewport.addEventListener('wheel', event => {
     if (!event.deltaX && !event.deltaY) return;
@@ -1503,6 +1511,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     sendKey(controlKey ? code : typed.code, modifiers, typed && event.key?.length === 1 ? event.key.codePointAt(0) : undefined);
   }
   field.addEventListener('keydown', handleShortcut, true);
+  // A pane control can hold focus while fullscreen capture is still active.
+  session.panel.addEventListener('keydown', event => {
+    if (shortcutsCaptured && !event.defaultPrevented &&
+        !event.target.closest?.('input, textarea, select, [contenteditable]')) handleShortcut(event);
+  }, {signal:listeners.signal});
 
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -1702,13 +1715,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     setControl(!view.wantsControl);
     saveSettings();
     focus();
+    if (view.wantsControl && window.matchMedia?.('(pointer: fine)').matches) void captureShortcuts();
   });
   touchMode.addEventListener('click', () => {
     setRelativeTouch(!relativeTouch);
     saveSettings();
     focus();
   });
-  void selection.loadSettings?.().then(saved => {
+  const settingsReady = selection.loadSettings?.().then(saved => {
     if (closed || !saved) return;
     if (typeof saved.cover === 'boolean' && saved.cover !== cover) setCover(saved.cover);
     if (typeof saved.control === 'boolean' && saved.control !== view.wantsControl) setControl(saved.control);
@@ -1733,9 +1747,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     await document.exitFullscreen().catch(() => {});
   }
 
-  async function captureShortcuts() {
+  async function captureShortcuts(automatic = false) {
     if (closed || capturePending || shortcutsCaptured || !view.wantsControl || capture?.hidden !== false) return;
-    capturePending = capture.disabled = true;
+    if (automatic && (captureAttempted || navigator.userActivation?.isActive === false)) return;
+    captureAttempted = capturePending = capture.disabled = true;
     try {
       let fullscreenLocksKeyboard = false;
       await session.panel.requestFullscreen({
@@ -1767,6 +1782,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       capturePending = capture.disabled = false;
       if (!closed) focus();
     }
+  }
+
+  function captureOnOpen() {
+    // Honor a saved View-only setting before using the opening gesture.
+    void Promise.resolve(settingsReady).then(() => captureShortcuts(true));
   }
 
   if (capture && document.fullscreenEnabled !== false && session.panel.requestFullscreen) {
@@ -1805,7 +1825,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   observer.observe(viewport);
   if (session.panel.dataset.active !== 'false') focus();
   fallback();
-  return {close, focus, captureShortcuts, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+  return {close, focus, captureOnOpen, captureShortcuts, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
     get route() {
       const peer = view.peer;
       return peer?.ready && peer.socket.readyState === WebSocket.OPEN ? peer.socket.route : undefined;
