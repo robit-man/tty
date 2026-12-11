@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 // Exercise the real toolbar and typing fields with a local transport fixture.
-const {chromium, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT));
-const engine = process.env.TTY_WEBKIT ? webkit : chromium;
+const {chromium, firefox, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT));
+const engine = process.env.TTY_FIREFOX ? firefox : process.env.TTY_WEBKIT ? webkit : chromium;
+// Run with xvfb-run for real browser shortcuts at the window manager boundary.
+const physical = process.env.TTY_TEST_DESKTOP_SHORTCUTS === '1';
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
-const browser = await engine.launch(engine === chromium ? {
-  executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox']
-} : {executablePath:process.env.TTY_WEBKIT});
+const browser = await engine.launch({
+  executablePath:process.env.TTY_FIREFOX || process.env.TTY_WEBKIT || process.env.TTY_CHROMIUM,
+  headless:!physical,
+  ...(engine === chromium ? {args:['--no-sandbox']} : {})
+});
 
 try {
-  const page = await browser.newPage(devices['iPhone 15']);
+  const page = await browser.newPage(physical ? {viewport:{width:1000,height:720}} : devices['iPhone 15']);
   if (!process.env.TTY_LIVE) {
     await page.route(site, route => route.fulfill({path:resolve('index.html'), contentType:'text/html'}));
   }
@@ -87,56 +92,106 @@ try {
     throw new Error(await page.locator('#connect-error').textContent() || errors.join('; ') || error.message);
   });
   await page.locator('#connect-dialog').waitFor({state:'hidden'});
-  const terminal = page.locator('.xterm-helper-textarea');
-  await terminal.focus();
-  await page.evaluate(() => window.showMobileToolbar());
-  const toolbar = page.locator('#soft-keys');
-  const tap = name => toolbar.getByRole('button', {name, exact:true}).tap();
-  const type = value => page.keyboard.insertText(value);
-  const focused = field => field.evaluate(element => document.activeElement === element);
+  if (physical) {
+    const cdp = engine === chromium ? await page.context().newCDPSession(page) : null;
+    const permission = setting => cdp.send('Browser.setPermission', {
+      permission:{name:'keyboard-lock'}, setting, origin:new URL(site).origin
+    });
+    if (cdp) await permission('granted');
+    await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
+    await page.locator('.desktop-screen').waitFor();
+    // Toolbar Ctrl followed by a letter is safe even in windowed mode.
+    await page.getByRole('button', {name:'Desktop keyboard', exact:true}).click();
+    await page.getByRole('button', {name:'Ctrl', exact:true}).click();
+    await page.keyboard.insertText('w');
+    await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyW'));
 
-  await tap('Ctrl');
-  assert(await focused(terminal));
-  await type('w');
-  await tap('Shift');
-  await type('z');
-  await tap('Alt');
-  await type('dm');
-  await tap('Escape');
-  await type('e');
-  await tap('Shift');
-  await tap('Tab');
-  await type('t');
-  assert.equal(await page.evaluate(() => window.input.terminal), '\x17Z\x1bdm\x1be\x1b[Zt');
+    await page.getByRole('button', {name:/Fill window with pane/}).click();
+    const capture = page.getByRole('button', {name:'Capture browser shortcuts (fullscreen)', exact:true});
+    await page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'true');
+    assert(await page.evaluate(() => document.fullscreenElement?.matches('[data-desktop]')));
+    await page.evaluate(() => { document.title = 'TTY keyboard capture fixture'; window.input.desktop.length = 0; });
+    const windowId = execFileSync('xdotool', ['search', '--sync', '--onlyvisible', '--name', 'TTY keyboard capture fixture'],
+      {encoding:'utf8', timeout:5000}).trim().split('\n').at(-1);
+    execFileSync('xdotool', ['windowfocus', '--sync', windowId, 'key', '--clearmodifiers', '--delay', '70', 'ctrl+a', 'ctrl+w'],
+      {timeout:5000});
+    await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyW'));
+    const letters = await page.evaluate(() => window.input.desktop
+      .filter(entry => /^Key[A-Z]$/.test(entry.code ?? '')).map(entry => [entry.code, entry.tap]));
+    assert.deepEqual(letters, [['KeyA',true], ['KeyW',true]]);
+    assert.equal(await capture.getAttribute('aria-pressed'), 'true');
+    const sequence = await page.evaluate(() => window.input.desktop.map(({code,down}) => [code,down]));
+    let ctrl = false;
+    for (const [code, down] of sequence) {
+      if (code === 'ControlLeft' || code === 'ControlRight') ctrl = down;
+      if (code === 'KeyA' || code === 'KeyW') assert(ctrl, code + ' reached the remote without Ctrl');
+    }
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'false');
+    if (cdp) {
+      await page.evaluate(() => {
+        navigator.keyboard.lock = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+      });
+      await page.getByRole('button', {name:/Show controls for pane/}).click();
+      await capture.click();
+      await page.getByText('Browser shortcut capture is unavailable. Use Desktop keyboard for shortcuts.').waitFor();
+      assert.equal(await capture.getAttribute('aria-pressed'), 'false');
+      assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS', engine.name(), 'physical Ctrl+A and Ctrl+W reached the remote while the tab stayed open');
+  } else {
+    const terminal = page.locator('.xterm-helper-textarea');
+    await terminal.focus();
+    await page.evaluate(() => window.showMobileToolbar());
+    const toolbar = page.locator('#soft-keys');
+    const tap = name => toolbar.getByRole('button', {name, exact:true}).tap();
+    const type = value => page.keyboard.insertText(value);
+    const focused = field => field.evaluate(element => document.activeElement === element);
 
-  await page.getByRole('button', {name:/Open desktop for terminal pane/}).tap();
-  await page.locator('.desktop-screen').waitFor();
-  await page.getByRole('button', {name:'Desktop keyboard', exact:true}).tap();
-  const typing = page.locator('.desktop-typing');
-  await tap('Ctrl');
-  assert(await focused(typing));
-  await type('w');
-  await tap('Ctrl');
-  await tap('Shift');
-  await tap('Alt');
-  await type('qrest');
-  await tap('Escape');
-  await type('e');
-  await tap('Alt');
-  await tap('Tab');
-  await type('t');
-  await page.waitForFunction(() => window.input.desktop.some(entry => entry.text === 't'));
-  const desktop = await page.evaluate(() => window.input.desktop.map(entry => entry.text ?? [entry.code, entry.down, entry.tap ?? false]));
-  assert.deepEqual(desktop, [
-    ['ControlLeft',true,false], ['KeyW',true,true], ['ControlLeft',false,false],
-    ['ControlLeft',true,false], ['ShiftLeft',true,false], ['AltLeft',true,false],
-    ['KeyQ',true,true], ['AltLeft',false,false], ['ShiftLeft',false,false], ['ControlLeft',false,false], 'rest',
-    ['Escape',true,true], 'e',
-    ['AltLeft',true,false], ['Tab',true,true], ['AltLeft',false,false], 't'
-  ]);
-  assert(await focused(typing));
-  assert.deepEqual(errors, []);
-  console.log('PASS', engine.name(), 'real mobile toolbar, terminal bytes, desktop chords and Escape/Tab with letters');
+    await tap('Ctrl');
+    assert(await focused(terminal));
+    await type('w');
+    await tap('Shift');
+    await type('z');
+    await tap('Alt');
+    await type('dm');
+    await tap('Escape');
+    await type('e');
+    await tap('Shift');
+    await tap('Tab');
+    await type('t');
+    assert.equal(await page.evaluate(() => window.input.terminal), '\x17Z\x1bdm\x1be\x1b[Zt');
+
+    await page.getByRole('button', {name:/Open desktop for terminal pane/}).tap();
+    await page.locator('.desktop-screen').waitFor();
+    await page.getByRole('button', {name:'Desktop keyboard', exact:true}).tap();
+    const typing = page.locator('.desktop-typing');
+    await tap('Ctrl');
+    assert(await focused(typing));
+    await type('w');
+    await tap('Ctrl');
+    await tap('Shift');
+    await tap('Alt');
+    await type('qrest');
+    await tap('Escape');
+    await type('e');
+    await tap('Alt');
+    await tap('Tab');
+    await type('t');
+    await page.waitForFunction(() => window.input.desktop.some(entry => entry.text === 't'));
+    const desktop = await page.evaluate(() => window.input.desktop.map(entry => entry.text ?? [entry.code, entry.down, entry.tap ?? false]));
+    assert.deepEqual(desktop, [
+      ['ControlLeft',true,false], ['KeyW',true,true], ['ControlLeft',false,false],
+      ['ControlLeft',true,false], ['ShiftLeft',true,false], ['AltLeft',true,false],
+      ['KeyQ',true,true], ['AltLeft',false,false], ['ShiftLeft',false,false], ['ControlLeft',false,false], 'rest',
+      ['Escape',true,true], 'e',
+      ['AltLeft',true,false], ['Tab',true,true], ['AltLeft',false,false], 't'
+    ]);
+    assert(await focused(typing));
+    assert.deepEqual(errors, []);
+    console.log('PASS', engine.name(), 'real mobile toolbar, terminal bytes, desktop chords and Escape/Tab with letters');
+  }
 } finally {
   await browser.close();
 }

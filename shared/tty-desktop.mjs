@@ -41,6 +41,8 @@ export function createTTYDesktop(TerminalSocket) {
       return Boolean(pane);
     },
     isTyping(session) { return panes.get(session)?.isTyping() ?? false; },
+    captureShortcuts(session) { return panes.get(session)?.captureShortcuts(); },
+    exitShortcuts(session) { return panes.get(session)?.exitShortcuts(); },
     sendKey(session, code, modifiers) { panes.get(session)?.sendKey(code, modifiers); },
     useModifiers(source) { hooks.modifiers = source; }
   };
@@ -315,6 +317,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const field = $('typing'), notice = $('notice'), status = $('status'), setup = $('setup');
   const clipboardStatus = $('clipboard-status');
   const capture = $('capture');
+  let shortcutsCaptured = false, capturePending = false;
   const frameWidth = 1920;
   const qualities = [34, 44, 55, 65, 76, 86];
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
@@ -456,7 +459,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     return work;
   }
 
-  function clipboardNotice(message) {
+  function inputNotice(message) {
     clipboardStatus.textContent = message;
     clipboardStatus.hidden = false;
     clearTimeout(clipboardTimer);
@@ -499,7 +502,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function close() {
     closed = true;
-    if (document.fullscreenElement === session.panel) void document.exitFullscreen?.().catch(() => {});
+    void exitShortcuts();
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     clearTimeout(view.retryTimer);
     cancelUpgrade();
@@ -1279,6 +1282,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }, {passive:false});
 
   function key(event) {
+    if (shortcutsCaptured) event.preventDefault();
     if (!view.control || !event.code || view.peer.guacamole) return;
     event.preventDefault();
     const peer = view.peer, code = event.code, down = event.type === 'keydown';
@@ -1299,6 +1303,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     target.addEventListener('keyup', clipboardKey, true);
     target.addEventListener('paste', clipboardPaste);
   }
+  viewport.addEventListener('keydown', handleShortcut, true);
   const guacKeyboard = new window.Guacamole.Keyboard(viewport);
   guacKeyboard.onkeydown = keysym => {
     if (!view.control || !view.peer.guacamole) return true;
@@ -1479,21 +1484,25 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       void queueInput(peer, () => chord(peer, code, modifiers, symbol));
     }
   }
-  field.addEventListener('keydown', event => {
+  function handleShortcut(event) {
+    const typing = event.currentTarget === field;
     if (!view.control || composing || event.isComposing || event.keyCode === 229) return;
     const code = Object.hasOwn(special, event.code) ? event.code : event.key;
     const controlKey = Object.hasOwn(special, code) && !modifierNames.has(code);
-    // A hardware modifier can suppress the textarea edit altogether.
-    // Ordinary printable input still comes from the textarea, once.
+    // Browser modifiers can suppress editable text. Use the event's modifier
+    // state even when the modifier went down before the desktop gained focus.
     const modified = (event.ctrlKey || event.altKey || event.metaKey) && !event.getModifierState?.('AltGraph');
+    if (!typing && !modified) return;
     const typed = modified && (typedKey(event.key) || (/^(Key[A-Z]|Digit[0-9])$/.test(event.code) && {code:event.code}));
     if (!controlKey && !typed) return;
     event.preventDefault();
+    event.stopImmediatePropagation?.();
     const selected = hooks.modifiers?.take() ?? {};
     const modifiers = {Ctrl:event.ctrlKey || selected.Ctrl, Shift:event.shiftKey || selected.Shift || typed?.shift,
       Alt:event.altKey || selected.Alt, Meta:event.metaKey};
     sendKey(controlKey ? code : typed.code, modifiers, typed && event.key?.length === 1 ? event.key.codePointAt(0) : undefined);
-  });
+  }
+  field.addEventListener('keydown', handleShortcut, true);
 
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -1526,7 +1535,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       if (previous) await previous;
       if (current()) return {text:readDesktopCopy(peer, code, modifiers, current)};
     }).then(result => result?.text)
-      .catch(error => { if (active()) clipboardNotice(error.message); });
+      .catch(error => { if (active()) inputNotice(error.message); });
     peer.pendingCopy = copied;
     void copied.then(() => { if (peer.pendingCopy === copied) peer.pendingCopy = null; });
     const data = copied.then(text => {
@@ -1542,7 +1551,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       write = Promise.resolve(false);
     }
     void copied.then(async text => {
-      if (text && !await write && active()) clipboardNotice('Browser blocked clipboard copy.');
+      if (text && !await write && active()) inputNotice('Browser blocked clipboard copy.');
     });
   }
 
@@ -1554,12 +1563,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       const value = (preferCopy && copied) || text;
       if (!current()) return;
       if (!value) {
-        clipboardNotice('Clipboard has no text.');
+        inputNotice('Clipboard has no text.');
         return;
       }
       await setClipboard(peer, value);
       if (current()) chord(peer, code, modifiers);
-    }).catch(error => { if (active()) clipboardNotice(error.message); });
+    }).catch(error => { if (active()) inputNotice(error.message); });
   }
 
   function clearPasteIntent(restoreFocus = false) {
@@ -1671,6 +1680,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
   function setControl(value) {
     view.wantsControl = value;
+    if (!value) void exitShortcuts();
     control.title = 'Desktop input: ' + (view.wantsControl ? 'Control' : 'View only');
     control.setAttribute('aria-label', control.title);
     control.setAttribute('aria-pressed', String(view.wantsControl));
@@ -1709,31 +1719,66 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     right.setAttribute('aria-pressed', String(rightClick));
   });
   keyboard.addEventListener('click', () => field.focus({preventScroll:true}));
-  // Browsers keep shortcuts such as Ctrl+W, Ctrl+N and Ctrl+Shift+N for themselves.
-  // The Keyboard Lock API hands them to the page, but only while it is fullscreen.
-  if (capture && navigator.keyboard?.lock && session.panel.requestFullscreen) {
-    capture.hidden = false;
-    capture.addEventListener('click', async () => {
-      if (document.fullscreenElement === session.panel) {
-        await document.exitFullscreen().catch(() => {});
+  function setShortcutCapture(active) {
+    shortcutsCaptured = active;
+    capture.setAttribute('aria-pressed', String(active));
+    capture.title = active ? 'Release keyboard capture (hold Esc)' : 'Capture browser shortcuts in fullscreen';
+  }
+
+  async function exitShortcuts() {
+    if (document.fullscreenElement !== session.panel) return;
+    if (shortcutsCaptured) navigator.keyboard?.unlock?.();
+    setShortcutCapture(false);
+    releaseInput();
+    await document.exitFullscreen().catch(() => {});
+  }
+
+  async function captureShortcuts() {
+    if (closed || capturePending || shortcutsCaptured || !view.wantsControl || capture?.hidden !== false) return;
+    capturePending = capture.disabled = true;
+    try {
+      let fullscreenLocksKeyboard = false;
+      await session.panel.requestFullscreen({
+        navigationUI:'hide',
+        get keyboardLock() {
+          fullscreenLocksKeyboard = true;
+          return 'browser';
+        }
+      });
+      if (closed || !view.wantsControl || document.fullscreenElement !== session.panel) {
+        await exitShortcuts();
         return;
       }
-      try {
-        await session.panel.requestFullscreen({navigationUI:'hide'});
+      // Firefox and Safari read the fullscreen option. Chromium currently
+      // requests its separate permission after entering fullscreen.
+      if (!fullscreenLocksKeyboard) {
+        if (!navigator.keyboard?.lock) throw new Error('Keyboard capture unsupported');
         await navigator.keyboard.lock();
-      } catch (error) {
-        status.textContent = 'Could not capture browser shortcuts: ' + (error?.message || error);
       }
-      focus();
+      if (closed || !view.wantsControl || document.fullscreenElement !== session.panel) {
+        await exitShortcuts();
+        return;
+      }
+      setShortcutCapture(true);
+    } catch (_) {
+      await exitShortcuts();
+      if (!closed) inputNotice('Browser shortcut capture is unavailable. Use Desktop keyboard for shortcuts.');
+    } finally {
+      capturePending = capture.disabled = false;
+      if (!closed) focus();
+    }
+  }
+
+  if (capture && document.fullscreenEnabled !== false && session.panel.requestFullscreen) {
+    capture.hidden = false;
+    capture.addEventListener('click', () => {
+      if (shortcutsCaptured) void exitShortcuts();
+      else void captureShortcuts();
     });
-    let wasCaptured = false;
     document.addEventListener('fullscreenchange', () => {
-      const captured = document.fullscreenElement === session.panel;
-      capture.setAttribute('aria-pressed', String(captured));
-      const left = wasCaptured && !captured;
-      wasCaptured = captured;
-      if (left) {
-        navigator.keyboard.unlock?.();
+      if (shortcutsCaptured && document.fullscreenElement !== session.panel) {
+        if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
+        setShortcutCapture(false);
         releaseInput();
       }
       layout();
@@ -1760,7 +1805,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   observer.observe(viewport);
   if (session.panel.dataset.active !== 'false') focus();
   fallback();
-  return {close, focus, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+  return {close, focus, captureShortcuts, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
     get route() {
       const peer = view.peer;
       return peer?.ready && peer.socket.readyState === WebSocket.OPEN ? peer.socket.route : undefined;

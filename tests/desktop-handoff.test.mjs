@@ -16,7 +16,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     getBoundingClientRect() { return {left:0, top:0, width:240, height:120}; }
     addEventListener(type, handler) { this.handlers.set(type, [...this.handlers.get(type) ?? [], handler]); }
     emit(type, event = {}) {
-      const detail = {preventDefault(){}, ...event};
+      const detail = {currentTarget:this, preventDefault(){}, ...event};
       for (const handler of this.handlers.get(type) ?? []) handler(detail);
     }
     setPointerCapture() {}
@@ -144,6 +144,15 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.deepEqual(sentKeys(mark), [
       ['ShiftLeft', true, false], ['Tab', true, true], ['ShiftLeft', false, false],
       ['Escape', true, true], ['ControlLeft', true, false], ['KeyX', true, true], ['ControlLeft', false, false]
+    ]);
+
+    mark = relay.sent.length;
+    viewport.emit('keydown', {key:'a', code:'KeyA', ctrlKey:true});
+    viewport.emit('keydown', {key:'w', code:'KeyW', ctrlKey:true});
+    await tick();
+    assert.deepEqual(sentKeys(mark), [
+      ['ControlLeft', true, false], ['KeyA', true, true], ['ControlLeft', false, false],
+      ['ControlLeft', true, false], ['KeyW', true, true], ['ControlLeft', false, false]
     ]);
 
     const touch = (type, clientX, clientY, timeStamp) =>
