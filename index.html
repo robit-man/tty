@@ -220,7 +220,7 @@ button:not(:disabled):active { transform: scale(.96); }
 }
 .sidebar-add:hover { background: var(--hover); border-color: var(--edge-strong); }
 .sidebar-add:focus-visible { outline-offset: -3px; }
-.tab-select, .tab-close {
+.tab-select, .tab-close, .tab-transfer {
   min-inline-size: 0;
   border: 0;
   background: transparent;
@@ -246,6 +246,25 @@ button:not(:disabled):active { transform: scale(.96); }
 .tab-address { flex: none; color: var(--muted); }
 .tab-select:hover, .tab-close:hover { background: var(--hover); }
 .tab-select:focus-visible, .tab-close:focus-visible { outline-offset: -3px; }
+.tab-transfer {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 25px;
+  padding: 0;
+  color: var(--muted);
+}
+.tab-transfer:hover, .tab-transfer:focus-visible { color: var(--text); background: var(--hover); }
+.tab-transfer:focus-visible { outline-offset: -3px; }
+.tab-transfer svg { inline-size: 15px; block-size: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.tab-transfer .transfer-track { opacity: .28; }
+.tab-transfer .transfer-arc { transform: rotate(-90deg); transform-origin: center; }
+.tab-transfer[data-indeterminate] .transfer-arc { animation: transfer-spin 1.4s linear infinite; }
+.tab-transfer[data-failed] { color: var(--error); }
+@keyframes transfer-spin { to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .tab-transfer[data-indeterminate] .transfer-arc { animation: none; }
+}
 .tab-row[data-selected="true"] .tab-select { color: var(--text); }
 .tab-close {
   inline-size: 27px;
@@ -967,14 +986,24 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 #share-stop { color: var(--error); }
 .files-panel { inline-size: min(100%, 640px); min-block-size: 0; gap: 5px; }
 .files-header, .files-controls { display: flex; align-items: center; gap: 10px; }
-#files-drop-controls { flex-wrap: wrap; }
-#files-drop-controls .modal-button { inline-size: auto; }
+.files-controls { flex-wrap: wrap; gap: 4px; }
+.files-controls .modal-button { inline-size: auto; }
 .files-header h1 { flex: 1; margin: 0; font-size: 1rem; }
 .files-panel button:not(.modal-button),
 .files-panel button:not(.modal-button):hover:not(:disabled) { padding: 0; border: 0; background: none; }
 .files-panel button:not(.modal-button):hover:not(:disabled) { text-decoration: underline; }
 #files-path, #files-status, #files-drop-summary { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: .8125rem; }
 #files-list { overflow: auto; max-block-size: 55dvh; overscroll-behavior: contain; }
+#files-create { gap: 4px; }
+#files-folder-name { flex: 1 1 12ch; inline-size: auto; min-inline-size: 0; }
+.transfer-contents { font-size: .8125rem; overflow-wrap: anywhere; }
+.transfer-contents summary { cursor: pointer; color: var(--muted); }
+.transfer-entries { overflow: auto; max-block-size: 24dvh; overscroll-behavior: contain; }
+.transfer-entry { display: flex; justify-content: space-between; gap: 4px; }
+.transfer-entry > span:last-child:not(:first-child) { flex: none; color: var(--muted); }
+.files-transfer-panel p { margin: 0; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.files-transfer-panel progress { inline-size: 100%; accent-color: var(--text); }
+#files-transfer-save { display: grid; place-items: center; color: inherit; text-decoration: none; }
 .file-row {
   display: flex;
   align-items: center;
@@ -1410,16 +1439,48 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
       <button id="files-drop-cancel" class="modal-button" type="button">Cancel</button>
     </div>
     <p id="files-drop-summary" hidden></p>
+    <details id="files-drop-contents" class="transfer-contents" hidden>
+      <summary id="files-drop-totals"></summary>
+      <div id="files-drop-entries" class="transfer-entries"></div>
+    </details>
     <div class="files-controls">
       <button id="files-up" class="modal-button" type="button" disabled>Up</button>
       <button id="files-upload" class="modal-button" type="button" disabled>Upload</button>
       <button id="files-refresh" class="modal-button" type="button" disabled>Refresh</button>
+      <button id="files-new-folder" class="modal-button" type="button" disabled>New folder</button>
       <input id="files-picker" type="file" multiple hidden>
     </div>
     <p id="files-path"></p>
+    <form id="files-create" class="files-controls" hidden>
+      <input id="files-folder-name" class="field" type="text" aria-label="Folder name" placeholder="Folder name" autocomplete="off" required>
+      <button id="files-create-submit" class="modal-button" type="submit">Create folder</button>
+      <button id="files-create-cancel" class="modal-button" type="button">Cancel</button>
+    </form>
     <div id="files-list" aria-label="Files and folders"></div>
     <p id="files-status" role="status"></p>
     <div id="files-menu" role="group" aria-label="File actions" hidden></div>
+  </section>
+</dialog>
+<dialog id="files-transfer" aria-labelledby="files-transfer-title">
+  <section class="modal-panel files-panel files-transfer-panel" tabindex="-1" autofocus>
+    <header class="files-header">
+      <h1 id="files-transfer-title"></h1>
+      <button id="files-transfer-hide" class="icon-button" type="button" aria-label="Close transfer progress"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-close" /></svg></button>
+    </header>
+    <p id="files-transfer-destination"></p>
+    <progress id="files-transfer-progress" aria-label="Transfer progress" max="100"></progress>
+    <p id="files-transfer-bytes"></p>
+    <p id="files-transfer-status" role="status"></p>
+    <details id="files-transfer-contents" class="transfer-contents">
+      <summary id="files-transfer-totals"></summary>
+      <div id="files-transfer-entries" class="transfer-entries"></div>
+    </details>
+    <div class="files-controls">
+      <button id="files-transfer-background" class="modal-button" type="button">Continue in background</button>
+      <button id="files-transfer-cancel" class="modal-button" type="button">Cancel transfer</button>
+      <a id="files-transfer-save" class="modal-button" hidden>Save file</a>
+      <button id="files-transfer-done" class="modal-button" type="button" hidden>Done</button>
+    </div>
   </section>
 </dialog>
 <dialog id="files-detail" aria-labelledby="files-detail-title">
@@ -26407,6 +26468,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (!session.quickPane && !session.restartProfile) continue;
       session.cancelQuick?.();
       if (filesView?.session === session) closeFiles();
+      discardTransfer(session);
       desktop.disconnect(session);
       detachSocket(session);
       stopResume(session);
@@ -27994,6 +28056,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function endSocket(session) {
     session.cancelQuick?.();
+    if (filesView?.session === session) closeFiles();
+    discardTransfer(session);
     stopSerial(session, 'The remote terminal disconnected.');
     if (serialPane === session) void hideDialog(serialDialog);
     clearTerminalClipboard(session);
@@ -28026,7 +28090,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function removeSession(session, next, previousLayout) {
-    if (filesView?.session === session) closeFiles();
     const index = sessions.indexOf(session);
     if (index < 0) return;
     endSocket(session);
@@ -28316,11 +28379,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   const filesDialog = $('files-dialog');
   const fileDetail = $('files-detail');
+  const transferDialog = $('files-transfer');
   const filesList = $('files-list');
   const filesMenu = $('files-menu');
   const filePicker = $('files-picker');
   const fileWindow = 2 * 1024 * 1024;
   let filesView = null;
+  let shownTransfer = null;
   let fileDetailRecord = null;
   let previewUrl = '';
   let fileDropPane = null;
@@ -28334,15 +28399,154 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const available = view?.location && view.socket?.readyState === WebSocket.OPEN && !view.op;
     $('files-up').disabled = !available || view.location.ref === view.location.parent;
     $('files-upload').disabled = $('files-refresh').disabled = !available;
-    $('files-drop-upload').disabled = !available || !view.dropped?.length ||
+    $('files-new-folder').disabled = $('files-create-submit').disabled = !available || !view.folders;
+    $('files-drop-upload').disabled = !available || !view.plan ||
       (!view.folders && view.dropped.some(item => item.isDirectory));
     filesList.setAttribute('aria-busy', String(Boolean(view?.op)));
   }
 
-  function updateDroppedFiles(view) {
-    const {dropped} = view;
-    const label = dropped.some(item => item.isDirectory) ? ' items' : ' files';
-    $('files-drop-summary').textContent = dropped.length === 1 ? dropped[0].name : dropped.length + label;
+  function fileCount(count, name) {
+    return count + ' ' + name + (count === 1 ? '' : 's');
+  }
+
+  function describeUpload(plan) {
+    return [fileCount(plan.files, 'file'), fileCount(plan.folders, 'folder'), formatBytes(plan.total)].join(' · ');
+  }
+
+  function renderTransferEntries(list, entries) {
+    const fragment = document.createDocumentFragment();
+    for (const {path, kind, size} of entries) {
+      const row = document.createElement('div');
+      row.className = 'transfer-entry';
+      row.style.marginInlineStart = Math.min(path.length - 1, 8) * 10 + 'px';
+      row.title = path.join('/');
+      const name = document.createElement('span');
+      name.textContent = path.at(-1) + (kind === 'folder' ? '/' : '');
+      row.append(name);
+      if (size != null) {
+        const bytes = document.createElement('span');
+        bytes.textContent = formatBytes(size);
+        row.append(bytes);
+      }
+      fragment.append(row);
+    }
+    list.replaceChildren(fragment);
+  }
+
+  function transferPercent(job) {
+    if (job.state === 'complete') return 100;
+    if (job.total == null) return null;
+    const ratio = job.total ? job.bytes / job.total : job.finished / (job.plan?.entries.length || 1);
+    return Math.min(99, Math.floor(ratio * 100));
+  }
+
+  function syncTransfer(job) {
+    const running = job.state === 'running';
+    const percent = transferPercent(job);
+    const direction = job.direction;
+    const label = direction + (running ? ' progress' : ' ' + job.state) + ' for session ' + job.session.id +
+      (running && percent != null ? ' · ' + percent + '%' : '');
+    job.button.title = label;
+    job.button.setAttribute('aria-label', label);
+    job.button.toggleAttribute('data-indeterminate', running && percent == null);
+    job.button.toggleAttribute('data-failed', job.state === 'failed' || job.state === 'cancelled');
+    job.arc.setAttribute('stroke-dasharray', (percent ?? 25) + ' 100');
+    if (shownTransfer !== job) return;
+    const progress = $('files-transfer-progress');
+    if (running && percent == null) progress.removeAttribute('value');
+    else progress.value = percent ?? 0;
+    $('files-transfer-bytes').textContent = job.total == null ? '' : formatBytes(job.bytes) + ' / ' + formatBytes(job.total);
+    const status = job.message || (job.current ? (direction === 'Upload' ? 'Uploading ' : 'Downloading ') + job.current : 'Starting…');
+    const notice = $('files-transfer-status');
+    if (notice.textContent !== status) notice.textContent = status;
+    $('files-transfer-background').hidden = $('files-transfer-cancel').hidden = !running;
+    $('files-transfer-done').hidden = running;
+    const save = $('files-transfer-save');
+    save.hidden = !job.downloadUrl;
+    if (job.downloadUrl) {
+      save.href = job.downloadUrl;
+      save.download = job.current;
+    } else {
+      save.removeAttribute('href');
+      save.removeAttribute('download');
+    }
+  }
+
+  function queueTransferProgress(job) {
+    if (job.frame) return;
+    job.frame = requestAnimationFrame(() => {
+      job.frame = 0;
+      syncTransfer(job);
+    });
+  }
+
+  function showTransfer(job) {
+    if (!job || transferDialog.dataset.closing) return;
+    shownTransfer = job;
+    $('files-transfer-title').textContent = job.direction;
+    $('files-transfer-destination').textContent = job.destination;
+    $('files-transfer-contents').hidden = !job.plan;
+    $('files-transfer-contents').open = Boolean(job.plan && job.plan.entries.length > 1);
+    $('files-transfer-totals').textContent = job.plan ? describeUpload(job.plan) : '';
+    renderTransferEntries($('files-transfer-entries'), job.plan?.entries || []);
+    syncTransfer(job);
+    showDialog(transferDialog);
+  }
+
+  function hideTransfer() {
+    const job = shownTransfer;
+    shownTransfer = null;
+    void hideDialog(transferDialog).then(() => (job?.button.isConnected ? job.button : job?.session.tab)?.focus({preventScroll:true}));
+  }
+
+  function finishTransfer(view, state, message) {
+    const job = view.transfer;
+    if (job?.state !== 'running') return;
+    Object.assign(job, {state, message});
+    if (state !== 'complete') view.op?.writer?.abort().catch(() => {});
+    view.op = null;
+    job.view = null;
+    view.socket.close();
+    syncTransfer(job);
+    if (shownTransfer !== job && job.session.row.isConnected) live(message);
+  }
+
+  function discardTransfer(session) {
+    const job = session.fileTransfer;
+    if (!job) return;
+    if (job.view) finishTransfer(job.view, 'cancelled', 'Transfer cancelled.');
+    cancelAnimationFrame(job.frame);
+    if (shownTransfer === job) hideTransfer();
+    if (job.downloadUrl) URL.revokeObjectURL(job.downloadUrl);
+    job.button.remove();
+    delete session.fileTransfer;
+  }
+
+  function startTransfer(view, fields) {
+    if (view !== filesView || view.op || view.socket?.readyState !== WebSocket.OPEN ||
+        view.session.fileTransfer?.state === 'running') return null;
+    const {session} = view;
+    discardTransfer(session);
+    const button = document.createElement('button');
+    button.className = 'tab-transfer';
+    button.type = 'button';
+    button.setAttribute('aria-haspopup', 'dialog');
+    const arrow = fields.direction === 'Upload' ? 'M5.5 8 8 5.5 10.5 8M8 5.5v5' : 'M5.5 8 8 10.5 10.5 8M8 5.5v5';
+    button.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true">' +
+      '<circle class="transfer-track" cx="8" cy="8" r="6"></circle>' +
+      '<circle class="transfer-arc" cx="8" cy="8" r="6" pathLength="100"></circle>' +
+      '<path stroke-linecap="round" stroke-linejoin="round" d="' + arrow + '"></path></svg>';
+    const job = {session, view, button, arc:button.querySelector('.transfer-arc'), state:'running', bytes:0, finished:0, ...fields};
+    button.addEventListener('click', () => showTransfer(job));
+    session.row.append(button);
+    view.transfer = session.fileTransfer = job;
+    closeFiles(true);
+    showTransfer(job);
+    return job;
+  }
+
+  function fileViewActive(view) {
+    return view === filesView || view.transfer?.state === 'running';
   }
 
   function closeFileDetail() {
@@ -28353,17 +28557,20 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('files-detail-body').replaceChildren();
   }
 
-  function closeFiles() {
+  function closeFiles(keepConnection = false) {
     const view = filesView;
     if (!view) return;
     filesView = null;
     clearTimeout(view.timer);
     filesMenu.hidden = true;
     closeFileDetail();
-    view.op?.writer?.abort().catch(() => {});
-    view.socket?.close();
-    if (view.downloadUrl) URL.revokeObjectURL(view.downloadUrl);
     filePicker.value = '';
+    if (keepConnection) {
+      for (const animation of filesDialog.getAnimations()) animation.cancel();
+      filesDialog.close();
+      return;
+    }
+    view.socket?.close();
     hideDialog(filesDialog).then(() => view.trigger.focus({preventScroll: true}));
   }
 
@@ -28372,43 +28579,53 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function fileOperation(view, command, fields = {}) {
-    if (view !== filesView || view.op || view.socket?.readyState !== WebSocket.OPEN) return false;
+    if (!fileViewActive(view) || view.op || view.socket?.readyState !== WebSocket.OPEN) return false;
     filesMenu.hidden = true;
     view.failed = false;
     view.op = {type: command.type, entries: [], ...fields};
-    updateFileControls(view);
-    fileStatus({list: 'Loading…', info: 'Loading details…', preview: 'Loading preview…',
-      upload: 'Uploading…', 'upload-tree': 'Uploading folder…', download: 'Downloading…'}[command.type]);
+    if (view === filesView) {
+      updateFileControls(view);
+      fileStatus({list: 'Loading…', info: 'Loading details…', preview: 'Loading preview…',
+        'upload-tree': 'Creating folder…'}[command.type]);
+    }
     sendFiles(view, command);
     return true;
   }
 
   function listFiles(view, ref, branch = false) {
+    if (!branch) $('files-create').hidden = true;
     fileOperation(view, {type: 'list', ref}, {ref, branch});
   }
 
-  function chooseFiles(view, folder) {
+  function chooseFiles(view, folder, path = view.location.path) {
     if (view !== filesView || view.op || !folder) return;
     closeFileDetail();
     filesMenu.hidden = true;
     view.uploadFolder = folder;
+    view.uploadPath = path;
     filePicker.click();
   }
 
+  function startUpload(view, {roots, ...plan}) {
+    view.uploadRoots = roots;
+    const job = startTransfer(view, {direction:'Upload', destination:view.uploadPath, plan, total:plan.total, root:0});
+    if (job) nextFileUpload(view);
+  }
+
   function nextFileUpload(view) {
-    if (view !== filesView) return;
-    const file = view.dropped ? view.dropped[0] : view.uploads.shift();
-    if (file?.isDirectory) {
-      fileOperation(view, {type: 'upload-tree', ref: view.uploadFolder, name: file.name}, {walk: droppedFolder(file)});
-    } else if (file) {
-      fileOperation(view, {type: 'upload', ref: view.uploadFolder, name: file.name, size: file.size},
-        {file, offset: 0});
-    } else if (view.dropped) {
-      closeFiles();
-      live('Upload complete.');
-    } else {
-      listFiles(view, view.location.ref);
+    const job = view.transfer;
+    const root = view.uploadRoots[job.root++];
+    if (!root) {
+      finishTransfer(view, 'complete', 'Upload complete.');
+      return;
     }
+    const {name, file, children} = root;
+    job.current = name;
+    syncTransfer(job);
+    const started = children
+      ? fileOperation(view, {type: 'upload-tree', ref: view.uploadFolder, name}, {children, next:0})
+      : fileOperation(view, {type: 'upload', ref: view.uploadFolder, name, size: file.size}, {file, offset:0});
+    if (!started) finishTransfer(view, 'failed', 'The file connection closed before the upload could start.');
   }
 
   async function* droppedFolder(directory, parent = []) {
@@ -28431,28 +28648,61 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
-  async function nextTreeEntry(view, op) {
-    const {done, value} = await op.walk.next();
-    if (view !== filesView || view.op !== op) return;
-    if (done) {
+  async function planUploads(view, items) {
+    const roots = [];
+    const entries = [];
+    let total = 0;
+    let files = 0;
+    let folders = 0;
+    const add = (path, kind, file) => {
+      if (file) {
+        files++;
+        total += file.size;
+      } else folders++;
+      entries.push({path, kind, size:file?.size});
+    };
+    for (const item of items) {
+      if (item.isDirectory) {
+        const children = [];
+        roots.push({name:item.name, children});
+        add([item.name], 'folder');
+        for await (const entry of droppedFolder(item)) {
+          if (view !== filesView) return;
+          children.push(entry);
+          add([item.name, ...entry.path], entry.kind, entry.file);
+        }
+      } else {
+        roots.push({name:item.name, file:item});
+        add([item.name], 'file', item);
+      }
+    }
+    return {roots, entries, files, folders, total};
+  }
+
+  function nextTreeEntry(view, op) {
+    const entry = op.children?.[op.next++];
+    if (!entry) {
       sendFiles(view, {type: 'tree-finish'});
       return;
     }
-    op.file = value.file;
+    op.file = entry.file;
     op.offset = 0;
-    fileStatus('Uploading ' + value.path.join('/'));
-    sendFiles(view, {type: 'tree-entry', kind: value.kind, path: value.path, size: value.file?.size});
+    const job = view.transfer;
+    job.current = [view.uploadRoots[job.root - 1].name, ...entry.path].join('/');
+    syncTransfer(job);
+    sendFiles(view, {type: 'tree-entry', kind: entry.kind, path: entry.path, size: entry.file?.size});
   }
 
   async function sendFileWindow(view, op) {
     const through = Math.min(op.file.size, op.offset + fileWindow);
-    while (op.offset < through && filesView === view && view.op === op && view.socket.readyState === WebSocket.OPEN) {
+    while (op.offset < through && fileViewActive(view) && view.op === op && view.socket.readyState === WebSocket.OPEN) {
       const data = await op.file.slice(op.offset, Math.min(through, op.offset + 64 * 1024)).arrayBuffer();
-      if (filesView !== view || view.op !== op) return;
+      if (!fileViewActive(view) || view.op !== op || view.socket.readyState !== WebSocket.OPEN) return;
       view.socket.send(new Uint8Array(data));
       op.offset += data.byteLength;
+      view.transfer.bytes += data.byteLength;
+      queueTransferProgress(view.transfer);
     }
-    if (filesView === view && view.op === op) fileStatus('Uploading ' + formatBytes(op.offset) + ' / ' + formatBytes(op.file.size));
   }
 
   async function saveRemoteFile(view, item) {
@@ -28468,9 +28718,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (error.name === 'AbortError') return;
       }
     }
-    if (!fileOperation(view, {type: 'download', ref: item.ref}, {record: item, writer})) {
-      await writer?.abort();
-    }
+    const job = startTransfer(view, {direction:'Download', destination:item.path || item.name, total:item.kind === 'file' ? item.size : null,
+      current:name, message:item.kind === 'folder' ? 'Preparing ZIP…' : ''});
+    if (job && fileOperation(view, {type: 'download', ref: item.ref}, {writer})) return;
+    await writer?.abort().catch(() => {});
+    if (job) finishTransfer(view, 'failed', 'The file connection closed before the download could start.');
   }
 
   function showFileDetail(view, item, content) {
@@ -28531,30 +28783,33 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
-  function saveReceivedFile(view, op) {
-    if (view.downloadUrl) URL.revokeObjectURL(view.downloadUrl);
-    view.downloadUrl = URL.createObjectURL(new Blob(op.chunks, {type: 'application/octet-stream'}));
+  function saveReceivedFile(job, op) {
+    job.downloadUrl = URL.createObjectURL(new Blob(op.chunks, {type: 'application/octet-stream'}));
     const link = document.createElement('a');
-    link.href = view.downloadUrl;
+    link.href = job.downloadUrl;
     link.download = op.name;
-    link.textContent = 'Save ' + op.name;
-    $('files-status').replaceChildren(link);
     link.click();
   }
 
   async function fileReply(view, data) {
-    if (view !== filesView) return;
+    if (!fileViewActive(view)) return;
     const op = view.op;
+    const job = view.transfer;
     if (data instanceof ArrayBuffer) {
       if (!op || !['download', 'preview'].includes(op.type) || op.size === undefined) return;
+      if (op.received + data.byteLength > op.size) throw new Error('Unexpected download size');
       if (op.writer) await op.writer.write(data);
       else op.chunks.push(data);
+      if (!fileViewActive(view) || view.op !== op) return;
       op.received += data.byteLength;
       if (op.received >= op.threshold) {
         sendFiles(view, {type: 'continue'});
         op.threshold += fileWindow;
       }
-      fileStatus(formatBytes(op.received) + ' / ' + formatBytes(op.size));
+      if (job) {
+        job.bytes = op.received;
+        queueTransferProgress(job);
+      } else fileStatus(formatBytes(op.received) + ' / ' + formatBytes(op.size));
       return;
     }
     const reply = JSON.parse(data);
@@ -28565,11 +28820,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     if (reply.type === 'error' || reply.type === 'file-error') {
+      if (job) {
+        finishTransfer(view, 'failed', reply.message || 'The transfer failed.');
+        return;
+      }
       clearTimeout(view.timer);
-      view.op?.writer?.abort().catch(() => {});
       view.op = null;
       view.failed = true;
-      view.uploads = [];
       updateFileControls(view);
       fileStatus(reply.message);
       return;
@@ -28578,15 +28835,39 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (reply.type === 'directory') op.location = reply;
     else if (reply.type === 'entry') op.entries.push({...reply.entry, parent: op.location.ref});
     else if (reply.type === 'info') op.info = reply;
-    else if (reply.type === 'preparing') fileStatus('Preparing ZIP…');
-    else if (reply.type === 'download') Object.assign(op, {name: reply.name, size: reply.size, truncated: reply.truncated,
-      received: 0, threshold: fileWindow, chunks: []});
+    else if (reply.type === 'preparing' && job) {
+      job.message = 'Preparing ZIP…';
+      syncTransfer(job);
+    } else if (reply.type === 'download') {
+      Object.assign(op, {name: reply.name, size: reply.size, truncated: reply.truncated,
+        received: 0, threshold: fileWindow, chunks: []});
+      if (job) {
+        Object.assign(job, {current:reply.name, total:reply.size, message:''});
+        syncTransfer(job);
+      }
+    }
     else if (reply.type === 'upload-ready' || reply.type === 'upload-continue') await sendFileWindow(view, op);
     else if ((reply.type === 'tree-ready' || reply.type === 'tree-entry-done') && op.type === 'upload-tree') {
-      await nextTreeEntry(view, op);
+      if (reply.type === 'tree-entry-done' && job) job.finished++;
+      nextTreeEntry(view, op);
     }
     else if (reply.type === 'done') {
+      if (job && op.type === 'download') {
+        if (op.size === undefined || op.received !== op.size) {
+          finishTransfer(view, 'failed', 'The file changed during transfer. Try again.');
+          return;
+        }
+        if (op.writer) await op.writer.close();
+        else saveReceivedFile(job, op);
+        finishTransfer(view, 'complete', op.writer ? 'Saved ' + op.name : 'Download complete.');
+        return;
+      }
       view.op = null;
+      if (job) {
+        job.finished++;
+        nextFileUpload(view);
+        return;
+      }
       updateFileControls(view);
       fileStatus('');
       if (op.type === 'list') {
@@ -28604,21 +28885,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (!view.folders && view.dropped?.some(item => item.isDirectory)) {
           fileStatus('Update the tray to v2.11.0 or later to upload folders.');
         }
-      } else if (op.type === 'upload' || op.type === 'upload-tree') {
-        if (view.dropped) {
-          view.dropped.shift();
-          if (view.dropped.length) updateDroppedFiles(view);
-        }
-        nextFileUpload(view);
+      } else if (op.type === 'upload-tree') {
+        listFiles(view, view.location.ref);
       } else if (op.type === 'info') showFileInfo(view, op.record, op.info);
-      else if (op.received !== op.size) {
-        await op.writer?.abort();
-        fileStatus('The file changed during transfer. Try again.');
-      } else if (op.type === 'preview') showFilePreview(view, op.record, op);
-      else if (op.writer) {
-        await op.writer.close();
-        fileStatus('Saved ' + op.name);
-      } else saveReceivedFile(view, op);
+      else if (op.received !== op.size) fileStatus('The file changed during transfer. Try again.');
+      else if (op.type === 'preview') showFilePreview(view, op.record, op);
     }
   }
 
@@ -28627,7 +28898,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const folder = item.kind === 'folder';
     const actions = [];
     if (folder || item.kind === 'link') actions.push(['Open', () => listFiles(view, item.ref)]);
-    if (folder) actions.push(['Upload', () => chooseFiles(view, item.ref)]);
+    if (folder) actions.push(['Upload', () => chooseFiles(view, item.ref, item.path || item.name)]);
     else actions.push(['Preview', () => fileOperation(view, {type: 'preview', ref: item.ref}, {record: item})]);
     actions.push(['Download', () => saveRemoteFile(view, item)],
       ['Info', () => fileOperation(view, {type: 'info', ref: item.ref}, {record: item})]);
@@ -28723,13 +28994,36 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function openFiles(session, trigger, dropped = null) {
     if (filesView || session.state !== 'online' || !session.resume) return;
-    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), uploads: [], dropped, op: null};
+    if (session.fileTransfer?.state === 'running') {
+      showTransfer(session.fileTransfer);
+      return;
+    }
+    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), dropped, op: null};
     filesView = view;
     $('files-title').textContent = dropped ? 'Upload dropped files' : 'Files';
     $('files-drop-controls').hidden = $('files-drop-summary').hidden = !dropped;
+    $('files-drop-contents').hidden = $('files-create').hidden = true;
+    $('files-folder-name').value = '';
     $('files-close').hidden = $('files-upload').hidden = $('files-refresh').hidden = Boolean(dropped);
     filesList.setAttribute('aria-label', dropped ? 'Directories' : 'Files and folders');
-    if (dropped) updateDroppedFiles(view);
+    if (dropped) {
+      const hasFolder = dropped.some(item => item.isDirectory);
+      $('files-drop-summary').textContent = dropped.length === 1 ? dropped[0].name : fileCount(dropped.length, hasFolder ? 'item' : 'file');
+      $('files-drop-entries').replaceChildren();
+      $('files-drop-totals').textContent = 'Reading contents…';
+      $('files-drop-contents').open = hasFolder;
+      $('files-drop-contents').hidden = false;
+      planUploads(view, dropped).then(plan => {
+        if (view !== filesView) return;
+        view.plan = plan;
+        $('files-drop-totals').textContent = describeUpload(plan);
+        renderTransferEntries($('files-drop-entries'), plan.entries);
+        updateFileControls(view);
+      }).catch(() => {
+        if (view !== filesView) return;
+        $('files-drop-totals').textContent = 'Could not read the dropped contents. Try dropping them again.';
+      });
+    }
     $('files-path').textContent = '';
     filesList.replaceChildren();
     updateFileControls(view);
@@ -28750,15 +29044,22 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     socket.onopen = () => sendFiles(view, {type: 'files', v: 1, session: id, resume: secret,
       qtty: session.qtty, cwd: session.cwd});
     socket.onmessage = ({data}) => fileReply(view, data).catch(() => {
-      if (view !== filesView) return;
+      if (!fileViewActive(view)) return;
+      if (view.transfer) {
+        finishTransfer(view, 'failed', 'The file transfer was interrupted.');
+        return;
+      }
       view.failed = true;
       fileStatus('The file action was interrupted.');
       socket.close();
     });
     socket.onclose = ({secureError}) => {
-      if (filesView !== view) return;
+      if (!fileViewActive(view)) return;
+      if (view.transfer) {
+        finishTransfer(view, 'failed', secureError || 'The file connection closed before the transfer finished.');
+        return;
+      }
       clearTimeout(view.timer);
-      view.op?.writer?.abort().catch(() => {});
       view.op = null;
       updateFileControls(view);
       if (!view.failed) fileStatus(secureError || 'The file connection closed. Open Files again to reconnect.');
@@ -28790,7 +29091,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const panel = event.target instanceof Element && event.target.closest('.terminal-panel');
     if (!panel || filesView || document.querySelector('dialog[open]')) return null;
     return sessions.find(session => session.panel === panel && visiblePanes.has(session) &&
-      !session.guest && session.state === 'online' && session.resume && session.fileAccess) || null;
+      !session.guest && session.state === 'online' && session.resume && session.fileAccess &&
+      session.fileTransfer?.state !== 'running') || null;
   }
 
   function wirePaneFileDrops() {
@@ -28823,31 +29125,66 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function wireFileExplorer() {
     dismissOnOutside(filesDialog, closeFiles);
     dismissOnOutside(fileDetail, closeFileDetail);
-    $('files-close').addEventListener('click', closeFiles);
-    $('files-drop-cancel').addEventListener('click', closeFiles);
+    dismissOnOutside(transferDialog, hideTransfer);
+    $('files-transfer-hide').addEventListener('click', hideTransfer);
+    $('files-transfer-background').addEventListener('click', hideTransfer);
+    $('files-transfer-cancel').addEventListener('click', () => {
+      if (shownTransfer?.view) finishTransfer(shownTransfer.view, 'cancelled', 'Transfer cancelled.');
+    });
+    $('files-transfer-done').addEventListener('click', () => {
+      if (shownTransfer) discardTransfer(shownTransfer.session);
+    });
+    $('files-close').addEventListener('click', () => closeFiles());
+    $('files-drop-cancel').addEventListener('click', () => closeFiles());
     $('files-drop-upload').addEventListener('click', () => {
       const view = filesView;
       if (!view?.dropped?.length || !view.location || view.op || $('files-drop-upload').disabled) return;
       view.uploadFolder = view.location.ref;
-      nextFileUpload(view);
+      view.uploadPath = view.location.path;
+      startUpload(view, view.plan);
     });
     $('files-detail-close').addEventListener('click', closeFileDetail);
     $('files-up').addEventListener('click', () => listFiles(filesView, filesView.location.parent));
     $('files-refresh').addEventListener('click', () => listFiles(filesView, filesView.location.ref));
     $('files-upload').addEventListener('click', () => chooseFiles(filesView, filesView.location.ref));
+    $('files-new-folder').addEventListener('click', () => {
+      $('files-folder-name').value = '';
+      $('files-create').hidden = false;
+      $('files-folder-name').focus();
+    });
+    $('files-create-cancel').addEventListener('click', () => {
+      $('files-create').hidden = true;
+      $('files-new-folder').focus({preventScroll:true});
+    });
+    $('files-create').addEventListener('submit', event => {
+      event.preventDefault();
+      const view = filesView;
+      if (!view?.location || !view.folders || view.op) return;
+      const input = $('files-folder-name');
+      const name = input.value;
+      if (!name.trim() || name === '.' || name === '..' || name.includes('/') || name.includes('\0')) {
+        fileStatus('Enter a single folder name.');
+        input.focus();
+        return;
+      }
+      fileOperation(view, {type:'upload-tree', ref:view.location.ref, name});
+    });
     $('files-detail-download').addEventListener('click', () => {
       if (fileDetailRecord) saveRemoteFile(fileDetailRecord.view, fileDetailRecord.item);
     });
     $('files-detail-upload').addEventListener('click', () => {
       if (!fileDetailRecord) return;
       const {view, item} = fileDetailRecord;
-      chooseFiles(view, item.kind === 'folder' ? item.ref : item.parent);
+      chooseFiles(view, item.kind === 'folder' ? item.ref : item.parent,
+        item.kind === 'folder' ? item.name : view.location.path);
     });
-    filePicker.addEventListener('change', () => {
-      if (!filesView || !filePicker.files.length) return;
-      filesView.uploads = [...filePicker.files];
+    filePicker.addEventListener('change', async () => {
+      const view = filesView;
+      if (!view || !filePicker.files.length) return;
+      const items = [...filePicker.files];
       filePicker.value = '';
-      nextFileUpload(filesView);
+      const plan = await planUploads(view, items);
+      if (view === filesView && plan) startUpload(view, plan);
     });
     filesDialog.addEventListener('pointerdown', event => {
       if (!filesMenu.contains(event.target)) filesMenu.hidden = true;

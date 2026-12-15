@@ -126,6 +126,8 @@ In file Info, **Upload to folder** sends new files to the file’s enclosing fol
 
 Drop files or folders onto a terminal or desktop pane to stage them. Open a folder to change the destination, or keep the pane’s starting directory. Select **Upload to selected directory** to send the staged items, or **Cancel** to discard them. Folder drops require tray v2.11.0 or later and keep the folder’s name, nested files, and empty subdirectories. The **Browse files** icon is available in both terminal and desktop panes.
 
+Use **New folder** in the explorer or the drop destination picker to create a directory at the current path. The staged contents show nested files, empty folders, and total size. While uploading or downloading, click outside the progress dialog or select **Continue in background**. Select the ring at the right edge of the session tab to reopen progress.
+
 ## Share with an agent over MCP
 
 Give an agent the URL for the standalone TTY page. The agent reads the `tty-mcp-manifest` JSON in that HTML and discovers the Streamable HTTP endpoint at `https://tty.pointblankllc.com/mcp`. The same HTML works on GitHub Pages and other HTTPS hosts. WebMCP-capable browsers register the tools when opening the share dialog, and agents that control the browser can call them through `window.TTYMCP`.

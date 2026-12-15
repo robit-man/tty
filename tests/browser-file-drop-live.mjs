@@ -18,8 +18,12 @@ try {
   }
   await page.addInitScript(() => {
     let terminalCount = 0;
+    const directories = [];
     window.uploads = [];
     window.folderUploads = [];
+    window.downloads = [];
+    Object.defineProperty(document, 'fullscreenEnabled', {value:false});
+    Object.defineProperty(window, 'showSaveFilePicker', {value:undefined});
     const ready = () => ({
       type:'ready', v:1, session:String(++terminalCount).repeat(32), resume:'A'.repeat(43), files:true, desktop:true
     });
@@ -37,6 +41,12 @@ try {
         this.queue = this.queue.then(() => this.onmessage?.({data:typeof value === 'object' && !(value instanceof ArrayBuffer)
           ? JSON.stringify(value) : value}));
       }
+      finishUpload(type) {
+        const claim = window.holdUpload;
+        window.holdUpload = false;
+        if (claim) window.releaseUpload = () => this.reply({type});
+        else this.reply({type});
+      }
       close() {
         this.readyState = WebSocket.CLOSED;
         queueMicrotask(() => this.onclose?.({}));
@@ -45,7 +55,7 @@ try {
         if (typeof data !== 'string') {
           const file = this.treeFile || window.uploads.at(-1);
           file.bytes.push(...data);
-          this.reply({type:this.treeFile ? 'tree-entry-done' : 'done'});
+          this.finishUpload(this.treeFile ? 'tree-entry-done' : 'done');
           this.treeFile = null;
           return;
         }
@@ -63,7 +73,10 @@ try {
           this.reply({type:'directory', path, ref:request.ref, parent:btoa(parent)});
           if (path === atob(this.ref)) {
             this.reply({type:'entry', entry:{kind:'folder', name:'target', ref:btoa(path + '/target')}});
-            this.reply({type:'entry', entry:{kind:'file', name:'existing.txt', ref:btoa(path + '/existing.txt')}});
+            this.reply({type:'entry', entry:{kind:'file', name:'existing.txt', ref:btoa(path + '/existing.txt'), size:7}});
+          }
+          for (const folder of directories.filter(folder => folder.ref === request.ref)) {
+            this.reply({type:'entry', entry:{kind:'folder', name:folder.name, ref:btoa(path + '/' + folder.name)}});
           }
           this.reply({type:'done'});
         }
@@ -73,7 +86,6 @@ try {
         }
         if (request.type === 'upload-tree') {
           this.tree = {ref:request.ref, name:request.name, entries:[]};
-          window.folderUploads.push(this.tree);
           this.reply({type:'tree-ready'});
         }
         if (request.type === 'tree-entry') {
@@ -85,7 +97,26 @@ try {
             this.reply({type:'upload-ready'});
           } else this.reply({type:'tree-entry-done'});
         }
-        if (request.type === 'tree-finish') this.reply({type:'done'});
+        if (request.type === 'tree-finish') {
+          directories.push(this.tree);
+          window.folderUploads.push(this.tree);
+          this.reply({type:'done'});
+        }
+        if (request.type === 'download') {
+          window.downloads.push(request.ref);
+          const folder = !atob(request.ref).endsWith('.txt');
+          const name = folder ? 'target.zip' : 'existing.txt';
+          if (folder) this.reply({type:'preparing'});
+          const contents = new TextEncoder().encode('payload');
+          window.beginDownload = () => {
+            this.reply({type:'download', name, size:contents.length});
+            this.reply(contents.slice(0, 3).buffer);
+          };
+          window.finishDownload = () => {
+            this.reply(contents.slice(3).buffer);
+            this.reply({type:'done'});
+          };
+        }
         if (request.type === 'desktop') this.reply({type:'desktop-ready', backend:'x11', control:true,
           sources:[{id:'desktop', title:'Full desktop'}]});
         if (request.type === 'desktop-select') this.reply({type:'desktop-selected', source:request.source});
@@ -149,13 +180,16 @@ try {
   await drag(screen, 'dragover');
   assert.equal(await drag(screen, 'drop'), true);
   const dialog = page.locator('#files-dialog');
+  const transfer = page.locator('#files-transfer');
+  const ring = id => page.locator('#tab-' + id + ' ~ .tab-transfer');
+  const done = transfer.getByRole('button', {name:'Done', exact:true});
   const upload = dialog.getByRole('button', {name:'Upload to selected directory'});
   const cancel = dialog.getByRole('button', {name:'Cancel'});
   const path = value => dialog.getByText(value, {exact:true}).waitFor();
   const uploads = () => page.evaluate(() => window.uploads);
   await dialog.waitFor();
   await path('/pane/2');
-  await dialog.getByText('drop.txt', {exact:true}).waitFor();
+  await dialog.locator('#files-drop-summary').getByText('drop.txt', {exact:true}).waitFor();
   assert(await upload.isEnabled());
   assert(await cancel.isVisible());
   assert.equal(await dialog.getByRole('button', {name:'Upload', exact:true}).count(), 0);
@@ -168,9 +202,27 @@ try {
   assert.equal(filePickers, 0);
 
   const payload = Array.from(new TextEncoder().encode('payload'));
+  await page.evaluate(() => { window.holdUpload = true; });
   await drag(screen, 'drop');
   await upload.click();
   await dialog.waitFor({state:'hidden'});
+  await page.waitForFunction(() => typeof window.releaseUpload === 'function');
+  await transfer.getByText('7 B / 7 B', {exact:true}).waitFor();
+  assert.equal(await transfer.getByRole('progressbar').getAttribute('value'), '99');
+  await page.mouse.click(4, 4);
+  await transfer.waitFor({state:'hidden'});
+  assert.match(await ring(2).getAttribute('aria-label'), /Upload progress for session 2/);
+  assert.equal(await ring(1).count(), 0);
+  assert(await ring(2).evaluate(button => button === button.parentElement.lastElementChild));
+  await ring(2).click();
+  await transfer.getByText('7 B / 7 B', {exact:true}).waitFor();
+  await transfer.getByRole('button', {name:'Continue in background'}).click();
+  await transfer.waitFor({state:'hidden'});
+  await page.evaluate(() => window.releaseUpload());
+  await page.getByRole('button', {name:'Upload complete for session 2'}).click();
+  await transfer.getByText('Upload complete.', {exact:true}).waitFor();
+  await done.click();
+  await transfer.waitFor({state:'hidden'});
   assert.deepEqual(await uploads(), [{session:'2'.repeat(32), ref:btoa('/pane/2'), name:'drop.txt', bytes:payload}]);
   assert.equal(filePickers, 0);
 
@@ -183,10 +235,16 @@ try {
   await path('/pane/1');
   await dialog.getByRole('button', {name:'target', exact:true}).click();
   await path('/pane/1/target');
+  await dialog.getByRole('button', {name:'New folder', exact:true}).click();
+  await dialog.getByRole('textbox', {name:'Folder name'}).fill('destination');
+  await dialog.getByRole('button', {name:'Create folder', exact:true}).click();
+  await dialog.getByRole('button', {name:'destination', exact:true}).click();
+  await path('/pane/1/target/destination');
   await upload.click();
-  await dialog.waitFor({state:'hidden'});
+  await done.click();
+  await transfer.waitFor({state:'hidden'});
   assert.deepEqual((await uploads()).slice(1), ['one.txt', 'two.txt'].map(name => ({
-    session:'1'.repeat(32), ref:btoa('/pane/1/target'), name, bytes:payload
+    session:'1'.repeat(32), ref:btoa('/pane/1/target/destination'), name, bytes:payload
   })));
   assert.equal(filePickers, 0);
 
@@ -198,8 +256,35 @@ try {
   await picker.setFiles({name:'picked.txt', mimeType:'text/plain', buffer:Buffer.from('picker')});
   await page.waitForFunction(() => window.uploads.at(-1)?.bytes.length === 6);
   assert.equal(filePickers, 1);
-  await dialog.getByRole('button', {name:'Close file explorer'}).click();
-  await dialog.waitFor({state:'hidden'});
+  await done.click();
+  await transfer.waitFor({state:'hidden'});
+
+  const remote = desktopPane.getByRole('button', {name:/Browse files/});
+  await remote.click();
+  await dialog.getByRole('button', {name:'target', exact:true}).click({button:'right'});
+  await dialog.getByRole('button', {name:'Download', exact:true}).click();
+  await transfer.getByText('Preparing ZIP…', {exact:true}).waitFor();
+  assert.equal(await transfer.getByRole('progressbar').getAttribute('value'), null);
+  await page.evaluate(() => window.beginDownload());
+  await transfer.getByText('3 B / 7 B', {exact:true}).waitFor();
+  await page.mouse.click(4, 4);
+  await transfer.waitFor({state:'hidden'});
+  await ring(2).click();
+  await transfer.getByText('3 B / 7 B', {exact:true}).waitFor();
+  await transfer.getByRole('button', {name:'Continue in background'}).click();
+  await transfer.waitFor({state:'hidden'});
+  const [saved] = await Promise.all([
+    page.waitForEvent('download'), page.evaluate(() => window.finishDownload())
+  ]);
+  assert.equal(saved.suggestedFilename(), 'target.zip');
+  const received = [];
+  for await (const bytes of await saved.createReadStream()) received.push(...bytes);
+  assert.deepEqual(received, payload);
+  await page.getByRole('button', {name:'Download complete for session 2'}).click();
+  await transfer.getByRole('link', {name:'Save file'}).waitFor();
+  await done.click();
+  await transfer.waitFor({state:'hidden'});
+  assert.equal(await ring(2).count(), 0);
 
   const folder = await mkdtemp(tmpdir() + '/tty-drop-tree-');
   try {
@@ -212,10 +297,17 @@ try {
         data:{items:[], files:[folder], dragOperationsMask:1}});
     }
     await dialog.getByText(folder.split('/').pop(), {exact:true}).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.folderUploads), []);
+    await dialog.getByText('1 file · 3 folders · 7 B', {exact:true}).waitFor();
+    await dialog.getByText('source.txt', {exact:true}).waitFor();
+    await dialog.getByText('empty/', {exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.folderUploads), [
+      {ref:btoa('/pane/1/target'), name:'destination', entries:[]}
+    ]);
     await upload.click();
-    await dialog.waitFor({state:'hidden'});
-    assert.deepEqual(await page.evaluate(() => window.folderUploads.map(tree => ({
+    await transfer.getByText('source.txt', {exact:true}).waitFor();
+    await done.click();
+    await transfer.waitFor({state:'hidden'});
+    assert.deepEqual(await page.evaluate(() => window.folderUploads.slice(1).map(tree => ({
       ...tree, entries:tree.entries.sort((a, b) => a.path.localeCompare(b.path))
     }))), [{
       ref:btoa('/pane/1'), name:folder.split('/').pop(), entries:[
@@ -228,7 +320,7 @@ try {
     await rm(folder, {recursive:true, force:true});
   }
   assert.deepEqual(errors, []);
-  console.log('PASS Chromium staged files and a native folder drop, preserved nested paths, and exposed the desktop Files and mode icons.');
+  console.log('PASS Chromium created an upload destination, preserved nested and empty folders, and reopened background upload and download progress from the owning tab.');
 } finally {
   await browser.close();
 }
