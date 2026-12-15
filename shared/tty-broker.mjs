@@ -62,7 +62,7 @@ async function nats(url, topic, receive, disconnected, signal, connect) {
     void client.closed().then(disconnected, disconnected);
     await client.flush();
     signal.throwIfAborted();
-    return {publish:(subject, packet) => client.publish(subject, packet), close:cancel,
+    return {publish:(subject, packet) => client.publish(subject, packet), close:cancel, flush:() => client.flush(),
       maxPacket:client.info?.max_payload};
   } catch (error) {
     cancel();
@@ -162,6 +162,7 @@ async function openBroker(route, token, signal, profile, connectNATS) {
     // The broker counts the client tag and frame kind as part of the packet.
     wire.sendFrameLimit = Math.min(limit, (connection.maxPacket ?? Infinity) - tag.length - 1);
     if (wire.sendFrameLimit < 48) throw new Error('TTY broker cannot carry a Noise handshake.');
+    if (connection.flush) wire.flush = connection.flush;
     signal.throwIfAborted();
     if (state === 3) throw new Error('Broker disconnected.');
     state = 1;

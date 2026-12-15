@@ -312,6 +312,10 @@ export class RacingSocket {
     return this.winner?.sendPayloadLimit;
   }
 
+  get flush() {
+    return this.winner?.wire.flush;
+  }
+
   close(code) {
     if (this.closed) return;
     this.closed = true;

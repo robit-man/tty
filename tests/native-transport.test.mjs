@@ -22,12 +22,13 @@ test('raw capability derives the v22 lookup, admission and Pkarr name', async ()
 
 test('NATS upload records fit the negotiated packet limit including the client envelope', async () => {
   const packets = [];
+  let flushes = 0;
   const connect = async () => ({
     info:{max_payload:65536},
     publish:(_subject, packet) => packets.push(packet),
     subscribe() {},
     closed:() => new Promise(() => {}),
-    async flush() {},
+    async flush() { flushes++; },
     close() {}
   });
   const [open] = brokerCandidates([{type:'nats', url:'wss://nats.example/'}], fixture.token, connect, true);
@@ -36,7 +37,9 @@ test('NATS upload records fit the negotiated packet limit including the client e
     assert.equal(wire.frameLimit, 65535);
     assert.equal(wire.sendFrameLimit, 65503);
     wire.send(new ArrayBuffer(wire.sendFrameLimit));
+    await wire.flush();
     assert.equal(packets[0].byteLength, 65536);
+    assert.equal(flushes, 2);
     assert.throws(() => wire.send(new ArrayBuffer(wire.sendFrameLimit + 1)), /frame too large/);
   } finally {
     wire.close();
