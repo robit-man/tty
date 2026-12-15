@@ -62,7 +62,8 @@ async function nats(url, topic, receive, disconnected, signal, connect) {
     void client.closed().then(disconnected, disconnected);
     await client.flush();
     signal.throwIfAborted();
-    return {publish:(subject, packet) => client.publish(subject, packet), close:cancel};
+    return {publish:(subject, packet) => client.publish(subject, packet), close:cancel,
+      maxPacket:client.info?.max_payload};
   } catch (error) {
     cancel();
     throw error;
@@ -142,7 +143,7 @@ async function openBroker(route, token, signal, profile, connectNATS) {
   wire.send = data => {
     if (state !== 1) return;
     const bytes = new Uint8Array(data);
-    if (bytes.length > limit) throw new Error('TTY broker frame too large.');
+    if (bytes.length > wire.sendFrameLimit) throw new Error('TTY broker frame too large.');
     return publish(1, bytes);
   };
   wire.close = () => {
@@ -158,6 +159,9 @@ async function openBroker(route, token, signal, profile, connectNATS) {
     else if (route.type === 'mqtt') connection = await mqtt(route.url, incoming, receive, finish, signal);
     else if (['https', 'sse'].includes(route.type)) connection = await httpBroker(route, incoming, receive, finish, signal);
     else connection = await textBroker(route, incoming, receive, finish, signal);
+    // The broker counts the client tag and frame kind as part of the packet.
+    wire.sendFrameLimit = Math.min(limit, (connection.maxPacket ?? Infinity) - tag.length - 1);
+    if (wire.sendFrameLimit < 48) throw new Error('TTY broker cannot carry a Noise handshake.');
     signal.throwIfAborted();
     if (state === 3) throw new Error('Broker disconnected.');
     state = 1;

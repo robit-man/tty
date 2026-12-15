@@ -207,15 +207,15 @@ try {
   await upload.click();
   await dialog.waitFor({state:'hidden'});
   await page.waitForFunction(() => typeof window.releaseUpload === 'function');
-  await transfer.getByText('7 B / 7 B', {exact:true}).waitFor();
-  assert.equal(await transfer.getByRole('progressbar').getAttribute('value'), '99');
+  await transfer.getByText('Waiting for the host to confirm drop.txt…', {exact:true}).waitFor();
+  assert.equal(await transfer.getByRole('progressbar').getAttribute('value'), '0');
   await page.mouse.click(4, 4);
   await transfer.waitFor({state:'hidden'});
   assert.match(await ring(2).getAttribute('aria-label'), /Upload progress for session 2/);
   assert.equal(await ring(1).count(), 0);
   assert(await ring(2).evaluate(button => button === button.parentElement.lastElementChild));
   await ring(2).click();
-  await transfer.getByText('7 B / 7 B', {exact:true}).waitFor();
+  await transfer.getByText('0 B / 7 B', {exact:true}).waitFor();
   await transfer.getByRole('button', {name:'Continue in background'}).click();
   await transfer.waitFor({state:'hidden'});
   await page.evaluate(() => window.releaseUpload());

@@ -3,7 +3,7 @@ import {once} from 'node:events';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import DHT from 'bittorrent-dht';
-import {brokerRoutes, capabilityToken, rendezvous} from '../shared/tty-broker.mjs';
+import {brokerCandidates, brokerRoutes, capabilityToken, rendezvous} from '../shared/tty-broker.mjs';
 import {networkConfig} from '../shared/tty-network.mjs';
 import {directoryIdentity, verifyRoutes} from '../shared/tty-pkarr.mjs';
 import {nknAddress} from '../shared/tty-nkn.mjs';
@@ -18,6 +18,29 @@ test('raw capability derives the v22 lookup, admission and Pkarr name', async ()
   assert.equal(await rendezvous(token), fixture.lookup);
   assert.equal(await rendezvous(token, 'admission'), fixture.admission);
   assert.equal((await directoryIdentity(token)).name, fixture.directory);
+});
+
+test('NATS upload records fit the negotiated packet limit including the client envelope', async () => {
+  const packets = [];
+  const connect = async () => ({
+    info:{max_payload:65536},
+    publish:(_subject, packet) => packets.push(packet),
+    subscribe() {},
+    closed:() => new Promise(() => {}),
+    async flush() {},
+    close() {}
+  });
+  const [open] = brokerCandidates([{type:'nats', url:'wss://nats.example/'}], fixture.token, connect, true);
+  const wire = await open(new AbortController().signal);
+  try {
+    assert.equal(wire.frameLimit, 65535);
+    assert.equal(wire.sendFrameLimit, 65503);
+    wire.send(new ArrayBuffer(wire.sendFrameLimit));
+    assert.equal(packets[0].byteLength, 65536);
+    assert.throws(() => wire.send(new ArrayBuffer(wire.sendFrameLimit + 1)), /frame too large/);
+  } finally {
+    wire.close();
+  }
 });
 
 test('provider and directory configuration require TLS and allow disabling Pointblank', () => {

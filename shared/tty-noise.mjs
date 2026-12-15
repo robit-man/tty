@@ -136,6 +136,10 @@ export class NoiseSocket {
     return this.incoming ? WebSocket.OPEN : WebSocket.CONNECTING;
   }
 
+  get sendPayloadLimit() {
+    return (this.wire.sendFrameLimit ?? this.wire.frameLimit ?? maxPayload + 17) - 17;
+  }
+
   send(message) {
     if (this.readyState !== WebSocket.OPEN) return;
     const text = typeof message === 'string';
@@ -146,7 +150,7 @@ export class NoiseSocket {
       return;
     }
     this.sending = this.sending.then(async () => {
-      const size = this.wire.frameLimit ? this.wire.frameLimit - 17 : maxPayload;
+      const size = this.sendPayloadLimit;
       if (text && bytes.length > size) throw new Error('Oversized Noise control message');
       for (let start = 0; start < Math.max(1, bytes.length); start += size) {
         if (this.wire.readyState !== WebSocket.OPEN) return;
@@ -157,6 +161,7 @@ export class NoiseSocket {
       }
     }).catch(() => this.fail('The encrypted terminal connection was interrupted.'))
       .finally(() => { this.pendingSend -= bytes.length; });
+    return this.sending;
   }
 
   close(code = 1000) {
@@ -300,7 +305,11 @@ export class RacingSocket {
   }
 
   send(data) {
-    this.winner?.send(data);
+    return this.winner?.send(data);
+  }
+
+  get sendPayloadLimit() {
+    return this.winner?.sendPayloadLimit;
   }
 
   close(code) {
