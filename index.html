@@ -985,11 +985,17 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 #share-approval .modal-button { padding-inline: 4px; }
 #share-stop { color: var(--error); }
 .files-panel { inline-size: min(100%, 640px); min-block-size: 0; gap: 5px; }
+#files-dialog[open] {
+  display: flex;
+  flex-flow: column;
+  justify-content: center;
+}
 .files-browser {
   inline-size: min(100%, 1040px);
   block-size: min(740px, 100%);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   gap: 0;
+  margin: auto;
   padding: 0;
   background: #171717;
 }
