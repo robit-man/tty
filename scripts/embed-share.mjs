@@ -36,6 +36,7 @@ for (const [name, install] of [
     ? new RacingSocket(host, secret, desktop, network, activeCarrier) : new NoiseSocket(host, secret, desktop);
 };`],
   ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
+  ['tty-file-browser', 'window.TTYFileBrowser = {fileBreadcrumbs, fileEntry, fileMatches, compareFiles};'],
   ['tty-desktop', 'window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);']
 ]) {
   const source = (await readFile(new URL('../shared/' + name + '.mjs', import.meta.url), 'utf8')).replace(/^export /gm, '');

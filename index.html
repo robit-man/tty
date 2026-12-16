@@ -985,6 +985,236 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 #share-approval .modal-button { padding-inline: 4px; }
 #share-stop { color: var(--error); }
 .files-panel { inline-size: min(100%, 640px); min-block-size: 0; gap: 5px; }
+.files-browser {
+  inline-size: min(100%, 1040px);
+  block-size: min(740px, 100%);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 0;
+  padding: 0;
+  background: #171717;
+}
+.files-navbar, .files-search, .files-toolbar, .files-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.files-navbar, .files-search { border-block-end: 1px solid var(--edge); }
+.files-navbar { grid-row: 1; }
+.files-search { grid-row: 2; }
+.files-content { grid-row: 3; }
+.files-footer { grid-row: 4; }
+.files-navbar .icon-button, #files-view-options > summary {
+  display: grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  padding: 0;
+  background: transparent;
+}
+.files-navbar :is(.icon-button:hover:not(:disabled), [aria-pressed="true"], #files-view-options[open] > summary) {
+  background: var(--hover);
+}
+.files-navbar button:disabled { opacity: .35; }
+.files-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 7px;
+  background: var(--surface);
+  padding-inline: 3px;
+}
+.files-breadcrumbs button, .files-places button, .files-columns button {
+  flex: none;
+  color: var(--muted);
+  font-size: .8125rem;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+.files-breadcrumbs button { max-inline-size: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-breadcrumbs button[aria-current], .files-places button[aria-current] { color: var(--text); background: var(--surface); }
+.files-breadcrumbs button:hover, .files-places button:hover, .files-columns button:hover { background: var(--hover); }
+.files-breadcrumbs span { color: var(--muted); padding-inline: 1px; }
+.files-browser .icon-button:focus-visible, .files-breadcrumbs button:focus-visible, .files-places button:focus-visible {
+  outline-offset: -2px;
+}
+#files-view-options { position: relative; }
+#files-view-options > summary { cursor: pointer; }
+#files-view-options > summary::-webkit-details-marker { display: none; }
+.files-options {
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + 10px) 0 auto auto;
+  display: grid;
+  gap: 8px;
+  inline-size: 245px;
+  padding: 12px;
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--radius);
+  background: #222;
+  box-shadow: 0 8px 28px #0009;
+  font-size: .8125rem;
+}
+.files-options label:not(.files-check), .files-search label:not(.files-check) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.files-options label:not(.files-check) { justify-content: space-between; }
+.files-options select, .files-search select, .files-search input:not([type="checkbox"]) {
+  min-inline-size: 0;
+  min-block-size: 32px;
+  inline-size: auto;
+  font: inherit;
+  color: inherit;
+  background: #232323;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 3px 7px;
+}
+.files-search { flex-wrap: wrap; font-size: .8125rem; }
+.files-search input#files-query { flex: 1 1 165px; font-size: 16px; }
+.files-check { display: flex; align-items: center; gap: 4px; }
+.files-check input { margin: 0; }
+#files-date-range { display: flex; gap: 6px; flex-wrap: wrap; }
+.files-content { display: grid; grid-template-columns: 158px minmax(0, 1fr); min-block-size: 0; }
+.files-places {
+  min-block-size: 0;
+  padding: 8px;
+  border-inline-end: 1px solid var(--edge);
+  overflow: auto;
+}
+.files-places button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  inline-size: 100%;
+  color: inherit;
+  text-align: start;
+}
+.files-places button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-places .control-icon { flex: none; }
+#files-recent { border-block-start: 1px solid var(--edge); margin-block-start: 8px; padding-block-start: 6px; }
+#files-navbar #files-places-toggle { display: none; }
+.files-body { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
+.files-toolbar { align-items: start; flex-wrap: wrap; }
+.files-toolbar .modal-button, #files-stop-search, #files-more { block-size: 32px; padding-inline: 9px; font-size: .8125rem; }
+.files-browser :is(#files-create, #files-drop-controls, #files-drop-contents, #files-drop-summary) { margin: 0 10px 5px; }
+#files-viewport { flex: 1 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+.files-columns, .file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(62px, .20fr) minmax(85px, .31fr) minmax(123px, .35fr);
+  gap: 8px;
+  align-items: center;
+  padding-inline: 8px;
+}
+.files-columns {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: #1d1d1d;
+  border-block: 1px solid var(--edge);
+}
+.files-columns button { justify-self: start; white-space: nowrap; }
+.files-columns [data-direction] { color: var(--text); }
+.files-columns [data-direction]::after { content: ' ↑'; }
+.files-columns [data-direction="descending"]::after { content: ' ↓'; }
+.file-row { min-block-size: 32px; border-radius: 5px; user-select: none; }
+.file-row:hover, .file-row[data-selected] { background: var(--surface); }
+.file-row[data-selected] { background: #293c51; }
+.file-label { display: flex; align-items: center; min-inline-size: 0; padding-inline-start: var(--file-indent, 0); }
+.file-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 32px;
+  color: inherit;
+  font-size: .875rem;
+  text-align: start;
+  border: 0;
+  border-radius: 5px;
+  padding: 3px 0;
+  background: transparent;
+}
+.file-name:focus-visible { outline-offset: -1px; }
+.file-title { min-inline-size: 0; }
+.file-title > span, .file-detail-cell { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-note, .file-detail-cell { color: var(--muted); font-size: .75rem; }
+.file-expand { inline-size: 18px; flex: none; padding: 0; border: 0; background: transparent; }
+.file-expand:disabled { visibility: hidden; }
+.file-type-icon {
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  color: #bdcbdc;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.file-type-icon[data-type="folder"] { color: #bbd7f7; fill: #4472a0; }
+.file-type-icon:is([data-type="image"], [data-type="spreadsheet"]) { color: #a5d9bd; }
+.file-type-icon:is([data-type="audio"], [data-type="video"], [data-type="presentation"]) { color: #c6a8ed; }
+.file-type-icon:is([data-type="pdf"], [data-type="archive"]) { color: #f1be92; }
+.file-type-icon[data-type="code"] { color: #abc7ed; }
+#files-list { padding: 3px 0; }
+#files-list[data-view="grid"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--file-tile-width, 116px)), 1fr));
+  align-content: start;
+  gap: 8px;
+  padding: 10px;
+}
+#files-list[data-view="grid"] .file-row { display: block; padding: 0; }
+#files-list[data-view="grid"] .file-label { display: block; padding: 0; }
+#files-list[data-view="grid"] :is(.file-detail-cell, .file-expand) { display: none; }
+#files-list[data-view="grid"] .file-name { flex-direction: column; inline-size: 100%; min-block-size: 100%; padding: 9px 5px; text-align: center; }
+#files-list[data-view="grid"] .file-title { max-inline-size: 100%; }
+#files-list[data-view="grid"] .file-type-icon { inline-size: var(--file-icon-size); block-size: var(--file-icon-size); }
+#files-list[data-view="grid"] .file-title > span:first-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.files-empty { margin: 14px; grid-column: 1 / -1; color: var(--muted); font-size: .875rem; }
+#files-more { display: block; inline-size: auto; margin: 8px auto; }
+.files-footer {
+  min-block-size: 35px;
+  flex-wrap: wrap;
+  border-block-start: 1px solid var(--edge);
+  color: var(--muted);
+  font-size: .75rem;
+}
+#files-path { flex: 1 1 130px; }
+#files-status, #files-search-status { margin: 0; overflow-wrap: anywhere; }
+#files-status:empty, #files-search-status:empty, #files-count:empty { display: none; }
+@media (max-width: 690px) {
+  .files-content { grid-template-columns: minmax(0, 1fr); }
+  .files-places, .files-columns [data-sort="type"], .file-type-cell { display: none; }
+  #files-navbar #files-places-toggle { display: grid; }
+  .files-content[data-places-open] { grid-template-rows: auto minmax(0, 1fr); }
+  .files-content[data-places-open] .files-places { display: block; max-block-size: 25dvh; border-block-end: 1px solid var(--edge); }
+  .files-columns, .file-row { grid-template-columns: minmax(0, 1fr) 62px minmax(94px, .35fr); }
+}
+@media (max-width: 430px) {
+  .files-navbar { gap: 2px; padding-inline: 5px; }
+  .files-navbar .icon-button, #files-view-options > summary { inline-size: 28px; }
+  .files-columns, .file-row { gap: 4px; padding-inline: 4px; }
+  .files-toolbar { padding-inline: 5px; }
+}
 .files-header, .files-controls { display: flex; align-items: center; gap: 10px; }
 .files-controls { flex-wrap: wrap; gap: 4px; }
 .files-controls .modal-button { inline-size: auto; }
@@ -993,7 +1223,6 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 .files-panel button:not(.modal-button):hover:not(:disabled) { padding: 0; border: 0; background: none; }
 .files-panel button:not(.modal-button):hover:not(:disabled) { text-decoration: underline; }
 #files-path, #files-status, #files-drop-summary { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: .8125rem; }
-#files-list { overflow: auto; max-block-size: 55dvh; overscroll-behavior: contain; }
 #files-create { gap: 4px; }
 #files-folder-name { flex: 1 1 12ch; inline-size: auto; min-inline-size: 0; }
 .transfer-contents { font-size: .8125rem; overflow-wrap: anywhere; }
@@ -1004,28 +1233,6 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 .files-transfer-panel p { margin: 0; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
 .files-transfer-panel progress { inline-size: 100%; accent-color: var(--text); }
 #files-transfer-save { display: grid; place-items: center; color: inherit; text-decoration: none; }
-.file-row {
-  display: flex;
-  align-items: center;
-  user-select: none;
-}
-.file-expand {
-  flex: none;
-  border: unset;
-  background: unset;
-  display: flex;
-  width: auto;
-}
-.file-name {
-  flex: 1;
-  min-inline-size: 0;
-  text-align: start;
-  overflow-wrap: anywhere;
-  background: unset;
-  border: unset;
-  display: flex;
-}
-.file-size { color: var(--muted); white-space: nowrap; font-size: .75rem; }
 #files-menu { inline-size: max-content; gap: 4px; }
 #files-detail-body { max-block-size: 56dvh; overflow: auto; overflow-wrap: anywhere; }
 #files-detail-body p { margin: 0 0 8px; }
@@ -1182,6 +1389,29 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   <symbol id="icon-serial" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M8 12V2m-2 2 2-2 2 2M8 10H5L3 8V6m5 2h3l2-2V5M12 3h2v2h-2z" /><circle cx="3" cy="5" r="1" /><circle cx="8" cy="13.5" r="1.5" /></symbol>
   <symbol id="icon-flash" viewBox="0 0 16 16"><path stroke-linejoin="round" d="m9 1-6 8h4l-1 6 7-9H9l1-5z" /></symbol>
   <symbol id="icon-pointer" viewBox="0 0 16 18"><path d="M2 1v14l3-3 3 5 3-2-3-5h5z" /></symbol>
+  <symbol id="icon-back" viewBox="0 0 16 16"><path d="M13 8H3m4-4L3 8l4 4"/></symbol>
+  <symbol id="icon-forward" viewBox="0 0 16 16"><path d="M3 8h10m-4-4 4 4-4 4"/></symbol>
+  <symbol id="icon-up" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></symbol>
+  <symbol id="icon-search" viewBox="0 0 16 16"><circle cx="6.75" cy="6.75" r="4"/><path d="m10 10 3.5 3.5"/></symbol>
+  <symbol id="icon-grid" viewBox="0 0 16 16"><path d="M2.5 2.5h4v4h-4zm7 0h4v4h-4zm-7 7h4v4h-4zm7 0h4v4h-4z"/></symbol>
+  <symbol id="icon-list" viewBox="0 0 16 16"><path d="M5.5 3.5h8m-8 4.5h8m-8 4.5h8M2 3.5h1M2 8h1m-1 4.5h1"/></symbol>
+  <symbol id="icon-settings" viewBox="0 0 16 16"><path d="M2.5 4h5m3 0h3M2.5 12h8m3 0h.1"/><circle cx="9" cy="4" r="1.5"/><circle cx="12" cy="12" r="1.5"/></symbol>
+  <symbol id="icon-places" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M6 3v10"/></symbol>
+  <symbol id="file-type-folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M2 9h20"/></symbol>
+  <symbol id="file-type-file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v14H5Zm9 0v5h5"/></symbol>
+  <symbol id="file-type-text" viewBox="0 0 24 24"><use href="#file-type-file"/><path d="M8 11h8m-8 3h8m-8 3h5"/></symbol>
+  <symbol id="file-type-document" viewBox="0 0 24 24"><use href="#file-type-file"/><path d="M8 10h4v4H8zm6 0h2m-2 3h2m-8 4h8"/></symbol>
+  <symbol id="file-type-pdf" viewBox="0 0 24 24"><use href="#file-type-file"/><path d="M8 16c2-1 4-6 4-7 0 3 2 6 5 6-3-1-7 0-9 1Z"/></symbol>
+  <symbol id="file-type-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 4 5"/></symbol>
+  <symbol id="file-type-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/></symbol>
+  <symbol id="file-type-audio" viewBox="0 0 24 24"><ellipse cx="8" cy="17" rx="3" ry="2"/><path d="M11 17V6l7-2v10"/><ellipse cx="15" cy="14" rx="3" ry="2"/></symbol>
+  <symbol id="file-type-archive" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M11 3v2h2v2h-2v2h2v2h-2v3m-1 0h4v4h-4z"/></symbol>
+  <symbol id="file-type-code" viewBox="0 0 24 24"><use href="#file-type-file"/><path d="m10 11-2 2 2 2m4-4 2 2-2 2"/></symbol>
+  <symbol id="file-type-spreadsheet" viewBox="0 0 24 24"><use href="#file-type-file"/><path d="M8 10h8v8H8zm0 4h8m-4-4v8"/></symbol>
+  <symbol id="file-type-presentation" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M12 16v5m-4 0h8m-8-9 3-3 2 2 3-3"/></symbol>
+  <symbol id="file-type-link" viewBox="0 0 24 24"><path d="M10 14l4-4m-5 2-3 3a3 3 0 0 0 4 4l3-3m2-4 3-3a3 3 0 0 0-4-4l-3 3"/></symbol>
+  <symbol id="file-type-binary" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+  <symbol id="file-type-special" viewBox="0 0 24 24"><use href="#file-type-file"/><path d="M12 10v6m-3-3h6"/></symbol>
 </svg>
 <div id="app">
   <div id="controls">
@@ -1425,36 +1655,89 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   </form>
 </dialog>
 <dialog id="files-dialog" aria-labelledby="files-title">
-  <section class="modal-panel files-panel" tabindex="-1" autofocus>
-    <header class="files-header">
-      <h1 id="files-title">Files</h1>
-      <button id="files-close" class="icon-button" type="button" aria-label="Close file explorer"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-close" /></svg></button>
+  <section class="modal-panel files-browser" tabindex="-1" autofocus>
+    <header id="files-navbar" class="files-navbar">
+      <h1 id="files-title" class="visually-hidden">Files</h1>
+      <button id="files-places-toggle" class="icon-button" type="button" aria-label="Places" title="Places" aria-expanded="false" aria-controls="files-places"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-places"/></svg></button>
+      <button id="files-back" class="icon-button" type="button" aria-label="Back" title="Back" disabled><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-back"/></svg></button>
+      <button id="files-forward" class="icon-button" type="button" aria-label="Forward" title="Forward" disabled><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-forward"/></svg></button>
+      <button id="files-up" class="icon-button" type="button" aria-label="Up" title="Up" disabled><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-up"/></svg></button>
+      <nav id="files-breadcrumbs" class="files-breadcrumbs" aria-label="Folder path"></nav>
+      <button id="files-search-toggle" class="icon-button" type="button" aria-label="Search files" title="Search files" aria-pressed="false" aria-controls="files-search-panel" disabled><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-search"/></svg></button>
+      <button id="files-view-toggle" class="icon-button" type="button" aria-label="Switch to grid view" title="Switch to grid view"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-grid"/></svg></button>
+      <details id="files-view-options">
+        <summary aria-label="View options" title="View options"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-settings"/></svg></summary>
+        <div class="files-options">
+          <label>Sort by <select id="files-sort"><option value="name">Name</option><option value="modified">Date modified</option><option value="size">Size</option><option value="type">Type</option></select></label>
+          <label>Order <select id="files-order"><option value="ascending">Ascending</option><option value="descending">Descending</option></select></label>
+          <label id="files-icon-size-row">Icon size <select id="files-icon-size"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label>
+          <label class="files-check"><input id="files-folders-first" type="checkbox"> Folders first</label>
+          <label class="files-check"><input id="files-show-hidden" type="checkbox"> Show hidden files</label>
+        </div>
+      </details>
+      <button id="files-close" class="icon-button" type="button" aria-label="Close file explorer" title="Close file explorer"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-close"/></svg></button>
     </header>
-    <div id="files-drop-controls" class="files-controls" hidden>
-      <button id="files-drop-upload" class="modal-button" type="button" disabled>Upload to selected directory</button>
-      <button id="files-drop-cancel" class="modal-button" type="button">Cancel</button>
+    <div id="files-search-panel" class="files-search" role="search" aria-label="Find files" hidden>
+      <input id="files-query" type="search" aria-label="Search by name" placeholder="Search by name" autocomplete="off" spellcheck="false">
+      <label>Type <select id="files-type-filter" aria-label="Type">
+        <option value="">All types</option><option value="folder">Folders</option><option value="image">Images</option><option value="video">Videos</option><option value="audio">Audio</option><option value="pdf">PDFs</option><option value="document">Documents</option><option value="spreadsheet">Spreadsheets</option><option value="presentation">Presentations</option><option value="archive">Archives</option><option value="code">Source code</option><option value="text">Text</option><option value="binary">Executables</option><option value="link">Links</option><option value="special">Devices and sockets</option><option value="file">Other files</option>
+      </select></label>
+      <label>Modified <select id="files-date-filter" aria-label="Modified">
+        <option value="">Any time</option><option value="1">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="range">Date range</option>
+      </select></label>
+      <div id="files-date-range" hidden>
+        <label>From <input id="files-date-from" type="date"></label>
+        <label>Through <input id="files-date-through" type="date"></label>
+      </div>
+      <label class="files-check"><input id="files-search-recursive" type="checkbox" checked> Include subfolders</label>
+      <button id="files-stop-search" class="modal-button" type="button" hidden>Stop</button>
     </div>
-    <p id="files-drop-summary" hidden></p>
-    <details id="files-drop-contents" class="transfer-contents" hidden>
-      <summary id="files-drop-totals"></summary>
-      <div id="files-drop-entries" class="transfer-entries"></div>
-    </details>
-    <div class="files-controls">
-      <button id="files-up" class="modal-button" type="button" disabled>Up</button>
-      <button id="files-upload" class="modal-button" type="button" disabled>Upload</button>
-      <button id="files-download" class="modal-button" type="button" title="Download this folder as ZIP" disabled>Download</button>
-      <button id="files-refresh" class="modal-button" type="button" disabled>Refresh</button>
-      <button id="files-new-folder" class="modal-button" type="button" disabled>New folder</button>
-      <input id="files-picker" type="file" multiple hidden>
+    <div id="files-content" class="files-content">
+      <nav id="files-places" class="files-places" aria-label="Places">
+        <button id="files-session-folder" type="button"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-folder"/></svg> <span>Session folder</span></button>
+        <button id="files-root" type="button"><svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-file"/></svg> <span>File system</span></button>
+        <div id="files-recent" hidden></div>
+      </nav>
+      <div class="files-body">
+        <div class="files-toolbar files-controls">
+          <button id="files-upload" class="modal-button" type="button" disabled>Upload</button>
+          <button id="files-download" class="modal-button" type="button" title="Download this folder as ZIP" disabled>Download</button>
+          <button id="files-new-folder" class="modal-button" type="button" disabled>New folder</button>
+          <button id="files-refresh" class="modal-button" type="button" disabled>Refresh</button>
+          <input id="files-picker" type="file" multiple hidden>
+        </div>
+        <div id="files-drop-controls" class="files-controls" hidden>
+          <button id="files-drop-upload" class="modal-button" type="button" disabled>Upload to selected directory</button>
+          <button id="files-drop-cancel" class="modal-button" type="button">Cancel</button>
+        </div>
+        <p id="files-drop-summary" hidden></p>
+        <details id="files-drop-contents" class="transfer-contents" hidden>
+          <summary id="files-drop-totals"></summary>
+          <div id="files-drop-entries" class="transfer-entries"></div>
+        </details>
+        <form id="files-create" class="files-controls" hidden>
+          <input id="files-folder-name" class="field" type="text" aria-label="Folder name" placeholder="Folder name" autocomplete="off" required>
+          <button id="files-create-submit" class="modal-button" type="submit">Create folder</button>
+          <button id="files-create-cancel" class="modal-button" type="button">Cancel</button>
+        </form>
+        <div id="files-viewport">
+          <div id="files-columns" class="files-columns" aria-label="Sort files">
+            <button data-sort="name" type="button">Name</button>
+            <button data-sort="size" type="button">Size</button>
+            <button data-sort="type" type="button">Type</button>
+            <button data-sort="modified" type="button">Date modified</button>
+          </div>
+          <div id="files-list" aria-label="Files and folders"></div>
+          <button id="files-more" class="modal-button" type="button" hidden>Show more</button>
+        </div>
+      </div>
     </div>
-    <p id="files-path"></p>
-    <form id="files-create" class="files-controls" hidden>
-      <input id="files-folder-name" class="field" type="text" aria-label="Folder name" placeholder="Folder name" autocomplete="off" required>
-      <button id="files-create-submit" class="modal-button" type="submit">Create folder</button>
-      <button id="files-create-cancel" class="modal-button" type="button">Cancel</button>
-    </form>
-    <div id="files-list" aria-label="Files and folders"></div>
-    <p id="files-status" role="status"></p>
+    <footer class="files-footer">
+      <span id="files-path"></span>
+      <span id="files-count"></span>
+      <span id="files-search-status" role="status"></span>
+      <p id="files-status" role="status"></p>
+    </footer>
   </section>
   <div id="files-menu" role="menu" aria-label="File actions" hidden></div>
 </dialog>
@@ -21800,6 +22083,98 @@ function createWorkspaceSSO() {
 window.TTYWorkspaceSSO = createWorkspaceSSO();
 })();
 </script>
+<script id="tty-file-browser-transport">
+(() => {
+const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:'base'});
+const pathDecoder = new TextDecoder();
+const typesByExtension = new Map();
+const categories = [
+  ['image', 'Image', 'avif bmp gif heic ico jpeg jpg png raw svg tif tiff webp xcf'],
+  ['video', 'Video', 'avi flv m2ts m4v mkv mov mp4 mpeg mpg ogv webm wmv'],
+  ['audio', 'Audio', 'aac aiff alac flac m4a mid mp3 oga ogg opus wav wma'],
+  ['pdf', 'PDF document', 'pdf'],
+  ['document', 'Document', 'doc docx epub mobi odt pages rtf'],
+  ['spreadsheet', 'Spreadsheet', 'csv numbers ods tsv xls xlsx'],
+  ['presentation', 'Presentation', 'key odp ppt pptx'],
+  ['archive', 'Archive', '7z bz2 deb gz rar rpm tar tgz txz xz zip zst'],
+  ['code', 'Source code', 'c cc cpp cs css go h hpp html java js jsx kt lua mjs php pl py qml rb rs sh sql ts tsx vue zsh'],
+  ['text', 'Text', 'conf env ini json log md rst text toml txt xml yaml yml'],
+  ['binary', 'Executable', 'appimage bin dll exe msi so']
+];
+for (const [icon, label, extensions] of categories) {
+  for (const ext of extensions.split(' ')) typesByExtension.set(ext, {icon, label, ext});
+}
+const nativeTypes = {
+  4096:['special', 'Named pipe'],
+  8192:['special', 'Character device'],
+  24576:['special', 'Block device'],
+  49152:['special', 'Socket']
+};
+
+function fileType(item) {
+  if (item.kind === 'folder') return {icon:'folder', label:'Folder'};
+  if (item.kind === 'link') return {icon:'link', label:'Symbolic link'};
+  const native = nativeTypes[item.mode & 0o170000];
+  if (native) return {icon:native[0], label:native[1]};
+  const name = item.name.toLowerCase();
+  const ext = name.lastIndexOf('.') > 0 ? name.split('.').at(-1) : '';
+  if (/^(dockerfile|makefile|cmakelists\.txt|\.gitignore|\.bashrc)$/.test(name)) return {icon:'code', label:'Source code'};
+  if (/^(readme|license|copying|changelog)$/.test(name)) return {icon:'text', label:'Text'};
+  if (typesByExtension.has(ext)) return typesByExtension.get(ext);
+  if (item.mode & 0o111) return {icon:'binary', label:'Executable'};
+  return {icon:'file', label:'File', ext};
+}
+
+function fileBreadcrumbs(location) {
+  const bytes = atob(location.ref.replaceAll('-', '+').replaceAll('_', '/'));
+  const encode = value => btoa(value).replaceAll('+', '-').replaceAll('/', '_');
+  const result = [{name:'/', path:'/', ref:encode('/')}];
+  for (let end = 1; end <= bytes.length; end++) {
+    if (end !== bytes.length && bytes[end] !== '/') continue;
+    const prefix = bytes.slice(0, end);
+    if (prefix === '/') continue;
+    const path = pathDecoder.decode(Uint8Array.from(prefix, byte => byte.charCodeAt(0)));
+    result.push({name:path.split('/').at(-1), path, ref:encode(prefix)});
+  }
+  return result;
+}
+
+function fileEntry(location, item) {
+  const parentPath = location.path;
+  const path = parentPath.replace(/\/$/, '') + '/' + item.name;
+  return {...item, parent:location.ref, parentPath, path, fileType:fileType(item)};
+}
+
+function fileMatches(item, filter) {
+  if (!filter.hidden && item.name.startsWith('.')) return false;
+  if (filter.type && item.fileType.icon !== filter.type) return false;
+  if (filter.after != null || filter.before != null) {
+    if (!Number.isFinite(item.modified)) return false;
+    if (filter.after != null && item.modified < filter.after) return false;
+    if (filter.before != null && item.modified >= filter.before) return false;
+  }
+  const name = item.name.toLocaleLowerCase();
+  return filter.words.every(word => name.includes(word));
+}
+
+function compareFiles(a, b, {sort, descending, foldersFirst}) {
+  if (foldersFirst && a.kind !== b.kind) {
+    const order = Number(b.kind === 'folder') - Number(a.kind === 'folder');
+    if (order) return order;
+  }
+  const get = item => {
+    if (sort === 'type') return item.fileType.label;
+    if (sort === 'size') return item.kind === 'folder' ? null : item.size;
+    return item[sort];
+  };
+  const left = get(a), right = get(b);
+  if ((left == null) !== (right == null)) return left == null ? 1 : -1;
+  const order = typeof left === 'number' ? left - right : collator.compare(left ?? '', right ?? '');
+  return order * (descending ? -1 : 1) || collator.compare(a.name, b.name) || collator.compare(a.path, b.path);
+}
+window.TTYFileBrowser = {fileBreadcrumbs, fileEntry, fileMatches, compareFiles};
+})();
+</script>
 <script id="tty-desktop-transport">
 (() => {
 function createTTYDesktop(TerminalSocket) {
@@ -28398,6 +28773,23 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const filesList = $('files-list');
   const filesMenu = $('files-menu');
   const filePicker = $('files-picker');
+  const filesViewport = $('files-viewport');
+  const filesSearchPanel = $('files-search-panel');
+  const filesOptions = $('files-view-options');
+  const {fileBreadcrumbs, fileEntry, fileMatches, compareFiles} = window.TTYFileBrowser;
+  const fileDate = new Intl.DateTimeFormat(undefined, {dateStyle:'medium'});
+  const fileIconSizes = {small:40, medium:64, large:88, 'extra-large':112};
+  const fileViewKey = 'tty-file-view';
+  let filePreferences = {layout:'list', size:'medium', sort:'name', descending:false, foldersFirst:true, hidden:false};
+  try {
+    const saved = JSON.parse(localStorage.getItem(fileViewKey));
+    if (saved) filePreferences = {
+      layout:saved.layout === 'grid' ? 'grid' : 'list',
+      size:Object.hasOwn(fileIconSizes, saved.size) ? saved.size : 'medium',
+      sort:['name', 'size', 'type', 'modified'].includes(saved.sort) ? saved.sort : 'name',
+      descending:saved.descending === true, foldersFirst:saved.foldersFirst !== false, hidden:saved.hidden === true
+    };
+  } catch (_) {}
   const fileWindow = 2 * 1024 * 1024;
   let filesView = null;
   let shownTransfer = null;
@@ -28414,6 +28806,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function updateFileControls(view) {
     const available = view?.location && view.socket?.readyState === WebSocket.OPEN && !view.op;
     $('files-up').disabled = !available || view.location.ref === view.location.parent;
+    $('files-back').disabled = !available || view.historyIndex <= 0;
+    $('files-forward').disabled = !available || view.historyIndex + 1 >= view.history.length;
+    $('files-session-folder').disabled = $('files-root').disabled = !available;
+    $('files-search-toggle').disabled = !available;
+    for (const button of $('files-breadcrumbs').querySelectorAll('button:not([aria-current])')) {
+      button.disabled = !available;
+    }
+    for (const button of $('files-recent').querySelectorAll('button')) button.disabled = !available;
     $('files-upload').disabled = $('files-download').disabled = $('files-refresh').disabled = !available;
     $('files-new-folder').disabled = $('files-create-submit').disabled = !available || !view.folders;
     $('files-drop-upload').disabled = !available || !view.plan ||
@@ -28579,6 +28979,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!view) return;
     filesView = null;
     clearTimeout(view.timer);
+    clearFileSearch(view);
+    filesOptions.open = false;
     hideFileMenu();
     closeFileDetail();
     filePicker.value = '';
@@ -28609,9 +29011,264 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return true;
   }
 
-  function listFiles(view, ref, branch = false) {
-    if (!branch) $('files-create').hidden = true;
-    fileOperation(view, {type: 'list', ref}, {ref, branch});
+  function listFiles(view, ref, branch = false, historyIndex) {
+    if (!view || !fileOperation(view, {type:'list', ref}, {ref, branch, historyIndex})) return;
+    if (!branch) {
+      $('files-create').hidden = true;
+      clearFileSearch(view);
+      if (view.location && ref !== view.location.ref) toggleFileSearch(false);
+      $('files-content').removeAttribute('data-places-open');
+      $('files-places-toggle').setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function createFileSocket(session) {
+    const {host, key, id, secret} = session.resume;
+    const socket = new window.TTYTerminalSocket(host, key, false, session.socket?.carrier);
+    socket.onopen = () => socket.send(JSON.stringify({type:'files', v:1, session:id, resume:secret,
+      qtty:session.qtty, cwd:session.cwd}));
+    return socket;
+  }
+
+  function updateFileAppearance() {
+    const {layout, size, sort, descending, hidden, foldersFirst} = filePreferences;
+    const grid = layout === 'grid';
+    const toggle = $('files-view-toggle');
+    const label = grid ? 'Switch to list view' : 'Switch to grid view';
+    toggle.replaceChildren(controlIcon(grid ? 'list' : 'grid'));
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    $('files-icon-size-row').hidden = !grid;
+    $('files-icon-size').value = size;
+    $('files-sort').value = sort;
+    $('files-order').value = descending ? 'descending' : 'ascending';
+    $('files-show-hidden').checked = hidden;
+    $('files-folders-first').checked = foldersFirst;
+    $('files-columns').hidden = grid;
+    for (const button of $('files-columns').children) {
+      if (button.dataset.sort === sort) button.dataset.direction = $('files-order').value;
+      else delete button.dataset.direction;
+    }
+    filesList.dataset.view = layout;
+    filesList.style.setProperty('--file-icon-size', fileIconSizes[size] + 'px');
+    filesList.style.setProperty('--file-tile-width', fileIconSizes[size] + 49 + 'px');
+  }
+
+  function applyFilePreferences(changes) {
+    Object.assign(filePreferences, changes);
+    try { localStorage.setItem(fileViewKey, JSON.stringify(filePreferences)); } catch (_) {}
+    updateFileAppearance();
+    const view = filesView;
+    if (!view?.location) return;
+    if ('hidden' in changes) refreshFileSearch(view);
+    else renderFiles(view);
+  }
+
+  function updateFileNavigation(view, op) {
+    const location = op.location;
+    if (op.historyIndex != null) view.historyIndex = op.historyIndex;
+    else if (view.history[view.historyIndex]?.ref !== location.ref) {
+      view.history.splice(view.historyIndex + 1, view.history.length, location);
+      view.historyIndex = view.history.length - 1;
+    }
+    view.location = location;
+    view.recent = [location, ...view.recent.filter(entry => entry.ref !== location.ref)].slice(0, 6);
+    view.selection = null;
+    view.renderLimit = 250;
+    $('files-path').textContent = location.path;
+    $('files-path').title = location.path;
+    const crumbs = document.createDocumentFragment();
+    for (const crumb of fileBreadcrumbs(location)) {
+      if (crumb.path !== '/') {
+        const divider = document.createElement('span');
+        divider.textContent = '›';
+        divider.setAttribute('aria-hidden', 'true');
+        crumbs.append(divider);
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = crumb.name;
+      button.title = crumb.path;
+      if (crumb.ref === location.ref) button.setAttribute('aria-current', 'location');
+      else button.addEventListener('click', () => listFiles(view, crumb.ref));
+      crumbs.append(button);
+    }
+    const path = $('files-breadcrumbs');
+    path.replaceChildren(crumbs);
+    path.scrollLeft = path.scrollWidth;
+    for (const [id, ref] of [['files-session-folder', view.start], ['files-root', btoa('/')]]) {
+      if (ref === location.ref) $(id).setAttribute('aria-current', 'location');
+      else $(id).removeAttribute('aria-current');
+    }
+    const recent = view.recent.filter(entry => entry.ref !== view.start && entry.ref !== btoa('/') && entry.ref !== location.ref);
+    $('files-recent').hidden = !recent.length;
+    $('files-recent').replaceChildren(...recent.map(entry => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.title = entry.path;
+      const name = document.createElement('span');
+      name.textContent = entry.path.split('/').at(-1);
+      button.append(controlIcon('folder'), name);
+      button.addEventListener('click', () => listFiles(view, entry.ref));
+      return button;
+    }));
+    filesViewport.scrollTop = 0;
+  }
+
+  function fileFilter() {
+    const filter = {hidden:filePreferences.hidden, words:[], type:'', after:null, before:null, active:false};
+    if (filesSearchPanel.hidden) return filter;
+    const date = $('files-date-filter').value;
+    filter.words = $('files-query').value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+    filter.type = $('files-type-filter').value;
+    if (date === 'range') {
+      const from = $('files-date-from').value;
+      const through = $('files-date-through').value;
+      if (from) filter.after = new Date(from + 'T00:00:00').getTime() / 1000;
+      if (through) {
+        const end = new Date(through + 'T00:00:00');
+        end.setDate(end.getDate() + 1);
+        filter.before = end.getTime() / 1000;
+      }
+    } else if (date) {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - Number(date) + 1);
+      filter.after = start.getTime() / 1000;
+    }
+    filter.active = Boolean(filter.words.length || filter.type || filter.after != null || filter.before != null);
+    return filter;
+  }
+
+  function clearFileSearch(view) {
+    clearTimeout(view.searchDelay);
+    const search = view.search;
+    view.search = null;
+    if (search) {
+      clearTimeout(search.deadline);
+      clearTimeout(search.renderTimer);
+      search.socket?.close();
+    }
+    $('files-stop-search').hidden = true;
+    $('files-search-status').textContent = '';
+  }
+
+  function toggleFileSearch(open) {
+    const view = filesView;
+    if (open && (!view?.location || view.dropped)) return;
+    filesSearchPanel.hidden = !open;
+    $('files-search-toggle').setAttribute('aria-pressed', String(open));
+    if (open) {
+      filesOptions.open = false;
+      $('files-query').focus();
+    } else if (view) {
+      clearFileSearch(view);
+      $('files-query').value = $('files-type-filter').value = $('files-date-filter').value = '';
+      $('files-date-from').value = $('files-date-through').value = '';
+      $('files-date-range').hidden = true;
+      renderFiles(view);
+    }
+  }
+
+  function refreshFileSearch(view) {
+    if (!view?.location) return;
+    clearFileSearch(view);
+    view.renderLimit = 250;
+    filesViewport.scrollTop = 0;
+    $('files-date-range').hidden = $('files-date-filter').value !== 'range';
+    const filter = fileFilter();
+    renderFiles(view);
+    if (filter.after != null && filter.before != null && filter.after >= filter.before) {
+      $('files-search-status').textContent = 'Choose an end date on or after the start date.';
+      return;
+    }
+    if (filter.active && $('files-search-recursive').checked) {
+      view.searchDelay = setTimeout(() => searchSubfolders(view, filter), 220);
+    }
+  }
+
+  function scheduleSearchResults(view, search) {
+    if (search.renderTimer) return;
+    search.renderTimer = setTimeout(() => {
+      search.renderTimer = 0;
+      if (view.search !== search) return;
+      if (filesMenu.hidden) renderFiles(view);
+      else scheduleSearchResults(view, search);
+    }, 130);
+  }
+
+  function searchSubfolders(view, filter) {
+    if (view !== filesView || view.socket?.readyState !== WebSocket.OPEN) return;
+    const search = {results:[], queued:[], seen:new Set([view.location.ref]), next:0, skipped:0, running:true};
+    const queue = item => {
+      if (item.kind !== 'folder' || (!filter.hidden && item.name.startsWith('.')) || search.seen.has(item.ref)) return;
+      search.seen.add(item.ref);
+      search.queued.push(item.ref);
+    };
+    for (const item of view.tree.get(view.location.ref) || []) queue(item);
+    if (!search.queued.length) return;
+    const finish = message => {
+      if (view.search !== search || !search.running) return;
+      search.running = false;
+      clearTimeout(search.deadline);
+      search.socket?.close();
+      $('files-search-status').textContent = message;
+      $('files-stop-search').hidden = true;
+      scheduleSearchResults(view, search);
+    };
+    search.stop = () => finish('Search stopped. Showing results found so far.');
+    view.search = search;
+    $('files-stop-search').hidden = false;
+    $('files-search-status').textContent = 'Searching subfolders…';
+    renderFiles(view);
+    const timedOut = () => finish('Search timed out. Showing results found so far.');
+    const watch = () => {
+      clearTimeout(search.deadline);
+      search.deadline = setTimeout(timedOut, 15000);
+    };
+    const next = () => {
+      const ref = search.queued[search.next++];
+      if (!ref) {
+        finish(search.skipped ? fileCount(search.skipped, 'folder') + ' could not be read.' : '');
+        return;
+      }
+      search.location = null;
+      watch();
+      search.socket.send(JSON.stringify({type:'list', ref}));
+    };
+    try {
+      search.socket = createFileSocket(view.session);
+    } catch (_) {
+      finish('Could not open a search connection.');
+      return;
+    }
+    watch();
+    search.socket.onclose = () => finish('Search connection closed. Showing results found so far.');
+    search.socket.onmessage = ({data}) => {
+      if (view.search !== search || !search.running) return;
+      try {
+        const reply = JSON.parse(data);
+        watch();
+        if (reply.type === 'directory') {
+          search.location = reply;
+          search.seen.add(reply.ref);
+        } else if (reply.type === 'entry') {
+          const item = fileEntry(search.location, reply.entry);
+          queue(item);
+          if (fileMatches(item, filter)) {
+            search.results.push(item);
+            scheduleSearchResults(view, search);
+          }
+        } else if (reply.type === 'files-ready' || reply.type === 'done' || reply.type === 'file-error') {
+          if (reply.type === 'file-error') search.skipped++;
+          next();
+        } else if (reply.type === 'error') {
+          finish('Could not search subfolders. Showing results found so far.');
+        }
+      } catch (_) {
+        finish('Search was interrupted. Showing results found so far.');
+      }
+    };
   }
 
   function chooseFiles(view, folder, path = view.location.path) {
@@ -28876,6 +29533,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (reply.type === 'files-ready') {
       clearTimeout(view.timer);
       view.folders = reply.folders === true;
+      view.start = reply.cwd;
       listFiles(view, reply.cwd);
       return;
     }
@@ -28893,11 +29551,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     if (!op) return;
     if (reply.type === 'directory') op.location = reply;
-    else if (reply.type === 'entry') {
-      const parentPath = op.location.path;
-      const path = parentPath.replace(/\/$/, '') + '/' + reply.entry.name;
-      op.entries.push({...reply.entry, parent:op.location.ref, parentPath, path});
-    }
+    else if (reply.type === 'entry') op.entries.push(fileEntry(op.location, reply.entry));
     else if (reply.type === 'info') op.info = reply;
     else if (reply.type === 'preparing' && job) {
       job.message = 'Preparing ZIP…';
@@ -28947,12 +29601,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           view.tree.set(op.ref, op.entries);
           view.expanded.add(op.ref);
         } else {
-          view.location = op.location;
+          updateFileNavigation(view, op);
           view.tree = new Map([[op.location.ref, op.entries]]);
           view.expanded.clear();
-          $('files-path').textContent = op.location.path;
         }
-        renderFiles(view);
+        if (op.branch) renderFiles(view);
+        else refreshFileSearch(view);
         updateFileControls(view);
         if (!view.folders && view.dropped?.some(item => item.isDirectory)) {
           fileStatus('Update the tray to v2.11.0 or later to upload folders.');
@@ -28981,6 +29635,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     ];
     if (folder || item.kind === 'link') actions.push(['Open', () => listFiles(view, item.ref)]);
     if (!folder) actions.push(['Preview', () => fileOperation(view, {type: 'preview', ref: item.ref}, {record: item})]);
+    if (item.parent !== view.location.ref && !$('files-search-panel').hidden) {
+      actions.push(['Open containing folder', () => listFiles(view, item.parent)]);
+    }
     actions.push(['Info', () => fileOperation(view, {type: 'info', ref: item.ref}, {record: item})]);
     filesMenu.replaceChildren(...actions.map(([text, action]) => {
       const button = document.createElement('button');
@@ -29003,79 +29660,198 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!mobile.matches || !point) filesMenu.firstElementChild.focus({preventScroll:true});
   }
 
-  function renderFiles(view) {
-    hideFileMenu();
-    function rows(ref, depth) {
-      return (view.tree.get(ref) || []).filter(item => !view.dropped || item.kind === 'folder').sort((a, b) =>
-        Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.name.localeCompare(b.name)).flatMap(item => {
-        const row = document.createElement('div');
-        const expand = document.createElement('button');
-        const name = document.createElement('button');
-        const size = document.createElement('span');
-        const folder = item.kind === 'folder';
-        const expanded = view.expanded.has(item.ref);
-        row.className = 'file-row';
-        row.style.marginInlineStart = depth * 14 + 'px';
-        expand.className = 'file-expand';
-        expand.type = 'button';
-        expand.textContent = folder ? expanded ? '▾' : '▸' : '';
-        expand.disabled = !folder;
-        expand.setAttribute('aria-label', (expanded ? 'Collapse ' : 'Expand ') + item.name);
-        if (folder) expand.setAttribute('aria-expanded', String(expanded));
-        expand.addEventListener('click', () => {
-          if (view.op) return;
-          if (expanded) view.expanded.delete(item.ref);
-          else if (view.tree.has(item.ref)) view.expanded.add(item.ref);
-          else return listFiles(view, item.ref, true);
-          renderFiles(view);
-        });
-        name.className = 'file-name';
-        name.type = 'button';
-        name.textContent = item.name;
-        size.className = 'file-size';
-        size.textContent = !folder && item.size != null ? formatBytes(item.size) : '';
-        row.append(expand, name, size);
-        const visible = expanded ? [row, ...rows(item.ref, depth + 1)] : [row];
-        if (view.dropped) {
-          name.addEventListener('click', () => listFiles(view, item.ref));
-          return visible;
-        }
-        let press = null;
-        let suppress = 0;
-        const cancel = () => { if (press) clearTimeout(press.timer); press = null; };
-        row.addEventListener('pointerdown', event => {
-          if (event.pointerType === 'mouse' || event.target === expand) return;
-          const {clientX: x, clientY: y} = event;
-          press = {x, y, timer: setTimeout(() => {
-            suppress = performance.now() + 900;
-            showFileMenu(view, item, name, {clientX:x, clientY:y});
-          }, 480)};
-        });
-        row.addEventListener('pointermove', event => {
-          if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
-        });
-        for (const event of ['pointerup', 'pointerleave', 'pointercancel']) row.addEventListener(event, cancel);
-        row.addEventListener('contextmenu', event => {
-          event.preventDefault();
-          cancel();
-          suppress = performance.now() + 900;
-          showFileMenu(view, item, name, event);
-        });
-        name.addEventListener('keydown', event => {
-          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-          event.preventDefault();
-          showFileMenu(view, item, name);
-        });
-        name.addEventListener('click', event => {
-          if (performance.now() < suppress || view.op) return;
-          if (folder) listFiles(view, item.ref);
-          else showFileMenu(view, item, name, event.detail ? event : undefined);
-        });
-        return visible;
+  function fileSelectionLabel(view) {
+    const item = view.selection;
+    if (!item) return fileCount(view.visibleCount || 0, 'item');
+    const size = item.kind !== 'folder' && item.size != null ? ' · ' + formatBytes(item.size) : '';
+    return item.name + size;
+  }
+
+  function selectFile(view, item, button) {
+    view.selection = item;
+    for (const selected of filesList.querySelectorAll('[data-selected]')) {
+      selected.removeAttribute('data-selected');
+      selected.querySelector('.file-name')?.setAttribute('aria-pressed', 'false');
+    }
+    for (const current of filesList.querySelectorAll('.file-name[tabindex="0"]')) current.tabIndex = -1;
+    button.tabIndex = 0;
+    button.setAttribute('aria-pressed', 'true');
+    button.closest('.file-row').setAttribute('data-selected', '');
+    $('files-count').textContent = fileSelectionLabel(view);
+  }
+
+  function openFileItem(view, item) {
+    if (view.op) return;
+    if (item.kind === 'folder') listFiles(view, item.ref);
+    else fileOperation(view, {type:'preview', ref:item.ref}, {record:item});
+  }
+
+  function wireFileRow(view, item, row, button, expand) {
+    let press = null;
+    let suppress = 0;
+    const cancel = () => {
+      if (press) clearTimeout(press.timer);
+      press = null;
+    };
+    const menu = point => {
+      selectFile(view, item, button);
+      showFileMenu(view, item, button, point);
+    };
+    row.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' || event.target === expand) return;
+      const {clientX:x, clientY:y} = event;
+      press = {x, y, timer:setTimeout(() => {
+        if (!row.isConnected || view.op) return;
+        suppress = performance.now() + 900;
+        menu({clientX:x, clientY:y});
+      }, 480)};
+    });
+    row.addEventListener('pointermove', event => {
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
+    });
+    for (const event of ['pointerup', 'pointerleave', 'pointercancel']) row.addEventListener(event, cancel);
+    row.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      cancel();
+      if (view !== filesView || view.op) return;
+      suppress = performance.now() + 900;
+      menu(event);
+    });
+    button.addEventListener('keydown', event => {
+      if (view.op) return;
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        event.preventDefault();
+        menu();
+        return;
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        openFileItem(view, item);
+      }
+    });
+    button.addEventListener('click', event => {
+      if (performance.now() < suppress || view.op) return;
+      selectFile(view, item, button);
+      if (event.pointerType === 'touch') openFileItem(view, item);
+    });
+    button.addEventListener('dblclick', () => {
+      if (performance.now() >= suppress) openFileItem(view, item);
+    });
+  }
+
+  function fileRow(view, item, depth, searching, index) {
+    const row = document.createElement('div');
+    const label = document.createElement('div');
+    const expand = document.createElement('button');
+    const name = document.createElement('button');
+    const folder = item.kind === 'folder';
+    const expanded = view.expanded.has(item.ref);
+    const selected = view.selection?.ref === item.ref;
+    row.className = 'file-row';
+    row.dataset.ref = item.ref;
+    row.toggleAttribute('data-selected', selected);
+    label.className = 'file-label';
+    label.style.setProperty('--file-indent', depth * 14 + 'px');
+    expand.className = 'file-expand';
+    expand.type = 'button';
+    expand.textContent = expanded ? '▾' : '▸';
+    expand.disabled = !folder || searching;
+    expand.setAttribute('aria-label', (expanded ? 'Collapse ' : 'Expand ') + item.name);
+    if (!expand.disabled) {
+      expand.setAttribute('aria-expanded', String(expanded));
+      expand.addEventListener('click', () => {
+        if (view.op) return;
+        if (expanded) view.expanded.delete(item.ref);
+        else if (view.tree.has(item.ref)) view.expanded.add(item.ref);
+        else return listFiles(view, item.ref, true);
+        renderFiles(view);
       });
     }
-    filesList.replaceChildren(...rows(view.location.ref, 0));
-    if (!filesList.childElementCount) filesList.textContent = view.dropped ? 'No subdirectories.' : 'This folder is empty.';
+    name.className = 'file-name';
+    name.type = 'button';
+    name.tabIndex = selected || (!view.selection && index === 0) ? 0 : -1;
+    name.setAttribute('aria-label', item.name);
+    name.setAttribute('aria-pressed', String(selected));
+    name.title = item.path;
+    const icon = controlIcon('file');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('class', 'file-type-icon');
+    icon.dataset.type = item.fileType.icon;
+    icon.firstElementChild.setAttribute('href', '#file-type-' + item.fileType.icon);
+    const title = document.createElement('span');
+    title.className = 'file-title';
+    const text = document.createElement('span');
+    text.textContent = item.name;
+    title.append(text);
+    if (searching || (filePreferences.layout === 'grid' && fileIconSizes[filePreferences.size] >= 88)) {
+      const note = document.createElement('span');
+      note.className = 'file-note';
+      note.textContent = searching ? item.parentPath : item.fileType.label;
+      title.append(note);
+    }
+    name.append(icon, title);
+    label.append(expand, name);
+    row.append(label);
+    const size = !folder && item.size != null ? formatBytes(item.size) : '—';
+    const type = item.fileType.ext ? item.fileType.ext.toUpperCase() + ' · ' + item.fileType.label : item.fileType.label;
+    const timestamp = Number.isFinite(item.modified) ? new Date(item.modified * 1000) : null;
+    const modified = timestamp ? fileDate.format(timestamp) : '—';
+    for (const [kind, value] of [['size', size], ['type', type], ['modified', modified]]) {
+      const cell = document.createElement('span');
+      cell.className = 'file-detail-cell file-' + kind + '-cell';
+      cell.textContent = value;
+      cell.title = kind === 'modified' && timestamp ? timestamp.toLocaleString() : value;
+      row.append(cell);
+    }
+    if (view.dropped) name.addEventListener('click', () => listFiles(view, item.ref));
+    else wireFileRow(view, item, row, name, expand);
+    return row;
+  }
+
+  function renderFiles(view) {
+    if (view !== filesView || !view.location) return;
+    const focused = document.activeElement;
+    const focusRef = filesList.contains(focused) ? focused.closest('.file-row')?.dataset.ref : null;
+    const focusExpander = focused?.classList.contains('file-expand');
+    hideFileMenu();
+    const filter = fileFilter();
+    const sorted = entries => entries.filter(item => (!view.dropped || item.kind === 'folder') && fileMatches(item, filter))
+      .sort((a, b) => compareFiles(a, b, filePreferences));
+    const records = [];
+    if (filter.active) {
+      const entries = [...(view.tree.get(view.location.ref) || []), ...(view.search?.results || [])];
+      for (const item of sorted(entries)) records.push({item, depth:0});
+    } else {
+      const stack = [{items:sorted(view.tree.get(view.location.ref) || []), depth:0, next:0}];
+      while (stack.length) {
+        const branch = stack.at(-1);
+        const item = branch.items[branch.next++];
+        if (!item) {
+          stack.pop();
+          continue;
+        }
+        records.push({item, depth:branch.depth});
+        if (filePreferences.layout === 'list' && view.expanded.has(item.ref)) {
+          stack.push({items:sorted(view.tree.get(item.ref) || []), depth:branch.depth + 1, next:0});
+        }
+      }
+    }
+    view.visibleCount = records.length;
+    const visible = records.slice(0, view.renderLimit);
+    if (!visible.some(({item}) => item.ref === view.selection?.ref)) view.selection = null;
+    const rows = visible.map(({item, depth}, index) => fileRow(view, item, depth, filter.active, index));
+    filesList.replaceChildren(...rows);
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'files-empty';
+      empty.textContent = filter.active ? (view.search?.running ? 'Looking for matches…' : 'No matching files.') :
+        view.dropped ? 'No subdirectories.' : 'This folder is empty.';
+      filesList.append(empty);
+    }
+    $('files-count').textContent = fileSelectionLabel(view);
+    $('files-more').hidden = visible.length >= records.length;
+    const restore = rows.find(row => row.dataset.ref === focusRef);
+    restore?.querySelector(focusExpander ? '.file-expand' : '.file-name')?.focus({preventScroll:true});
   }
 
   function openFiles(session, trigger, dropped = null) {
@@ -29084,13 +29860,16 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       showTransfer(session.fileTransfer);
       return;
     }
-    const view = {session, trigger, location: null, expanded: new Set(), tree: new Map(), dropped, op: null};
+    const view = {session, trigger, location:null, expanded:new Set(), tree:new Map(), dropped, op:null,
+      history:[], historyIndex:-1, recent:[], renderLimit:250};
     filesView = view;
+    toggleFileSearch(false);
+    updateFileAppearance();
     $('files-title').textContent = dropped ? 'Upload dropped files' : 'Files';
     $('files-drop-controls').hidden = $('files-drop-summary').hidden = !dropped;
     $('files-drop-contents').hidden = $('files-create').hidden = true;
     $('files-folder-name').value = '';
-    $('files-close').hidden = $('files-upload').hidden = $('files-refresh').hidden = Boolean(dropped);
+    $('files-upload').hidden = $('files-refresh').hidden = $('files-search-toggle').hidden = Boolean(dropped);
     $('files-download').hidden = Boolean(dropped);
     filesList.setAttribute('aria-label', dropped ? 'Directories' : 'Files and folders');
     if (dropped) {
@@ -29112,6 +29891,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       });
     }
     $('files-path').textContent = '';
+    $('files-path').title = '';
+    $('files-count').textContent = '';
+    $('files-breadcrumbs').replaceChildren();
+    $('files-recent').replaceChildren();
+    $('files-recent').hidden = $('files-more').hidden = true;
+    $('files-content').removeAttribute('data-places-open');
+    $('files-places-toggle').setAttribute('aria-expanded', 'false');
     filesList.replaceChildren();
     updateFileControls(view);
     showDialog(filesDialog);
@@ -29120,16 +29906,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     fileStatus('Opening files…');
-    const {host, key, id, secret} = session.resume;
-    const socket = view.socket = new window.TTYTerminalSocket(host, key, false, session.socket?.carrier);
+    const socket = view.socket = createFileSocket(session);
     view.timer = setTimeout(() => {
       if (filesView !== view) return;
       view.failed = true;
       fileStatus('File access timed out. Check that SSH and SFTP are available.');
       socket.close();
     }, 15000);
-    socket.onopen = () => sendFiles(view, {type: 'files', v: 1, session: id, resume: secret,
-      qtty: session.qtty, cwd: session.cwd});
     socket.onmessage = ({data}) => fileReply(view, data).catch(() => {
       if (!fileViewActive(view)) return;
       if (view.transfer) {
@@ -29149,6 +29932,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       clearTimeout(view.timer);
       view.op = null;
       hideFileMenu();
+      clearFileSearch(view);
       updateFileControls(view);
       if (!view.failed) fileStatus(secureError || 'The file connection closed. Open Files again to reconnect.');
     };
@@ -29224,6 +30008,59 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
     $('files-close').addEventListener('click', () => closeFiles());
     $('files-drop-cancel').addEventListener('click', () => closeFiles());
+    const visitHistory = step => {
+      const view = filesView;
+      if (!view) return;
+      const index = view.historyIndex + step;
+      if (view.history[index]) listFiles(view, view.history[index].ref, false, index);
+    };
+    $('files-back').addEventListener('click', () => visitHistory(-1));
+    $('files-forward').addEventListener('click', () => visitHistory(1));
+    $('files-session-folder').addEventListener('click', () => listFiles(filesView, filesView.start));
+    $('files-root').addEventListener('click', () => listFiles(filesView, btoa('/')));
+    $('files-places-toggle').addEventListener('click', event => {
+      const open = $('files-content').toggleAttribute('data-places-open');
+      event.currentTarget.setAttribute('aria-expanded', String(open));
+    });
+    $('files-search-toggle').addEventListener('click', () => toggleFileSearch(filesSearchPanel.hidden));
+    $('files-stop-search').addEventListener('click', () => filesView?.search?.stop());
+    filesSearchPanel.addEventListener('input', () => refreshFileSearch(filesView));
+    $('files-view-toggle').addEventListener('click', () =>
+      applyFilePreferences({layout:filePreferences.layout === 'grid' ? 'list' : 'grid'}));
+    filesOptions.addEventListener('change', () => {
+      const changes = {
+        sort:$('files-sort').value,
+        descending:$('files-order').value === 'descending',
+        size:$('files-icon-size').value,
+        foldersFirst:$('files-folders-first').checked
+      };
+      if (filePreferences.hidden !== $('files-show-hidden').checked) changes.hidden = $('files-show-hidden').checked;
+      applyFilePreferences(changes);
+    });
+    $('files-columns').addEventListener('click', event => {
+      const sort = event.target.closest('button')?.dataset.sort;
+      if (sort) applyFilePreferences({sort, descending:sort === filePreferences.sort ? !filePreferences.descending : sort === 'modified'});
+    });
+    $('files-more').addEventListener('click', () => {
+      if (!filesView) return;
+      const index = filesView.renderLimit;
+      filesView.renderLimit += 250;
+      renderFiles(filesView);
+      filesList.querySelectorAll('.file-name')[index]?.focus();
+    });
+    filesList.addEventListener('keydown', event => {
+      if (event.defaultPrevented || !event.target.matches('.file-name')) return;
+      const buttons = [...filesList.querySelectorAll('.file-name')];
+      const index = buttons.indexOf(event.target);
+      const columns = filePreferences.layout === 'grid' ? getComputedStyle(filesList).gridTemplateColumns.split(' ').length : 1;
+      const destination = {
+        ArrowUp:index - columns, ArrowDown:index + columns, Home:0, End:buttons.length - 1,
+        ...(columns > 1 ? {ArrowLeft:index - 1, ArrowRight:index + 1} : {})
+      }[event.key];
+      if (destination == null) return;
+      event.preventDefault();
+      buttons[Math.max(0, Math.min(buttons.length - 1, destination))]?.focus();
+    });
     $('files-drop-upload').addEventListener('click', () => {
       const view = filesView;
       if (!view?.dropped?.length || !view.location || view.op || $('files-drop-upload').disabled) return;
@@ -29282,15 +30119,31 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
     filesDialog.addEventListener('pointerdown', event => {
       if (!filesMenu.contains(event.target)) hideFileMenu();
+      if (!filesOptions.contains(event.target)) filesOptions.open = false;
     }, true);
     filesDialog.addEventListener('scroll', () => hideFileMenu(), true);
     filesDialog.addEventListener('keydown', event => {
-      if (filesMenu.hidden) return;
       if (event.key === 'Escape') {
+        if (!filesMenu.hidden) hideFileMenu(true);
+        else if (filesOptions.open) {
+          filesOptions.open = false;
+          filesOptions.querySelector('summary').focus();
+        } else if (!filesSearchPanel.hidden) {
+          toggleFileSearch(false);
+          $('files-search-toggle').focus();
+        } else return;
         event.preventDefault();
-        hideFileMenu(true);
-      } else if (event.key === 'Tab') {
-        hideFileMenu(true);
+        return;
+      }
+      if (event.key === 'Tab' && !filesMenu.hidden) hideFileMenu(true);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !filesView?.dropped) {
+        event.preventDefault();
+        toggleFileSearch(true);
+      }
+      if (event.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp'].includes(event.key)) {
+        event.preventDefault();
+        if (event.key === 'ArrowUp') $('files-up').click();
+        else visitHistory(event.key === 'ArrowLeft' ? -1 : 1);
       }
     });
     filesMenu.addEventListener('keydown', event => {

@@ -122,6 +122,8 @@ After signing in with tray v2.5.0 or later, select the terminal pane’s folder 
 
 Expand folders in the tree, open a folder as the base, and use **Up** to go to the parent. **Download** in the toolbar saves the current folder as a ZIP. Right-click or long-press an item to download the selected file, zip and download the selected folder, or upload into the selected folder or the file’s enclosing folder. Files can also be previewed. **Info** shows path, permissions, modification time, and file size where available, with download and upload actions. An upload leaves any existing file with the same name in place.
 
+Use the breadcrumbs or **Back** and **Forward** to navigate. Double-click to open an item on desktop, or tap it on touch devices. Switch between the sortable list and the icon grid using the view button. **View options** remembers the icon size, sort order, and hidden-file setting. **Search files** looks up filenames and can include subfolders, with file-type and modification-date filters.
+
 In file Info, **Upload to folder** sends new files to the file’s enclosing folder. In folder Info, **Upload** sends them into the selected folder.
 
 Drop files or folders onto a terminal or desktop pane to stage them. Open a folder to change the destination, or keep the pane’s starting directory. Select **Upload to selected directory** to send the staged items, or **Cancel** to discard them. Folder drops require tray v2.11.0 or later and keep the folder’s name, nested files, and empty subdirectories. The **Browse files** icon is available in both terminal and desktop panes.

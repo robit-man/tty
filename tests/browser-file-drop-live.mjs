@@ -70,13 +70,21 @@ try {
         if (request.type === 'list') {
           const path = atob(request.ref);
           const parent = path.slice(0, path.lastIndexOf('/')) || '/';
+          const recent = Math.floor(Date.now() / 1000) - 2 * 86400;
           this.reply({type:'directory', path, ref:request.ref, parent:btoa(parent)});
           if (path === atob(this.ref)) {
             this.reply({type:'entry', entry:{kind:'folder', name:'target', ref:btoa(path + '/target')}});
-            this.reply({type:'entry', entry:{kind:'file', name:'existing.txt', ref:btoa(path + '/existing.txt'), size:7}});
+            this.reply({type:'entry', entry:{kind:'file', name:'existing.txt', ref:btoa(path + '/existing.txt'), size:7, modified:1000}});
+            this.reply({type:'entry', entry:{kind:'file', name:'scan-12.png', ref:btoa(path + '/scan-12.png'), size:100, modified:recent}});
+            this.reply({type:'entry', entry:{kind:'file', name:'scan-2.png', ref:btoa(path + '/scan-2.png'), size:200, modified:recent - 3600}});
+            this.reply({type:'entry', entry:{kind:'file', name:'.hidden', ref:btoa(path + '/.hidden')}});
           }
           if (path === atob(this.ref) + '/target') {
             this.reply({type:'entry', entry:{kind:'file', name:'nested.txt', ref:btoa(path + '/nested.txt'), size:7}});
+            this.reply({type:'entry', entry:{kind:'folder', name:'deep', ref:btoa(path + '/deep')}});
+          }
+          if (path === atob(this.ref) + '/target/deep') {
+            this.reply({type:'entry', entry:{kind:'file', name:'Annual report.pdf', ref:btoa(path + '/Annual report.pdf'), modified:recent}});
           }
           for (const folder of directories.filter(folder => folder.ref === request.ref)) {
             this.reply({type:'entry', entry:{kind:'folder', name:folder.name, ref:btoa(path + '/' + folder.name)}});
@@ -184,6 +192,7 @@ try {
   await drag(screen, 'dragover');
   assert.equal(await drag(screen, 'drop'), true);
   const dialog = page.locator('#files-dialog');
+  const rows = dialog.locator('#files-list');
   const menu = dialog.getByRole('menu');
   const transfer = page.locator('#files-transfer');
   const ring = id => page.locator('#tab-' + id + ' ~ .tab-transfer');
@@ -234,17 +243,17 @@ try {
 
   await drag(terminal, 'drop', ['one.txt', 'two.txt']);
   await dialog.getByText('2 files', {exact:true}).waitFor();
-  await dialog.getByRole('button', {name:'target', exact:true}).click();
+  await rows.getByRole('button', {name:'target', exact:true}).click();
   await path('/pane/1/target');
   assert.equal((await uploads()).length, 1);
   await dialog.getByRole('button', {name:'Up', exact:true}).click();
   await path('/pane/1');
-  await dialog.getByRole('button', {name:'target', exact:true}).click();
+  await rows.getByRole('button', {name:'target', exact:true}).click();
   await path('/pane/1/target');
   await dialog.getByRole('button', {name:'New folder', exact:true}).click();
   await dialog.getByRole('textbox', {name:'Folder name'}).fill('destination');
   await dialog.getByRole('button', {name:'Create folder', exact:true}).click();
-  await dialog.getByRole('button', {name:'destination', exact:true}).click();
+  await rows.getByRole('button', {name:'destination', exact:true}).click();
   await path('/pane/1/target/destination');
   await upload.click();
   await done.click();
@@ -255,7 +264,7 @@ try {
   assert.equal(filePickers, 0);
 
   const remote = desktopPane.getByRole('button', {name:/Browse files/});
-  const target = () => dialog.getByRole('button', {name:'target', exact:true});
+  const target = () => rows.getByRole('button', {name:'target', exact:true});
   await remote.click();
   await dialog.getByText('existing.txt', {exact:true}).waitFor();
   await target().click({button:'right'});
@@ -333,7 +342,7 @@ try {
   await finishDownload('existing.txt');
 
   await remote.click();
-  await target().click();
+  await target().dblclick();
   await path('/pane/2/target');
   await dialog.getByRole('button', {name:'Download', exact:true}).click();
   await transfer.getByText('Preparing ZIP…', {exact:true}).waitFor();
@@ -341,6 +350,67 @@ try {
   assert.deepEqual(await page.evaluate(() => window.downloads), [
     btoa('/pane/2/target'), btoa('/pane/2/existing.txt'), btoa('/pane/2/target')
   ]);
+
+  await remote.click();
+  const names = () => rows.locator('.file-title > span:first-child').allTextContents();
+  await target().waitFor();
+  assert.deepEqual(await names(), ['target', 'existing.txt', 'scan-2.png', 'scan-12.png']);
+  const scan = rows.getByRole('button', {name:'scan-12.png', exact:true});
+  assert.equal(await scan.locator('use').getAttribute('href'), '#file-type-image');
+  await dialog.getByRole('button', {name:'Date modified', exact:true}).click();
+  assert.deepEqual(await names(), ['target', 'scan-12.png', 'scan-2.png', 'existing.txt']);
+  await dialog.getByRole('button', {name:'Size', exact:true}).click();
+  assert.deepEqual(await names(), ['target', 'existing.txt', 'scan-12.png', 'scan-2.png']);
+  await dialog.getByRole('button', {name:'Switch to grid view'}).click();
+  const options = dialog.getByLabel('View options');
+  await options.click();
+  const iconSize = dialog.getByLabel('Icon size');
+  await iconSize.selectOption('small');
+  const small = await scan.locator('svg').evaluate(icon => icon.getBoundingClientRect().width);
+  await iconSize.selectOption('extra-large');
+  assert(await scan.locator('svg').evaluate(icon => icon.getBoundingClientRect().width) > small);
+  await dialog.getByLabel('Show hidden files').check();
+  await rows.getByRole('button', {name:'.hidden', exact:true}).waitFor();
+  await dialog.getByLabel('Show hidden files').uncheck();
+  await options.click();
+  await target().click();
+  await path('/pane/2');
+  await target().dblclick();
+  await path('/pane/2/target');
+  await dialog.getByRole('button', {name:'Back', exact:true}).click();
+  await path('/pane/2');
+  await dialog.getByRole('button', {name:'Forward', exact:true}).click();
+  await path('/pane/2/target');
+  const breadcrumbs = dialog.getByRole('navigation', {name:'Folder path'});
+  await breadcrumbs.getByRole('button', {name:'2', exact:true}).click();
+  await path('/pane/2');
+  await dialog.getByRole('button', {name:'Switch to list view'}).click();
+  if (process.env.TTY_FILES_SCREENSHOT) await page.screenshot({path:process.env.TTY_FILES_SCREENSHOT});
+  await dialog.getByRole('button', {name:'Search files'}).click();
+  const search = dialog.getByRole('search', {name:'Find files'});
+  const query = search.getByRole('searchbox', {name:'Search by name'});
+  await query.fill('REPORT annual');
+  const report = rows.getByRole('button', {name:'Annual report.pdf', exact:true});
+  await report.waitFor();
+  assert.equal(await report.locator('use').getAttribute('href'), '#file-type-pdf');
+  await search.getByLabel('Include subfolders').uncheck();
+  await report.waitFor({state:'hidden'});
+  await query.clear();
+  await search.getByLabel('Type', {exact:true}).selectOption('image');
+  assert.deepEqual(await names(), ['scan-12.png', 'scan-2.png']);
+  await search.getByLabel('Type', {exact:true}).selectOption('');
+  await search.getByLabel('Modified', {exact:true}).selectOption('7');
+  assert.deepEqual(await names(), ['scan-12.png', 'scan-2.png']);
+  await search.getByLabel('Modified', {exact:true}).selectOption('range');
+  await search.getByLabel('Through', {exact:true}).fill('1970-01-02');
+  assert.deepEqual(await names(), ['existing.txt']);
+  await dialog.getByRole('button', {name:'Close file explorer'}).click();
+  await dialog.waitFor({state:'hidden'});
+  await remote.click();
+  await options.click();
+  assert.equal(await dialog.getByLabel('Sort by').inputValue(), 'size');
+  await dialog.getByRole('button', {name:'Close file explorer'}).click();
+  await dialog.waitFor({state:'hidden'});
 
   const folder = await mkdtemp(tmpdir() + '/tty-drop-tree-');
   try {
