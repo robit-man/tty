@@ -56,13 +56,56 @@ try {
     new Uint8Array(glb).set(new Uint8Array(triangle.buffer), 28 + json.byteLength);
     const encodedVertices = btoa(String.fromCharCode(...new Uint8Array(triangle.buffer)));
     mesh.buffers[0].uri = 'data:application/octet-stream;base64,' + encodedVertices;
+    const pdfObjects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 6 0 R >>',
+      ...['0 0 0 rg 10 10 180 80 re f', '1 0 0 rg 10 10 180 80 re f'].map(text =>
+        '<< /Length ' + text.length + ' >>\nstream\n' + text + '\nendstream')
+    ];
+    let pdf = '%PDF-1.4\n';
+    const positions = [];
+    pdfObjects.forEach((object, index) => {
+      positions.push(pdf.length);
+      pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    });
+    const xref = pdf.length;
+    pdf += 'xref\n0 7\n0000000000 65535 f \n' +
+      positions.map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('') +
+      'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+
+    const tiff = new ArrayBuffer(244);
+    const tags = new DataView(tiff);
+    tags.setUint16(0, 0x4949, true);
+    tags.setUint16(2, 42, true);
+    tags.setUint32(4, 8, true);
+    function tiffPage(offset, next, imageOffset, value) {
+      const fields = [[256, 3, 2], [257, 3, 2], [258, 3, 8], [259, 3, 1], [262, 3, 1],
+        [273, 4, imageOffset], [277, 3, 1], [278, 4, 2], [279, 4, 4]];
+      tags.setUint16(offset, fields.length, true);
+      fields.forEach(([tag, type, data], index) => {
+        const cursor = offset + 2 + index * 12;
+        tags.setUint16(cursor, tag, true);
+        tags.setUint16(cursor + 2, type, true);
+        tags.setUint32(cursor + 4, 1, true);
+        tags.setUint32(cursor + 8, data, true);
+      });
+      tags.setUint32(offset + 2 + fields.length * 12, next, true);
+      new Uint8Array(tiff, imageOffset, 4).fill(value);
+    }
+    tiffPage(8, 122, 236, 32);
+    tiffPage(122, 0, 240, 224);
     const samples = new Map([
       ['hello.py', encode('def hello():\n    return "<img src=x onerror=alert(1)>"\n')],
       ['photo.png', png], ['tone.wav', wave], ['model.stl', encode(model)],
       ['model.obj', encode('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n')],
       ['model.ply', encode('ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n')],
       ['model.gltf', encode(JSON.stringify(mesh))], ['model.glb', glb],
-      ['external.gltf', encode(JSON.stringify(malicious))]
+      ['external.gltf', encode(JSON.stringify(malicious))],
+      ['report.pdf', encode(pdf)], ['scan.tif', tiff],
+      ['readme.md', encode('# Project notes\n\n**Ready** to share.\n\n| Item | Count |\n| --- | --- |\n| Files | 2 |\n\n```js\nconst value = 1;\n```\n\n![External](https://preview-external.invalid/photo.png)\n\n<img src="https://preview-external.invalid/raw.png">')],
+      ['data.tsv', encode('Name\tStatus\n"Build\tplanner"\tReady')]
     ]);
     window.previewRequests = [];
     Object.defineProperty(window, 'showSaveFilePicker', {value:undefined});
@@ -119,6 +162,7 @@ try {
   await page.locator('#connect').click();
   await page.getByRole('button', {name:/Browse files/}).click();
   const dialog = page.locator('#files-dialog');
+  const window = dialog.locator('.files-browser');
   const pane = dialog.locator('#files-preview');
   const body = pane.locator('#files-preview-body');
   const close = pane.getByRole('button', {name:'Close preview'});
@@ -129,6 +173,36 @@ try {
     else await row(name).dblclick();
     await pane.getByRole('heading', {name, exact:true}).waitFor();
   };
+  if (!mobile) {
+    for (const edge of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
+      const handle = window.locator('[data-edge="' + edge + '"]');
+      const before = await window.boundingBox();
+      const target = await handle.boundingBox();
+      const x = target.x + target.width / 2, y = target.y + target.height / 2;
+      const dx = edge.includes('w') ? 20 : edge.includes('e') ? -20 : 0;
+      const dy = edge.includes('n') ? 16 : edge.includes('s') ? -16 : 0;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy);
+      await page.mouse.up();
+      const after = await window.boundingBox();
+      assert(Math.abs(after.width - before.width + Math.abs(dx)) < 1, edge + ' changed width incorrectly');
+      assert(Math.abs(after.height - before.height + Math.abs(dy)) < 1, edge + ' changed height incorrectly');
+      assert(Math.abs(after.x - before.x - Math.max(0, dx)) < 1, edge + ' moved the opposite edge');
+      assert(Math.abs(after.y - before.y - Math.max(0, dy)) < 1, edge + ' moved the opposite edge');
+    }
+    for (const [edge, x, y] of [['nw', 1, 1], ['se', 1279, 779]]) {
+      const handle = await window.locator('[data-edge="' + edge + '"]').boundingBox();
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x, y);
+      await page.mouse.up();
+    }
+    const largest = await window.boundingBox();
+    assert.deepEqual(largest, {x:16, y:16, width:1248, height:748});
+    await window.locator('[data-edge="se"]').dblclick();
+    assert.equal(await window.getAttribute('data-positioned'), null);
+  }
   await open('hello.py');
   await body.locator('.hljs-keyword').first().waitFor();
   assert.match(await body.locator('code').textContent(), /<img src=x onerror=alert\(1\)>/);
@@ -160,6 +234,36 @@ try {
   assert.deepEqual(external, []);
   if (mobile) await close.click();
 
+  for (const [name, color] of [['report.pdf', [255, 0, 0]], ['scan.tif', [224, 224, 224]]]) {
+    await open(name);
+    await pane.getByRole('img', {name:name + ', page 1'}).waitFor();
+    await pane.getByRole('button', {name:'Next page', exact:true}).click();
+    const canvas = pane.getByRole('img', {name:name + ', page 2'});
+    await canvas.waitFor();
+    assert.deepEqual(await canvas.evaluate(element => {
+      const pixels = element.getContext('2d').getImageData(Math.floor(element.width / 2), Math.floor(element.height / 2), 1, 1);
+      return [...pixels.data.slice(0, 3)];
+    }), color);
+    await pane.getByRole('button', {name:'Zoom in', exact:true}).click();
+    await pane.getByRole('button', {name:'Fit page width', exact:true}).click();
+    if (mobile) await close.click();
+  }
+  await open('readme.md');
+  await body.getByRole('heading', {name:'Project notes'}).waitFor();
+  await body.getByRole('cell', {name:'Files', exact:true}).waitFor();
+  assert.equal(await body.locator('strong').textContent(), 'Ready');
+  assert.equal(await body.locator('img').count(), 0);
+  assert.deepEqual(external, []);
+  await pane.getByRole('button', {name:'Source', exact:true}).click();
+  await body.locator('.file-preview-code').waitFor();
+  assert.match(await body.locator('code').textContent(), /^# Project notes/);
+  await pane.getByRole('button', {name:'Preview', exact:true}).click();
+  await body.getByRole('heading', {name:'Project notes'}).waitFor();
+  if (mobile) await close.click();
+  await open('data.tsv');
+  await body.getByRole('cell', {name:'Build planner', exact:true}).waitFor();
+  await close.click();
+
   await row('hello.py').click({button:'right'});
   await dialog.getByRole('menuitem', {name:'Info', exact:true}).click();
   await pane.getByText('644', {exact:true}).waitFor();
@@ -174,7 +278,7 @@ try {
   assert(calls.some(([action, name]) => action === 'preview' && name === 'hello.py'));
   assert(calls.some(([action, name]) => action === 'download' && name === 'tone.wav'));
   assert.deepEqual(errors, []);
-  console.log('PASS integrated code, image, audio, 3D, external model asset rejection, Info and file download');
+  console.log('PASS code, media, 3D, PDF and TIFF pages, Markdown and table previews, Info and download');
 } finally {
   await browser.close();
 }

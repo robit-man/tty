@@ -2,17 +2,17 @@ const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:'base'}
 const pathDecoder = new TextDecoder();
 const typesByExtension = new Map();
 const categories = [
-  ['image', 'Image', 'avif bmp gif heic ico jpeg jpg png raw svg tif tiff webp xcf'],
+  ['image', 'Image', 'apng avif bmp gif heic heif ico jfif jpeg jpg jxl png raw svg tif tiff webp xcf'],
   ['video', 'Video', 'avi flv m2ts m4v mkv mov mp4 mpeg mpg ogv webm wmv'],
   ['model', '3D model', 'glb gltf obj ply stl'],
-  ['audio', 'Audio', 'aac aiff alac flac m4a mid mp3 oga ogg opus wav wma'],
+  ['audio', 'Audio', 'aac aif aiff alac caf flac m4a mid mp3 oga ogg opus wav weba wma'],
   ['pdf', 'PDF document', 'pdf'],
   ['document', 'Document', 'doc docx epub mobi odt pages rtf'],
   ['spreadsheet', 'Spreadsheet', 'csv numbers ods tsv xls xlsx'],
   ['presentation', 'Presentation', 'key odp ppt pptx'],
   ['archive', 'Archive', '7z bz2 deb gz rar rpm tar tgz txz xz zip zst'],
   ['code', 'Source code', 'c cc cpp cs css go h hpp html java js jsx kt lua mjs php pl py qml rb rs sh sql ts tsx vue zsh'],
-  ['text', 'Text', 'conf env ini json log md rst text toml txt xml yaml yml'],
+  ['text', 'Text', 'conf env ini json log md mdown markdown mdx mkd rst text toml txt xml yaml yml'],
   ['binary', 'Executable', 'appimage bin dll exe msi so']
 ];
 for (const [icon, label, extensions] of categories) {

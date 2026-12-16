@@ -7,18 +7,21 @@ import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {PLYLoader} from 'three/addons/loaders/PLYLoader.js';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {renderMarkdown, renderPagedDocument, renderTable} from './tty-document-preview.mjs';
 
 hljs.registerLanguage('dockerfile', dockerfile);
 
 const images = new Map(Object.entries({
-  avif:'image/avif', bmp:'image/bmp', gif:'image/gif', ico:'image/x-icon', jpeg:'image/jpeg',
-  jpg:'image/jpeg', png:'image/png', svg:'image/svg+xml', webp:'image/webp'
+  apng:'image/png', avif:'image/avif', bmp:'image/bmp', gif:'image/gif', heic:'image/heic', heif:'image/heif',
+  ico:'image/x-icon', jfif:'image/jpeg', jpeg:'image/jpeg', jpg:'image/jpeg', jxl:'image/jxl',
+  png:'image/png', svg:'image/svg+xml', webp:'image/webp'
 }));
 const audio = new Map(Object.entries({
-  aac:'audio/aac', aif:'audio/aiff', aiff:'audio/aiff', flac:'audio/flac', m4a:'audio/mp4',
-  mp3:'audio/mpeg', oga:'audio/ogg', ogg:'audio/ogg', opus:'audio/ogg', wav:'audio/wav'
+  aac:'audio/aac', aif:'audio/aiff', aiff:'audio/aiff', caf:'audio/x-caf', flac:'audio/flac', m4a:'audio/mp4',
+  mp3:'audio/mpeg', oga:'audio/ogg', ogg:'audio/ogg', opus:'audio/ogg', wav:'audio/wav', weba:'audio/webm'
 }));
-const video = new Map(Object.entries({m4v:'video/mp4', mov:'video/quicktime', mp4:'video/mp4', ogv:'video/ogg', webm:'video/webm'}));
+const video = new Map(Object.entries({m4v:'video/mp4', mkv:'video/x-matroska', mov:'video/quicktime',
+  mp4:'video/mp4', ogv:'video/ogg', webm:'video/webm'}));
 const models = new Set(['glb', 'gltf', 'obj', 'ply', 'stl']);
 const fileLanguages = new Map(Object.entries({
   dockerfile:'dockerfile', containerfile:'dockerfile', makefile:'makefile', gnumakefile:'makefile',
@@ -41,6 +44,10 @@ export const mediaLimit = 48 * 1024 * 1024;
 export function previewFormat(item) {
   const name = item.name.toLowerCase();
   const ext = name.includes('.') ? name.split('.').at(-1) : '';
+  if (ext === 'pdf') return {kind:'pdf'};
+  if (ext === 'tif' || ext === 'tiff') return {kind:'tiff'};
+  if (['md', 'markdown', 'mkd', 'mdown', 'mdx'].includes(ext)) return {kind:'markdown'};
+  if (ext === 'csv' || ext === 'tsv') return {kind:'table', delimiter:ext === 'csv' ? ',' : '\t'};
   if (images.has(ext)) return {kind:'image', mime:images.get(ext)};
   if (audio.has(ext)) return {kind:'audio', mime:audio.get(ext)};
   if (video.has(ext)) return {kind:'video', mime:video.get(ext)};
@@ -48,7 +55,11 @@ export function previewFormat(item) {
   return {kind:'text', language:fileLanguages.get(name) || extensions.get(ext)};
 }
 
-function textPreview(container, data, format, truncated) {
+export function isTextPreview(format) {
+  return ['text', 'markdown', 'table'].includes(format.kind);
+}
+
+function decodePreviewText(data, truncated) {
   let source;
   try {
     const decoder = new TextDecoder('utf-8', {fatal:true});
@@ -57,6 +68,10 @@ function textPreview(container, data, format, truncated) {
     throw new Error('A preview is unavailable for this file type. Download it to open it.');
   }
   if (source.includes('\0')) throw new Error('A preview is unavailable for this file type. Download it to open it.');
+  return source;
+}
+
+function textPreview(container, source, format) {
   if (!source) {
     const empty = document.createElement('p');
     empty.className = 'file-preview-message';
@@ -253,7 +268,13 @@ async function modelPreview(container, item, data, format, signal, onError) {
 
 export async function renderPreview(container, item, data, format, {signal, truncated, onError}) {
   if (signal.aborted) return;
-  if (format.kind === 'text') textPreview(container, data, format, truncated);
+  if (isTextPreview(format)) {
+    const source = decodePreviewText(data, truncated);
+    if (format.kind === 'markdown') renderMarkdown(container, source);
+    else if (format.kind === 'table') return renderTable(container, source, format.delimiter);
+    else textPreview(container, source, format);
+  }
+  else if (format.kind === 'pdf' || format.kind === 'tiff') await renderPagedDocument(container, item, data, format, signal, onError);
   else if (format.kind === 'model') await modelPreview(container, item, data, format, signal, onError);
   else mediaPreview(container, item, data, format, signal, onError);
 }

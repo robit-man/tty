@@ -1,5 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
+import pako from 'pako';
 
 const index = new URL('../index.html', import.meta.url);
 const existing = await readFile(index, 'utf8');
@@ -69,10 +70,43 @@ for (const [name, install] of [
   const first = rendered.indexOf(marker);
   const last = rendered.indexOf('</script>', first);
   if (first < 0 || last < 0) throw new Error('Missing TTY file preview script');
-  const licenses = await Promise.all(['highlight.js', 'three'].map(name =>
+  const licenses = await Promise.all(['highlight.js', 'three', 'markdown-it', 'papaparse', 'utif2'].map(name =>
     readFile(new URL('../node_modules/' + name + '/LICENSE', import.meta.url), 'utf8')));
   const source = ('/*\n' + licenses.join('\n') + '\n*/\n' + outputFiles[0].text).replace(/<\/script/gi, '<\\/script');
   rendered = rendered.slice(0, first + marker.length) + '\n' + source + rendered.slice(last);
+}
+{
+  const pdf = new URL('../node_modules/pdfjs-dist/', import.meta.url);
+  const compress = source => Buffer.from(pako.gzip(source, {level:9})).toString('base64');
+  const packed = async file => compress((await readFile(new URL(file, pdf), 'utf8')).replace(/^\/\/# sourceMappingURL=.*$/gm, ''));
+  const {outputFiles} = await build({
+    entryPoints:[new URL('../shared/tty-tiff-worker.mjs', import.meta.url).pathname],
+    bundle:true, format:'iife', platform:'browser', target:'es2022', minify:true, legalComments:'inline', write:false
+  });
+  const resources = {};
+  const licenses = [await readFile(new URL('LICENSE', pdf), 'utf8')];
+  for (const directory of ['cmaps', 'standard_fonts', 'wasm']) {
+    const base = new URL(directory + '/', pdf);
+    for (const file of (await readdir(base)).sort()) {
+      if (file.startsWith('LICENSE')) licenses.push(await readFile(new URL(file, base), 'utf8'));
+      else if (/\.(bcmap|pfb|ttf|wasm)$/.test(file) && file !== 'quickjs-eval.wasm') {
+        resources[file] = (await readFile(new URL(file, base))).toString('base64');
+      }
+    }
+  }
+  const assets = {
+    pdf:await packed('legacy/build/pdf.min.mjs'),
+    pdfWorker:await packed('legacy/build/pdf.worker.min.mjs'),
+    pdfResources:compress(JSON.stringify(resources)),
+    tiffWorker:compress(outputFiles[0].text),
+    licenses
+  };
+  const marker = '<script id="tty-document-preview-assets" type="application/json">';
+  const first = rendered.indexOf(marker);
+  const last = rendered.indexOf('</script>', first);
+  if (first < 0 || last < 0) throw new Error('Missing TTY document preview assets');
+  const source = JSON.stringify(assets).replaceAll('<', '\\u003c');
+  rendered = rendered.slice(0, first + marker.length) + '\n' + source + '\n' + rendered.slice(last);
 }
 if (process.argv.includes('--check')) {
   if (existing !== rendered) throw new Error('Run npm run build to refresh the standalone transport scripts');

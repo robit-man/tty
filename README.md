@@ -124,7 +124,9 @@ Expand folders in the tree, open a folder as the base, and use **Up** to go to t
 
 Use the breadcrumbs or **Back** and **Forward** to navigate. Double-click to open an item on desktop, or tap it on touch devices. Switch between the sortable list and the icon grid using the view button. **View options** remembers the icon size, sort order, and hidden-file setting. **Search files** looks up filenames and can include subfolders, with file-type and modification-date filters.
 
-Previews and file details open beside the file list, with download and upload actions above the preview. On narrow screens the preview fills the file browser. Text previews show up to 256 KiB with syntax highlighting for recognized code formats. Images, browser-supported audio and video, and 3D models can be previewed up to 48 MiB. The 3D view supports OBJ, PLY, STL, and self-contained GLB or glTF models with WebGL 2.
+Drag any edge or corner to resize the file browser. Double-click a resize edge to return to the centered default size. The file list and preview adapt to the resized window.
+
+Previews and file details open beside the file list, with download and upload actions above the preview. On narrow windows the preview fills the file browser. Use the page and zoom controls for PDF documents and multipage TIFFs. Markdown renders headings, tables, lists, and syntax-highlighted code, with a **Source** view for the original text. CSV and TSV open as tables. Text previews show up to 256 KiB. PDF, TIFF, other images, browser-supported audio and video, and 3D models can be previewed up to 48 MiB. The 3D view supports OBJ, PLY, STL, and self-contained GLB or glTF models with WebGL 2.
 
 In file Info, **Upload to folder** sends new files to the file’s enclosing folder. In folder Info, **Upload** sends them into the selected folder.
 
