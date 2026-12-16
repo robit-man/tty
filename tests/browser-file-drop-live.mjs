@@ -75,6 +75,9 @@ try {
             this.reply({type:'entry', entry:{kind:'folder', name:'target', ref:btoa(path + '/target')}});
             this.reply({type:'entry', entry:{kind:'file', name:'existing.txt', ref:btoa(path + '/existing.txt'), size:7}});
           }
+          if (path === atob(this.ref) + '/target') {
+            this.reply({type:'entry', entry:{kind:'file', name:'nested.txt', ref:btoa(path + '/nested.txt'), size:7}});
+          }
           for (const folder of directories.filter(folder => folder.ref === request.ref)) {
             this.reply({type:'entry', entry:{kind:'folder', name:folder.name, ref:btoa(path + '/' + folder.name)}});
           }
@@ -104,8 +107,9 @@ try {
         }
         if (request.type === 'download') {
           window.downloads.push(request.ref);
-          const folder = !atob(request.ref).endsWith('.txt');
-          const name = folder ? 'target.zip' : 'existing.txt';
+          const basename = atob(request.ref).split('/').at(-1);
+          const folder = !basename.endsWith('.txt');
+          const name = folder ? basename + '.zip' : basename;
           if (folder) this.reply({type:'preparing'});
           const contents = new TextEncoder().encode('payload');
           window.beginDownload = () => {
@@ -180,6 +184,7 @@ try {
   await drag(screen, 'dragover');
   assert.equal(await drag(screen, 'drop'), true);
   const dialog = page.locator('#files-dialog');
+  const menu = dialog.getByRole('menu');
   const transfer = page.locator('#files-transfer');
   const ring = id => page.locator('#tab-' + id + ' ~ .tab-transfer');
   const done = transfer.getByRole('button', {name:'Done', exact:true});
@@ -193,6 +198,7 @@ try {
   assert(await upload.isEnabled());
   assert(await cancel.isVisible());
   assert.equal(await dialog.getByRole('button', {name:'Upload', exact:true}).count(), 0);
+  assert.equal(await dialog.getByRole('button', {name:'Download', exact:true}).count(), 0);
   assert.equal(await dialog.getByText('existing.txt').count(), 0);
   assert.deepEqual(await uploads(), []);
   assert.equal(await outlined.count(), 0);
@@ -248,21 +254,48 @@ try {
   })));
   assert.equal(filePickers, 0);
 
-  await desktopPane.getByRole('button', {name:/Browse files/}).click();
+  const remote = desktopPane.getByRole('button', {name:/Browse files/});
+  const target = () => dialog.getByRole('button', {name:'target', exact:true});
+  await remote.click();
   await dialog.getByText('existing.txt', {exact:true}).waitFor();
+  await target().click({button:'right'});
+  await menu.getByRole('menuitem', {name:'Zip and download'}).waitFor();
+  assert(await menu.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const dialog = element.closest('dialog').getBoundingClientRect();
+    return bounds.top >= dialog.top && bounds.right <= dialog.right && bounds.bottom <= dialog.bottom;
+  }));
   const [picker] = await Promise.all([
-    page.waitForEvent('filechooser'), dialog.getByRole('button', {name:'Upload', exact:true}).click()
+    page.waitForEvent('filechooser'), menu.getByRole('menuitem', {name:'Upload', exact:true}).click()
   ]);
   await picker.setFiles({name:'picked.txt', mimeType:'text/plain', buffer:Buffer.from('picker')});
   await page.waitForFunction(() => window.uploads.at(-1)?.bytes.length === 6);
+  assert.equal((await uploads()).at(-1).ref, btoa('/pane/2/target'));
   assert.equal(filePickers, 1);
   await done.click();
   await transfer.waitFor({state:'hidden'});
 
-  const remote = desktopPane.getByRole('button', {name:/Browse files/});
   await remote.click();
-  await dialog.getByRole('button', {name:'target', exact:true}).click({button:'right'});
-  await dialog.getByRole('button', {name:'Download', exact:true}).click();
+  await dialog.getByRole('button', {name:'Expand target', exact:true}).click();
+  const nested = dialog.getByRole('button', {name:'nested.txt', exact:true});
+  await nested.press('Shift+F10');
+  await menu.getByRole('menuitem', {name:'Download', exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  assert(await nested.evaluate(element => element === document.activeElement));
+  await path('/pane/2');
+  await nested.click({button:'right'});
+  const [nestedPicker] = await Promise.all([
+    page.waitForEvent('filechooser'), menu.getByRole('menuitem', {name:'Upload to folder'}).click()
+  ]);
+  await nestedPicker.setFiles({name:'sibling.txt', mimeType:'text/plain', buffer:Buffer.from('sibling')});
+  await done.click();
+  assert.equal((await uploads()).at(-1).ref, btoa('/pane/2/target'));
+  await transfer.waitFor({state:'hidden'});
+
+  await remote.click();
+  await target().click({button:'right'});
+  await menu.getByRole('menuitem', {name:'Zip and download', exact:true}).click();
   await transfer.getByText('Preparing ZIP…', {exact:true}).waitFor();
   assert.equal(await transfer.getByRole('progressbar').getAttribute('value'), null);
   await page.evaluate(() => window.beginDownload());
@@ -285,6 +318,29 @@ try {
   await done.click();
   await transfer.waitFor({state:'hidden'});
   assert.equal(await ring(2).count(), 0);
+
+  async function finishDownload(name) {
+    await page.evaluate(() => window.beginDownload());
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.finishDownload())]);
+    assert.equal(saved.suggestedFilename(), name);
+    await done.click();
+    await transfer.waitFor({state:'hidden'});
+  }
+
+  await remote.click();
+  await dialog.getByRole('button', {name:'existing.txt', exact:true}).click({button:'right'});
+  await menu.getByRole('menuitem', {name:'Download', exact:true}).click();
+  await finishDownload('existing.txt');
+
+  await remote.click();
+  await target().click();
+  await path('/pane/2/target');
+  await dialog.getByRole('button', {name:'Download', exact:true}).click();
+  await transfer.getByText('Preparing ZIP…', {exact:true}).waitFor();
+  await finishDownload('target.zip');
+  assert.deepEqual(await page.evaluate(() => window.downloads), [
+    btoa('/pane/2/target'), btoa('/pane/2/existing.txt'), btoa('/pane/2/target')
+  ]);
 
   const folder = await mkdtemp(tmpdir() + '/tty-drop-tree-');
   try {
@@ -315,12 +371,12 @@ try {
         {path:'nested/source.txt', kind:'file', bytes:payload}
       ]
     }]);
-    assert.equal(filePickers, 1);
+    assert.equal(filePickers, 2);
   } finally {
     await rm(folder, {recursive:true, force:true});
   }
   assert.deepEqual(errors, []);
-  console.log('PASS Chromium created an upload destination, preserved nested and empty folders, and reopened background upload and download progress from the owning tab.');
+  console.log('PASS Chromium file and folder context actions, toolbar ZIP download, nested uploads, and background transfers.');
 } finally {
   await browser.close();
 }

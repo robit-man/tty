@@ -120,7 +120,7 @@ The desktop uses the terminal’s authenticated relay connection to negotiate a 
 
 After signing in with tray v2.5.0 or later, select the terminal pane’s folder icon. The explorer opens in the qtty or shell-reported working directory, with the SSH home directory as the fallback. It uses the signed-in account’s OpenSSH SFTP access.
 
-Expand folders in the tree, open a folder as the base, and use **Up** to go to the parent. Right-click or long-press an item to open its actions. Files can be previewed or downloaded, and folders download as ZIP. Upload to the current folder or a selected folder from the device’s file picker. **Info** shows path, permissions, modification time, and file size where available, with download and upload actions. An upload leaves any existing file with the same name in place.
+Expand folders in the tree, open a folder as the base, and use **Up** to go to the parent. **Download** in the toolbar saves the current folder as a ZIP. Right-click or long-press an item to download the selected file, zip and download the selected folder, or upload into the selected folder or the file’s enclosing folder. Files can also be previewed. **Info** shows path, permissions, modification time, and file size where available, with download and upload actions. An upload leaves any existing file with the same name in place.
 
 In file Info, **Upload to folder** sends new files to the file’s enclosing folder. In folder Info, **Upload** sends them into the selected folder.
 

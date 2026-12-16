@@ -900,7 +900,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 }
 .password-pill .pill-note { flex-basis: 100%; padding: 2px 6px; color: var(--muted); font-size: 12px; text-align: end; }
 .password-pill .pill-note[data-error="true"] { color: var(--error); }
-#term-menu {
+:is(#term-menu, #files-menu) {
   position: fixed;
   z-index: 8;
   display: flex;
@@ -914,7 +914,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   box-shadow: 0 8px 28px rgb(0 0 0 / .65);
 }
 #term-menu[hidden] { display: none; }
-#term-menu button {
+:is(#term-menu, #files-menu) button {
   min-block-size: 38px;
   padding: 0 12px;
   border: 0;
@@ -924,7 +924,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   font: inherit;
   font-size: 14px;
 }
-#term-menu button:hover, #term-menu button:focus-visible { background: var(--hover); }
+:is(#term-menu, #files-menu) button:is(:hover, :focus-visible) { background: var(--hover); }
 #term-menu button:disabled { color: var(--muted); background: transparent; }
 #term-menu input {
   flex: 1 0 100%;
@@ -1026,11 +1026,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   display: flex;
 }
 .file-size { color: var(--muted); white-space: nowrap; font-size: .75rem; }
-#files-menu { display: flex; flex-flow: row wrap; gap: 4px; margin-inline-start: 21px; }
-#files-menu .modal-button { inline-size: auto; }
-@media (max-width: 350px) {
-  #files-menu { margin-inline-start: 0; }
-}
+#files-menu { inline-size: max-content; gap: 4px; }
 #files-detail-body { max-block-size: 56dvh; overflow: auto; overflow-wrap: anywhere; }
 #files-detail-body p { margin: 0 0 8px; }
 #files-detail-body pre { white-space: pre-wrap; margin: 0; }
@@ -1446,6 +1442,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
     <div class="files-controls">
       <button id="files-up" class="modal-button" type="button" disabled>Up</button>
       <button id="files-upload" class="modal-button" type="button" disabled>Upload</button>
+      <button id="files-download" class="modal-button" type="button" title="Download this folder as ZIP" disabled>Download</button>
       <button id="files-refresh" class="modal-button" type="button" disabled>Refresh</button>
       <button id="files-new-folder" class="modal-button" type="button" disabled>New folder</button>
       <input id="files-picker" type="file" multiple hidden>
@@ -1458,8 +1455,8 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
     </form>
     <div id="files-list" aria-label="Files and folders"></div>
     <p id="files-status" role="status"></p>
-    <div id="files-menu" role="group" aria-label="File actions" hidden></div>
   </section>
+  <div id="files-menu" role="menu" aria-label="File actions" hidden></div>
 </dialog>
 <dialog id="files-transfer" aria-labelledby="files-transfer-title">
   <section class="modal-panel files-panel files-transfer-panel" tabindex="-1" autofocus>
@@ -27244,6 +27241,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return session.state === 'online' && (!session.guest || session.share?.permissions.write);
   }
 
+  function positionContextMenu(menu, x, y, bounds = {left:0, top:0, right:innerWidth, bottom:innerHeight}) {
+    const {width, height} = menu.getBoundingClientRect();
+    const left = Math.max(bounds.left + 8, Math.min(x - width / 2, bounds.right - width - 8));
+    const above = y - height - 14;
+    const top = above > bounds.top + 8 ? above : Math.min(y + 18, bounds.bottom - height - 8);
+    menu.style.left = left + 'px';
+    menu.style.top = Math.max(bounds.top + 8, top) + 'px';
+  }
+
   function showTermMenu(session, x, y) {
     menuSession = session;
     pasteField.hidden = true;
@@ -27251,11 +27257,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('term-copy').disabled = !terminalCopyText(session);
     $('term-paste').disabled = !canType(session);
     termMenu.hidden = false;
-    const {width, height} = termMenu.getBoundingClientRect();
-    const left = Math.max(8, Math.min(x - width / 2, innerWidth - width - 8));
-    const top = y - height - 14 > 8 ? y - height - 14 : Math.min(y + 18, innerHeight - height - 8);
-    termMenu.style.left = left + 'px';
-    termMenu.style.top = top + 'px';
+    positionContextMenu(termMenu, x, y);
   }
 
   function hideTermMenu() {
@@ -28400,6 +28402,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   let filesView = null;
   let shownTransfer = null;
   let fileDetailRecord = null;
+  let fileMenuTrigger = null;
   let previewUrl = '';
   let fileDropPane = null;
   let fileDropLeave = 0;
@@ -28411,7 +28414,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function updateFileControls(view) {
     const available = view?.location && view.socket?.readyState === WebSocket.OPEN && !view.op;
     $('files-up').disabled = !available || view.location.ref === view.location.parent;
-    $('files-upload').disabled = $('files-refresh').disabled = !available;
+    $('files-upload').disabled = $('files-download').disabled = $('files-refresh').disabled = !available;
     $('files-new-folder').disabled = $('files-create-submit').disabled = !available || !view.folders;
     $('files-drop-upload').disabled = !available || !view.plan ||
       (!view.folders && view.dropped.some(item => item.isDirectory));
@@ -28576,7 +28579,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!view) return;
     filesView = null;
     clearTimeout(view.timer);
-    filesMenu.hidden = true;
+    hideFileMenu();
     closeFileDetail();
     filePicker.value = '';
     if (keepConnection) {
@@ -28594,7 +28597,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function fileOperation(view, command, fields = {}) {
     if (!fileViewActive(view) || view.op || view.socket?.readyState !== WebSocket.OPEN) return false;
-    filesMenu.hidden = true;
+    hideFileMenu();
     view.failed = false;
     view.op = {type: command.type, entries: [], ...fields};
     if (view === filesView) {
@@ -28614,10 +28617,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function chooseFiles(view, folder, path = view.location.path) {
     if (view !== filesView || view.op || !folder) return;
     closeFileDetail();
-    filesMenu.hidden = true;
+    hideFileMenu();
     view.uploadFolder = folder;
     view.uploadPath = path;
     filePicker.click();
+  }
+
+  function uploadToItem(view, item) {
+    const folder = item.kind === 'folder';
+    chooseFiles(view, folder ? item.ref : item.parent, folder ? item.path : item.parentPath);
   }
 
   function startUpload(view, {roots, ...plan}) {
@@ -28781,6 +28789,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     closeFileDetail();
     fileDetailRecord = {view, item};
     $('files-detail-title').textContent = item.name;
+    $('files-detail-download').textContent = item.kind === 'folder' ? 'Zip and download' : 'Download';
     $('files-detail-upload').textContent = item.kind === 'folder' ? 'Upload' : 'Upload to folder';
     $('files-detail-body').replaceChildren(content);
     showDialog(fileDetail);
@@ -28884,16 +28893,21 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     if (!op) return;
     if (reply.type === 'directory') op.location = reply;
-    else if (reply.type === 'entry') op.entries.push({...reply.entry, parent: op.location.ref});
+    else if (reply.type === 'entry') {
+      const parentPath = op.location.path;
+      const path = parentPath.replace(/\/$/, '') + '/' + reply.entry.name;
+      op.entries.push({...reply.entry, parent:op.location.ref, parentPath, path});
+    }
     else if (reply.type === 'info') op.info = reply;
     else if (reply.type === 'preparing' && job) {
       job.message = 'Preparing ZIP…';
       syncTransfer(job);
     } else if (reply.type === 'download') {
-      Object.assign(op, {name: reply.name, size: reply.size, truncated: reply.truncated,
+      const name = reply.name === '/.zip' ? 'root.zip' : reply.name;
+      Object.assign(op, {name, size: reply.size, truncated: reply.truncated,
         received: 0, threshold: fileWindow, chunks: []});
       if (job) {
-        Object.assign(job, {current:reply.name, total:reply.size, message:''});
+        Object.assign(job, {current:name, total:reply.size, message:''});
         syncTransfer(job);
       }
     }
@@ -28951,32 +28965,46 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
-  function showFileMenu(view, item, row) {
-    if (view.op || view.socket?.readyState !== WebSocket.OPEN) return;
+  function hideFileMenu(restoreFocus = false) {
+    if (filesMenu.hidden) return;
+    filesMenu.hidden = true;
+    if (restoreFocus) fileMenuTrigger?.focus({preventScroll:true});
+    fileMenuTrigger = null;
+  }
+
+  function showFileMenu(view, item, trigger, point) {
+    if (view !== filesView || !trigger.isConnected || view.op || view.socket?.readyState !== WebSocket.OPEN) return;
     const folder = item.kind === 'folder';
-    const actions = [];
+    const actions = [
+      [folder ? 'Zip and download' : 'Download', () => saveRemoteFile(view, item)],
+      [folder ? 'Upload' : 'Upload to folder', () => uploadToItem(view, item)]
+    ];
     if (folder || item.kind === 'link') actions.push(['Open', () => listFiles(view, item.ref)]);
-    if (folder) actions.push(['Upload', () => chooseFiles(view, item.ref, item.path || item.name)]);
-    else actions.push(['Preview', () => fileOperation(view, {type: 'preview', ref: item.ref}, {record: item})]);
-    actions.push(['Download', () => saveRemoteFile(view, item)],
-      ['Info', () => fileOperation(view, {type: 'info', ref: item.ref}, {record: item})]);
+    if (!folder) actions.push(['Preview', () => fileOperation(view, {type: 'preview', ref: item.ref}, {record: item})]);
+    actions.push(['Info', () => fileOperation(view, {type: 'info', ref: item.ref}, {record: item})]);
     filesMenu.replaceChildren(...actions.map(([text, action]) => {
       const button = document.createElement('button');
-      button.className = 'modal-button';
       button.type = 'button';
+      button.tabIndex = -1;
+      button.setAttribute('role', 'menuitem');
       button.textContent = text;
       button.addEventListener('click', () => {
-        filesMenu.hidden = true;
+        hideFileMenu(true);
         action();
       });
       return button;
     }));
-    row.after(filesMenu);
+    fileMenuTrigger = trigger;
+    const bounds = trigger.getBoundingClientRect();
+    filesMenu.setAttribute('aria-label', 'Actions for ' + item.name);
     filesMenu.hidden = false;
-    if (!mobile.matches) filesMenu.querySelector('button').focus({preventScroll: true});
+    positionContextMenu(filesMenu, point?.clientX ?? bounds.left + bounds.width / 2,
+      point?.clientY ?? bounds.bottom, filesDialog.getBoundingClientRect());
+    if (!mobile.matches || !point) filesMenu.firstElementChild.focus({preventScroll:true});
   }
 
   function renderFiles(view) {
+    hideFileMenu();
     function rows(ref, depth) {
       return (view.tree.get(ref) || []).filter(item => !view.dropped || item.kind === 'folder').sort((a, b) =>
         Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.name.localeCompare(b.name)).flatMap(item => {
@@ -29020,7 +29048,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           const {clientX: x, clientY: y} = event;
           press = {x, y, timer: setTimeout(() => {
             suppress = performance.now() + 900;
-            showFileMenu(view, item, row);
+            showFileMenu(view, item, name, {clientX:x, clientY:y});
           }, 480)};
         });
         row.addEventListener('pointermove', event => {
@@ -29031,17 +29059,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           event.preventDefault();
           cancel();
           suppress = performance.now() + 900;
-          showFileMenu(view, item, row);
+          showFileMenu(view, item, name, event);
         });
         name.addEventListener('keydown', event => {
           if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
           event.preventDefault();
-          showFileMenu(view, item, row);
+          showFileMenu(view, item, name);
         });
-        name.addEventListener('click', () => {
+        name.addEventListener('click', event => {
           if (performance.now() < suppress || view.op) return;
           if (folder) listFiles(view, item.ref);
-          else showFileMenu(view, item, row);
+          else showFileMenu(view, item, name, event.detail ? event : undefined);
         });
         return visible;
       });
@@ -29063,6 +29091,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('files-drop-contents').hidden = $('files-create').hidden = true;
     $('files-folder-name').value = '';
     $('files-close').hidden = $('files-upload').hidden = $('files-refresh').hidden = Boolean(dropped);
+    $('files-download').hidden = Boolean(dropped);
     filesList.setAttribute('aria-label', dropped ? 'Directories' : 'Files and folders');
     if (dropped) {
       const hasFolder = dropped.some(item => item.isDirectory);
@@ -29119,6 +29148,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       clearTimeout(view.timer);
       view.op = null;
+      hideFileMenu();
       updateFileControls(view);
       if (!view.failed) fileStatus(secureError || 'The file connection closed. Open Files again to reconnect.');
     };
@@ -29205,6 +29235,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('files-up').addEventListener('click', () => listFiles(filesView, filesView.location.parent));
     $('files-refresh').addEventListener('click', () => listFiles(filesView, filesView.location.ref));
     $('files-upload').addEventListener('click', () => chooseFiles(filesView, filesView.location.ref));
+    $('files-download').addEventListener('click', () => {
+      const view = filesView;
+      if (!view?.location) return;
+      const {ref, path} = view.location;
+      const name = path.split('/').filter(Boolean).at(-1) || 'root';
+      saveRemoteFile(view, {ref, path, name, kind:'folder'});
+    });
     $('files-new-folder').addEventListener('click', () => {
       $('files-folder-name').value = '';
       $('files-create').hidden = false;
@@ -29233,24 +29270,44 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('files-detail-upload').addEventListener('click', () => {
       if (!fileDetailRecord) return;
       const {view, item} = fileDetailRecord;
-      chooseFiles(view, item.kind === 'folder' ? item.ref : item.parent,
-        item.kind === 'folder' ? item.name : view.location.path);
+      uploadToItem(view, item);
     });
     filePicker.addEventListener('change', async () => {
       const view = filesView;
-      if (!view || !filePicker.files.length) return;
+      if (!view?.uploadFolder || !filePicker.files.length) return;
       const items = [...filePicker.files];
       filePicker.value = '';
       const plan = await planUploads(view, items);
       if (view === filesView && plan) startUpload(view, plan);
     });
     filesDialog.addEventListener('pointerdown', event => {
-      if (!filesMenu.contains(event.target)) filesMenu.hidden = true;
+      if (!filesMenu.contains(event.target)) hideFileMenu();
     }, true);
+    filesDialog.addEventListener('scroll', () => hideFileMenu(), true);
     filesDialog.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || filesMenu.hidden) return;
+      if (filesMenu.hidden) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        hideFileMenu(true);
+      } else if (event.key === 'Tab') {
+        hideFileMenu(true);
+      }
+    });
+    filesMenu.addEventListener('keydown', event => {
+      const items = Array.from(filesMenu.children);
+      const current = items.indexOf(event.target);
+      let next;
+      switch (event.key) {
+        case 'ArrowRight':
+        case 'ArrowDown': next = (current + 1) % items.length; break;
+        case 'ArrowLeft':
+        case 'ArrowUp': next = (current + items.length - 1) % items.length; break;
+        case 'Home': next = 0; break;
+        case 'End': next = items.length - 1; break;
+        default: return;
+      }
       event.preventDefault();
-      filesMenu.hidden = true;
+      items[next]?.focus({preventScroll:true});
     });
   }
 
