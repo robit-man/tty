@@ -3,7 +3,7 @@ export function createTTYDesktop(TerminalSocket) {
   const panes = new WeakMap();
   const selections = new WeakMap();
   // peek reads the toolbar state; take snapshots and clears its one-shot modifiers.
-  const hooks = {modifiers:null};
+  const hooks = {modifiers:null, screenChanged:null};
   function show(session) {
     if (panes.has(session)) return true;
     if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
@@ -43,7 +43,9 @@ export function createTTYDesktop(TerminalSocket) {
     isTyping(session) { return panes.get(session)?.isTyping() ?? false; },
     exitShortcuts(session) { return panes.get(session)?.exitShortcuts(); },
     sendKey(session, code, modifiers) { panes.get(session)?.sendKey(code, modifiers); },
-    useModifiers(source) { hooks.modifiers = source; }
+    useModifiers(source) { hooks.modifiers = source; },
+    useScreenSizing(callback) { hooks.screenChanged = callback; },
+    screenSize(session) { return panes.get(session)?.screenSize(); }
   };
 }
 
@@ -489,6 +491,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     const peer = view.peer;
     view.peer = null;
     closePeer(peer);
+    if (peer?.width) hooks.screenChanged?.();
   }
 
   function cancelUpgrade() {
@@ -693,7 +696,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     peer.painted = true;
     canvas.hidden = false;
     view.failures = 0;
-    if (needsLayout) layout();
+    if (needsLayout) {
+      layout();
+      hooks.screenChanged?.();
+    }
     allowInput();
     notice.hidden = true;
     const backend = peer.backend ? ' · ' + peer.backend.toUpperCase() : '';
@@ -946,6 +952,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       clearTimeout(peer.deadline);
       if (view.candidate === peer) { channelLost(peer); return; }
       canvas.hidden = true;
+      if (peer.painted) hooks.screenChanged?.();
       peer.painted = false;
       peer.sequence = 0;
       allowInput();
@@ -1810,6 +1817,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   if (session.panel.dataset.active !== 'false') focus();
   fallback();
   return {close, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+    screenSize() {
+      const peer = view.peer;
+      if (peer?.painted && !canvas.hidden && peer.width > 0 && peer.height > 0) {
+        return {width:peer.width, height:peer.height};
+      }
+    },
     get route() {
       const peer = view.peer;
       return peer?.ready && peer.socket.readyState === WebSocket.OPEN ? peer.socket.route : undefined;

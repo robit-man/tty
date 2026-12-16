@@ -48,7 +48,6 @@
   --panel: #1b1b1b;
   --raised: #242424;
   --input: #161616;
-  --terminal: #101010;
   --window-shadow: 0 18px 54px rgb(0 0 0 / .46);
   --menu-shadow: 0 8px 28px rgb(0 0 0 / .48);
   --edge: rgb(255 255 255 / .16);
@@ -64,7 +63,7 @@
   --control-height: 46px;
   --gap: 8px;
   --fade: 100ms;
-  --divider-size: 9px;
+  --divider-size: 1px;
   --viewport-top: 0px;
   --viewport-height: 100dvh;
   font: 400 1rem/1.4 system-ui, sans-serif;
@@ -137,9 +136,9 @@ button:not(:disabled):active { transform: scale(.96); }
   border-radius: var(--radius);
   background: transparent;
 }
-.icon-button:hover { background: var(--hover); }
+.icon-button:is(:hover, [aria-pressed="true"]) { background: var(--hover); }
 #toggle-sessions { margin-inline-end: auto; }
-#add-session { touch-action: none; user-select: none; -webkit-touch-callout: none; }
+:is(#add-session, #add-sidebar-session) { touch-action: none; user-select: none; -webkit-touch-callout: none; }
 #toggle-sessions svg {
   inline-size: 16px;
   block-size: 16px;
@@ -303,6 +302,7 @@ button:not(:disabled):active { transform: scale(.96); }
   min-inline-size: 0;
   min-block-size: 0;
 }
+#panes { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .pane-split { display: grid; }
 .pane-split[data-axis="row"] {
   grid-template-columns: var(--pane-tracks);
@@ -317,10 +317,13 @@ button:not(:disabled):active { transform: scale(.96); }
   flex-direction: column;
   overflow: hidden;
   position: relative;
-  background: var(--terminal);
-  border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px var(--edge);
 }
+#panes[data-auto-tile] .terminal-panel[data-screen-fit]:not([data-full-window], :fullscreen) {
+  place-self: center;
+  max-inline-size: var(--tile-width);
+  max-block-size: var(--tile-height);
+}
+#app[data-sidebar-open="true"]:not([data-dragging]) .terminal-panel[data-tab-hover]:not([data-file-drop])::after,
 .terminal-panel[data-file-drop]::after {
   content: "";
   position: absolute;
@@ -328,6 +331,10 @@ button:not(:disabled):active { transform: scale(.96); }
   border: 2px solid #8b8b8b;
   pointer-events: none;
   z-index: 8;
+}
+#app[data-sidebar-open="true"]:not([data-dragging]) .terminal-panel[data-tab-hover]:not([data-file-drop])::after {
+  border: 1px solid #adadad;
+  background: rgb(255 255 255 / .035);
 }
 .pane-body {
   display: flex;
@@ -351,7 +358,6 @@ button:not(:disabled):active { transform: scale(.96); }
   min-block-size: 30px;
   flex: none;
   padding-inline: 9px 4px;
-  background: var(--panel);
   border-block-end: 1px solid var(--edge);
   color: var(--muted);
   cursor: grab;
@@ -359,7 +365,7 @@ button:not(:disabled):active { transform: scale(.96); }
   touch-action: none;
   font-size: .75rem;
 }
-.terminal-panel[data-active="true"] .pane-bar { color: var(--text); background: var(--raised); }
+.terminal-panel[data-active="true"] .pane-bar { color: var(--text); }
 .pane-label {
   min-inline-size: 0;
   block-size: 25px;
@@ -461,24 +467,28 @@ button:not(:disabled):active { transform: scale(.96); }
 .terminal-panel[data-full-window] .pane-pull-tab:hover { color: var(--text); }
 .pane-divider {
   position: relative;
+  z-index: 1;
   min-inline-size: 0;
   min-block-size: 0;
-  background: transparent;
   touch-action: none;
-  transition: background-color var(--fade);
 }
-.pane-divider::before {
+.pane-divider::before, .pane-divider::after {
   position: absolute;
   content: "";
+}
+.pane-divider::before {
+  inset: 0;
   background: var(--edge);
+  pointer-events: none;
   transition: background-color var(--fade);
 }
+.pane-divider::after { touch-action: none; }
 .pane-split[data-axis="row"] > .pane-divider { cursor: col-resize; }
-.pane-split[data-axis="row"] > .pane-divider::before { inset: 0 4px; }
+.pane-split[data-axis="row"] > .pane-divider::after { inset: 0 -2px; }
 .pane-split[data-axis="column"] > .pane-divider { cursor: row-resize; }
-.pane-split[data-axis="column"] > .pane-divider::before { inset: 4px 0; }
+.pane-split[data-axis="column"] > .pane-divider::after { inset: -2px 0; }
+.pane-divider:is(:focus-visible, [data-resizing])::before { background: #dadada; }
 @media (any-hover: hover) {
-  .pane-divider:hover { background: var(--hover); }
   .pane-divider:hover::before { background: #dadada; }
 }
 #dock-targets {
@@ -1511,7 +1521,6 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   .desktop-actions .desktop-touch { display: grid; place-items: center; min-inline-size: 25px; }
 }
 .desktop-surface, .desktop-viewport { position: absolute; inset: 0; overflow: hidden; }
-.desktop-surface { background: #000; }
 .desktop-source-menu {
   position: absolute;
   z-index: 1;
@@ -1651,6 +1660,10 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
     <button id="add-session" class="icon-button" type="button" aria-label="New session"
         aria-haspopup="dialog" aria-controls="connect-dialog" title="New session">
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
+    </button>
+    <button id="auto-tile" class="icon-button" type="button" aria-label="Fit tiles to live screens"
+        aria-pressed="false" title="Fit tiles to live screens" hidden>
+      <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-grid" /></svg>
     </button>
     <button id="install-tray" class="icon-button" type="button" aria-haspopup="dialog"
         aria-controls="install-dialog" aria-label="Install Quick Tunnel" title="Install Quick Tunnel">
@@ -22561,7 +22574,7 @@ function createTTYDesktop(TerminalSocket) {
   const panes = new WeakMap();
   const selections = new WeakMap();
   // peek reads the toolbar state; take snapshots and clears its one-shot modifiers.
-  const hooks = {modifiers:null};
+  const hooks = {modifiers:null, screenChanged:null};
   function show(session) {
     if (panes.has(session)) return true;
     if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
@@ -22601,7 +22614,9 @@ function createTTYDesktop(TerminalSocket) {
     isTyping(session) { return panes.get(session)?.isTyping() ?? false; },
     exitShortcuts(session) { return panes.get(session)?.exitShortcuts(); },
     sendKey(session, code, modifiers) { panes.get(session)?.sendKey(code, modifiers); },
-    useModifiers(source) { hooks.modifiers = source; }
+    useModifiers(source) { hooks.modifiers = source; },
+    useScreenSizing(callback) { hooks.screenChanged = callback; },
+    screenSize(session) { return panes.get(session)?.screenSize(); }
   };
 }
 
@@ -23047,6 +23062,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     const peer = view.peer;
     view.peer = null;
     closePeer(peer);
+    if (peer?.width) hooks.screenChanged?.();
   }
 
   function cancelUpgrade() {
@@ -23251,7 +23267,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     peer.painted = true;
     canvas.hidden = false;
     view.failures = 0;
-    if (needsLayout) layout();
+    if (needsLayout) {
+      layout();
+      hooks.screenChanged?.();
+    }
     allowInput();
     notice.hidden = true;
     const backend = peer.backend ? ' · ' + peer.backend.toUpperCase() : '';
@@ -23504,6 +23523,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       clearTimeout(peer.deadline);
       if (view.candidate === peer) { channelLost(peer); return; }
       canvas.hidden = true;
+      if (peer.painted) hooks.screenChanged?.();
       peer.painted = false;
       peer.sequence = 0;
       allowInput();
@@ -24368,6 +24388,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   if (session.panel.dataset.active !== 'false') focus();
   fallback();
   return {close, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+    screenSize() {
+      const peer = view.peer;
+      if (peer?.painted && !canvas.hidden && peer.width > 0 && peer.height > 0) {
+        return {width:peer.width, height:peer.height};
+      }
+    },
     get route() {
       const peer = view.peer;
       return peer?.ready && peer.socket.readyState === WebSocket.OPEN ? peer.socket.route : undefined;
@@ -24399,6 +24425,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const largerFont = $('pane-font-larger');
   const statusButton = $('session-status');
   const addButton = $('add-session');
+  const sidebarAddButton = $('add-sidebar-session');
+  const autoTileButton = $('auto-tile');
   const connectDialog = $('connect-dialog');
   const connectPasskeyWait = $('connect-passkey-wait');
   const cancelConnectPasskey = $('cancel-connect-passkey');
@@ -24438,6 +24466,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   let active = null;
   let paneLayout = null;
   const visiblePanes = new Map();
+  const splitElements = new Map();
+  const tileTracks = new Map();
+  let autoTile = false;
+  desktop.useScreenSizing(scheduleFit);
   let drag = null;
   let suppressClick = null;
   let fontSession = null;
@@ -26128,6 +26160,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (fitFrame) return;
     fitFrame = requestAnimationFrame(() => {
       fitFrame = 0;
+      fitScreenTiles();
       for (const session of visiblePanes.keys()) fitTerminal(session);
       positionFontMenu();
     });
@@ -26265,11 +26298,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return paneGroup(node.axis, node.items.map(item => ({...item, node:insertPane(item.node, target, session, axis, before)})));
   }
 
-  function setPaneTracks(group, element) {
-    element.style.setProperty('--pane-tracks', group.items.map(({weight}) => `minmax(0, ${weight}fr)`)
-      .join(' var(--divider-size) '));
-    for (let index = 0; index < group.items.length - 1; index++) {
-      const first = group.items[index].weight, second = group.items[index + 1].weight;
+  function setPaneTracks(group, element, weights = group.items.map(item => item.weight)) {
+    const tracks = weights.map(weight => `minmax(0, ${weight}fr)`).join(' var(--divider-size) ');
+    if (element.style.getPropertyValue('--pane-tracks') === tracks) return;
+    element.style.setProperty('--pane-tracks', tracks);
+    for (let index = 0; index < weights.length - 1; index++) {
+      const first = weights[index], second = weights[index + 1];
       element.children[index * 2 + 1].setAttribute('aria-valuenow', String(Math.round(first / (first + second) * 100)));
     }
   }
@@ -26297,9 +26331,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       scheduleQuickSave();
     }
 
+    let grabOffset = 0;
     divider.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary) return;
       event.preventDefault();
+      const line = divider.getBoundingClientRect();
+      grabOffset = row ? event.clientX - line.left - line.width / 2 : event.clientY - line.top - line.height / 2;
+      if (autoTile) setAutoTile(false, true);
       divider.setPointerCapture(event.pointerId);
       divider.dataset.resizing = 'true';
     });
@@ -26309,7 +26347,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const coordinate = row ? event.clientX - bounds.left : event.clientY - bounds.top;
       const span = row ? bounds.width : bounds.height;
       const preceding = group.items.slice(0, index).reduce((sum, item) => sum + item.weight, 0);
-      setWeight((coordinate - (index + .5) * dividerSize) / availableSpan(span) - preceding, span);
+      setWeight((coordinate - grabOffset - (index + .5) * dividerSize) / availableSpan(span) - preceding, span);
     });
     divider.addEventListener('lostpointercapture', () => { delete divider.dataset.resizing; });
     divider.addEventListener('keydown', event => {
@@ -26317,6 +26355,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const positive = row ? 'ArrowRight' : 'ArrowDown';
       if (![negative, positive].includes(event.key)) return;
       event.preventDefault();
+      if (autoTile) setAutoTile(false, true);
       const step = (first.weight + second.weight) * (event.shiftKey ? .12 : .04);
       setWeight(first.weight + (event.key === negative ? -step : step), row ? element.clientWidth : element.clientHeight);
     });
@@ -26326,6 +26365,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function renderPanes() {
     closeFontMenu();
     visiblePanes.clear();
+    splitElements.clear();
+    tileTracks.clear();
     function build(node, parentAxis = null) {
       if (!isSplit(node)) {
         visiblePanes.set(node, parentAxis);
@@ -26335,6 +26376,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const element = document.createElement('div');
       element.className = 'pane-split';
       element.dataset.axis = node.axis;
+      splitElements.set(node, element);
       for (const [index, item] of node.items.entries()) {
         if (index) element.append(makeDivider(node, element, index - 1));
         element.append(build(item.node, node.axis));
@@ -26389,7 +26431,64 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     setActive(session, focus);
   }
 
-  function paneRegions(layout) {
+  function tileMeasures(layout) {
+    const measures = new Map();
+    function measure(node) {
+      if (!node) return;
+      if (!isSplit(node)) {
+        const size = visiblePanes.has(node) && desktop.screenSize(node);
+        if (!size || node.panel.matches('[data-full-window], :fullscreen')) return;
+        const bar = node.paneBar.offsetHeight;
+        const slope = size.width / size.height;
+        const leaf = {slope, offset:-slope * bar, bar};
+        measures.set(node, leaf);
+        return leaf;
+      }
+      const children = node.items.map(item => measure(item.node));
+      if (children.some(child => !child)) return;
+      const gap = dividerSize * (children.length - 1);
+      // Express each branch as width = slope * height + offset, including its pane bars and dividers.
+      const measureGroup = node.axis === 'row'
+        ? {slope:children.reduce((sum, child) => sum + child.slope, 0),
+           offset:children.reduce((sum, child) => sum + child.offset, gap)}
+        : {slope:1 / children.reduce((sum, child) => sum + 1 / child.slope, 0),
+           offset:0};
+      if (node.axis === 'column') {
+        const heightOffset = children.reduce((sum, child) => sum - child.offset / child.slope, gap);
+        measureGroup.offset = -heightOffset * measureGroup.slope;
+      }
+      measures.set(node, measureGroup);
+      return measureGroup;
+    }
+    measure(layout);
+    return measures;
+  }
+
+  function tileWeights(node, width, height, span, measures) {
+    const manual = node.items.map(item => item.weight);
+    if (!measures?.size || !span) return manual;
+    const row = node.axis === 'row';
+    const group = measures.get(node);
+    // Match the common cross-axis size wherever all branches are live screens.
+    const cross = row
+      ? Math.min(height, group ? (width - group.offset) / group.slope : height)
+      : Math.min(width, group ? height * group.slope + group.offset : width);
+    const desired = node.items.map(item => {
+      const entry = measures.get(item.node);
+      if (!entry) return 0;
+      return Math.max(1, row ? cross * entry.slope + entry.offset : (cross - entry.offset) / entry.slope);
+    });
+    const total = desired.reduce((sum, ideal) => sum + ideal, 0);
+    if (!total) return manual;
+    if (group) return desired.map(ideal => ideal / total);
+    // Keep the manual shares of terminal branches available for their text.
+    const flexible = manual.reduce((sum, weight, index) => sum + (desired[index] ? 0 : weight), 0);
+    const screenShare = Math.min(total / span, 1 - flexible);
+    return desired.map((ideal, index) => ideal
+      ? ideal / total * screenShare : manual[index] / flexible * (1 - screenShare));
+  }
+
+  function paneRegions(layout, measures = autoTile ? tileMeasures(layout) : null, onSplit) {
     const regions = [];
     function visit(node, left, top, width, height) {
       if (!isSplit(node)) {
@@ -26398,9 +26497,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       const row = node.axis === 'row';
       const span = Math.max(0, (row ? width : height) - dividerSize * (node.items.length - 1));
+      const weights = tileWeights(node, width, height, span, measures);
+      onSplit?.(node, weights);
       let offset = 0;
-      for (const item of node.items) {
-        const size = span * item.weight;
+      for (const [index, item] of node.items.entries()) {
+        const size = span * weights[index];
         visit(item.node, left + (row ? offset : 0), top + (row ? 0 : offset), row ? size : width, row ? height : size);
         offset += size + dividerSize;
       }
@@ -26408,6 +26509,47 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const base = terminals.getBoundingClientRect();
     visit(layout, base.left, base.top, base.width, base.height);
     return regions;
+  }
+
+  function fitScreenTiles() {
+    const hasScreen = [...visiblePanes.keys()].some(session => desktop.screenSize(session));
+    autoTileButton.hidden = !hasScreen && !autoTile;
+    const wasFitting = paneArea.hasAttribute('data-auto-tile');
+    paneArea.toggleAttribute('data-auto-tile', autoTile);
+    if (!autoTile) {
+      if (wasFitting) {
+        for (const [group, element] of splitElements) setPaneTracks(group, element);
+        tileTracks.clear();
+      }
+      return;
+    }
+    const measures = tileMeasures(paneLayout);
+    const regions = paneRegions(paneLayout, measures, (group, weights) => {
+      tileTracks.set(group, weights);
+      setPaneTracks(group, splitElements.get(group), weights);
+    });
+    for (const {target, width, height} of regions) {
+      if (!target) continue;
+      const screen = measures.get(target);
+      const sized = Boolean(screen && width > 0 && height > screen.bar);
+      target.panel.toggleAttribute('data-screen-fit', sized);
+      if (!sized) continue;
+      const screenHeight = Math.min(height - screen.bar, width / screen.slope);
+      target.panel.style.setProperty('--tile-width', screenHeight * screen.slope + 'px');
+      target.panel.style.setProperty('--tile-height', (screenHeight + screen.bar) + 'px');
+    }
+  }
+
+  function setAutoTile(enabled, keepTracks = false) {
+    if (keepTracks) {
+      for (const [group, weights] of tileTracks) {
+        group.items.forEach((item, index) => { item.weight = weights[index]; });
+      }
+    }
+    autoTile = enabled;
+    autoTileButton.setAttribute('aria-pressed', String(enabled));
+    fitScreenTiles();
+    scheduleFit();
   }
 
   function dockPosition(session, x, y) {
@@ -26456,7 +26598,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function beginDrag(event, session, fromSidebar = false) {
     if (event.button !== 0 || !event.isPrimary) return;
     drag = {session, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      handle: session ? event.target : addButton, moved: false, position: null, fromSidebar};
+      handle: session ? event.target : event.currentTarget, moved: false, position: null, fromSidebar};
   }
 
   function moveDrag(event) {
@@ -26508,7 +26650,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function toggleSidebar(open) {
     sidebarOpen = open;
     sidebar.inert = !open;
-    if (!open) showTouchClose();
+    if (!open) {
+      showTouchClose();
+      for (const session of sessions) delete session.panel.dataset.tabHover;
+    }
     app.dataset.sidebarOpen = String(open);
     sidebarToggle.setAttribute('aria-expanded', String(open));
     const action = open ? 'Hide sessions' : 'Show sessions';
@@ -26702,7 +26847,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const fit = new FitAddon();
     const serializer = guest ? null : new window.TTYShareVendor.SerializeAddon();
     const session = {
-      id, row, tab, tabUser, tabAddress, close, panel, paneLabel, paneActions, body, frame, term, fit, user, content, shareButton, fileButton, serialButton, desktopButton, forkButton, serializer, guest,
+      id, row, tab, tabUser, tabAddress, close, panel, paneBar, paneLabel, paneActions, body, frame, term, fit, user, content, shareButton, fileButton, serialButton, desktopButton, forkButton, serializer, guest,
       state: 'offline', socket: null, timer: 0, lastSize: '', share: null, shares: new Set(), nextPeer: 1,
       cursorLayer, cursors: new Map(), cursorTimer: 0, localCursor: null, guestWrite: 0, stats: {rx: 0, tx: 0}
     };
@@ -26733,6 +26878,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
 
     tab.addEventListener('click', () => setActive(session, true));
+    row.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'touch') panel.dataset.tabHover = 'true';
+    });
+    row.addEventListener('pointerleave', () => { delete panel.dataset.tabHover; });
     tab.addEventListener('pointerdown', event => beginDrag(event, session, true));
     tab.addEventListener('contextmenu', event => {
       if (event.pointerType === 'touch' || (!event.pointerType && mobile.matches)) event.preventDefault();
@@ -31286,9 +31435,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
   }
   sidebarToggle.addEventListener('click', () => toggleSidebar(!sidebarOpen));
-  addButton.addEventListener('click', () => openConnect());
-  addButton.addEventListener('pointerdown', event => beginDrag(event, null));
-  $('add-sidebar-session').addEventListener('click', () => openConnect());
+  for (const button of [addButton, sidebarAddButton]) {
+    button.addEventListener('click', () => openConnect());
+    button.addEventListener('pointerdown', event => beginDrag(event, null));
+  }
+  autoTileButton.addEventListener('click', () => setAutoTile(!autoTile));
   connectScan.addEventListener('click', scanConnect);
   endpoint.addEventListener('input', () => {
     if (intake) intake.savedRelay = null;
@@ -31356,7 +31507,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }, true);
   document.addEventListener('click', event => {
-    if (suppressClick === event.target || (suppressClick === addButton && addButton.contains(event.target))) {
+    if (suppressClick?.contains(event.target)) {
       suppressClick = null;
       event.preventDefault();
       event.stopPropagation();
