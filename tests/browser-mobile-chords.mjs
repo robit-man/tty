@@ -103,7 +103,21 @@ try {
     const capture = page.getByRole('button', {name:'Capture browser shortcuts (fullscreen)', exact:true});
     const captured = () => page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'true');
     const released = () => page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'false');
-    // Opening the pane must acquire capture without a second button press.
+    const assertWindowed = async () => {
+      assert.equal(await capture.getAttribute('aria-pressed'), 'false');
+      assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+    };
+    await assertWindowed();
+    await page.locator('.desktop-viewport').click();
+    await assertWindowed();
+    const control = page.locator('.desktop-control');
+    await control.click();
+    await control.click();
+    await assertWindowed();
+    await page.getByRole('button', {name:/Fill window with pane/}).click();
+    await assertWindowed();
+    await page.getByRole('button', {name:/Restore pane/}).click();
+    await capture.click();
     await captured();
     assert(await page.evaluate(() => document.fullscreenElement?.matches('[data-desktop]')));
     await page.evaluate(() => { document.title = 'TTY keyboard capture fixture'; window.input.desktop.length = 0; });
@@ -134,16 +148,14 @@ try {
     await page.locator('.desktop-viewport').click();
     assert.equal(await page.evaluate(() => document.fullscreenElement), null);
 
-    // A pane mounted without an opening gesture engages capture on first use.
+    // Reopening a pane and clicking its content are windowed interactions.
     await page.getByRole('button', {name:/Return to terminal pane/}).click();
-    await page.evaluate(() => {
-      const open = window.TTYDesktop.open;
-      window.TTYDesktop.open = session => open(session);
-    });
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
     await page.locator('.desktop-screen').waitFor();
-    assert.equal(await capture.getAttribute('aria-pressed'), 'false');
+    await assertWindowed();
     await page.locator('.desktop-viewport').click();
+    await assertWindowed();
+    await capture.click();
     await captured();
     await page.evaluate(() => document.exitFullscreen());
     await released();
