@@ -124,6 +124,8 @@ Expand folders in the tree, open a folder as the base, and use **Up** to go to t
 
 Use the breadcrumbs or **Back** and **Forward** to navigate. Double-click to open an item on desktop, or tap it on touch devices. Switch between the sortable list and the icon grid using the view button. **View options** remembers the icon size, sort order, and hidden-file setting. **Search files** looks up filenames and can include subfolders, with file-type and modification-date filters.
 
+Previews and file details open beside the file list, with download and upload actions above the preview. On narrow screens the preview fills the file browser. Text previews show up to 256 KiB with syntax highlighting for recognized code formats. Images, browser-supported audio and video, and 3D models can be previewed up to 48 MiB. The 3D view supports OBJ, PLY, STL, and self-contained GLB or glTF models with WebGL 2.
+
 In file Info, **Upload to folder** sends new files to the file’s enclosing folder. In folder Info, **Upload** sends them into the selected folder.
 
 Drop files or folders onto a terminal or desktop pane to stage them. Open a folder to change the destination, or keep the pane’s starting directory. Select **Upload to selected directory** to send the staged items, or **Cancel** to discard them. Folder drops require tray v2.11.0 or later and keep the folder’s name, nested files, and empty subdirectories. The **Browse files** icon is available in both terminal and desktop panes.

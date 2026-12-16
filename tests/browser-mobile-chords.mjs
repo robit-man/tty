@@ -116,6 +116,7 @@ try {
     await assertWindowed();
     await page.getByRole('button', {name:/Fill window with pane/}).click();
     await assertWindowed();
+    await page.getByRole('button', {name:/Show controls for pane/}).click();
     await page.getByRole('button', {name:/Restore pane/}).click();
     await capture.click();
     await captured();

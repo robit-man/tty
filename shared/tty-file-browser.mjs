@@ -4,6 +4,7 @@ const typesByExtension = new Map();
 const categories = [
   ['image', 'Image', 'avif bmp gif heic ico jpeg jpg png raw svg tif tiff webp xcf'],
   ['video', 'Video', 'avi flv m2ts m4v mkv mov mp4 mpeg mpg ogv webm wmv'],
+  ['model', '3D model', 'glb gltf obj ply stl'],
   ['audio', 'Audio', 'aac aiff alac flac m4a mid mp3 oga ogg opus wav wma'],
   ['pdf', 'PDF document', 'pdf'],
   ['document', 'Document', 'doc docx epub mobi odt pages rtf'],

@@ -59,6 +59,21 @@ for (const [name, install] of [
   const source = outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
   rendered = rendered.slice(0, first + marker.length) + '\n' + source + rendered.slice(last);
 }
+{
+  const {outputFiles} = await build({
+    entryPoints:[new URL('../shared/tty-file-preview.mjs', import.meta.url).pathname],
+    bundle:true, format:'iife', globalName:'TTYFilePreview', platform:'browser', target:'es2022',
+    minify:true, legalComments:'inline', supported:{'template-literal':false}, write:false
+  });
+  const marker = '<script id="tty-file-preview-engine">';
+  const first = rendered.indexOf(marker);
+  const last = rendered.indexOf('</script>', first);
+  if (first < 0 || last < 0) throw new Error('Missing TTY file preview script');
+  const licenses = await Promise.all(['highlight.js', 'three'].map(name =>
+    readFile(new URL('../node_modules/' + name + '/LICENSE', import.meta.url), 'utf8')));
+  const source = ('/*\n' + licenses.join('\n') + '\n*/\n' + outputFiles[0].text).replace(/<\/script/gi, '<\\/script');
+  rendered = rendered.slice(0, first + marker.length) + '\n' + source + rendered.slice(last);
+}
 if (process.argv.includes('--check')) {
   if (existing !== rendered) throw new Error('Run npm run build to refresh the standalone transport scripts');
 } else if (existing !== rendered) {
