@@ -148,7 +148,10 @@ export function createNetwork(connect) {
     const {room, password} = await roomCredentials(token);
     return config.providers.filter(provider => provider.type !== 'nkn').map(provider => {
       const {type, urls, url, key} = provider;
-      const relayConfig = type === 'supabase' ? {supabaseKey:key} : urls ? {urls, redundancy:urls.length} : {};
+      // warnOnRelayFailure:false keeps individual relay failures (rate limits, IP
+      // blocks, offline hosts) out of the console; the room still fails over to the
+      // remaining relays and the UI surfaces the overall connection state.
+      const relayConfig = type === 'supabase' ? {supabaseKey:key} : urls ? {urls, redundancy:urls.length, warnOnRelayFailure:false} : {warnOnRelayFailure:false};
       const strategy = gatewayProviders.includes(type) ? websocket : strategies[type];
       return {type, roomHash:room, room:strategy({
         appId:gatewayProviders.includes(type) ? appId + ':' + type : url || appId,

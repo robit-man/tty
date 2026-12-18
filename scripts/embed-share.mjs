@@ -6,10 +6,27 @@ const index = new URL('../index.html', import.meta.url);
 const existing = await readFile(index, 'utf8');
 let rendered = existing;
 {
+  // Trystero retires Nostr relays that reject with blocked/restricted/auth-required/pow
+  // reasons, but Nostr relays report IP blocks as "rejected: your IP has been temporarily
+  // blocked". Treat that prefix as terminal as well so a blocked relay is dropped for the
+  // session rather than being retried into a longer block. See
+  // https://trystero.dev/docs/signaling-strategies/ ("Nostr pool management").
+  const terminalRejections = '/^(blocked|restricted|auth-required|pow):/';
+  const patchedRejections = '/^(blocked|restricted|auth-required|pow|rejected):/';
+  const patchTrysteroNostr = {
+    name: 'tty-trystero-nostr-patch',
+    setup(build) {
+      build.onLoad({filter:/@trystero-p2p[\\/]nostr[\\/]/}, async args => {
+        const source = await readFile(args.path, 'utf8');
+        if (!source.includes(terminalRejections)) return;
+        return {contents:source.replace(terminalRejections, patchedRejections), loader:'js'};
+      });
+    }
+  };
   const { outputFiles } = await build({
     entryPoints:[new URL('../shared/tty-network-browser.mjs', import.meta.url).pathname],
     bundle:true, format:'iife', platform:'browser', target:'es2022', minify:true,
-    legalComments:'inline', supported:{'template-literal':false}, write:false
+    legalComments:'inline', supported:{'template-literal':false}, plugins:[patchTrysteroNostr], write:false
   });
   const marker = '<script id="tty-network-transport">';
   const first = rendered.indexOf(marker);

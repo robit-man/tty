@@ -1,6 +1,6 @@
 # Production transport deployment
 
-The public registry in `index.html` uses Nostr and WebTorrent for independent WebRTC signaling. It also includes five managed provider endpoints under the existing TTY HTTPS ingress. Quick Tunnel 2.12.15 carries the same seven WebRTC providers. TTY Relay remains available for older installations and for networks where ICE cannot establish a peer connection. The raw key, Noise handshake, and SSH authentication stay the same across these routes.
+The public registry in `index.html` keeps Cloudflare out of the transport path: it uses the independent Nostr and WebTorrent relays for WebRTC signaling, while the TTY Relay and the five managed provider endpoints below remain opt-in routes for installations that configure them. The Durable Objects behind those managed routes carry a free-tier daily request budget, so the thin-client default races external relays that never spend it. Quick Tunnel 2.12.15 carries the same seven WebRTC providers. TTY Relay remains available for older installations and for networks where ICE cannot establish a peer connection. The raw key, Noise handshake, and SSH authentication stay the same across these routes.
 
 | Provider | Public WebSocket path | Backend |
 | --- | --- | --- |
