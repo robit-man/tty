@@ -9,8 +9,13 @@ import { createNetwork, networkConfig, peerFrame, peerFrameLimit, peerProof, str
 import { nknSeed } from '../shared/tty-nkn.mjs';
 
 const quiet = () => {};
-// Node's built-in WebSocket cannot upgrade on the broker's JIT-less runtime.
-globalThis.WebSocket = WebSocket;
+// Node's built-in WebSocket cannot upgrade on the broker's JIT-less runtime, but the ws package emits an
+// unhandled 'error' event on connection failures, which would crash the companion
+// when a relay is unreachable. The browser API only reports failures through close,
+// so attach a no-op error listener to match that behavior.
+globalThis.WebSocket = class extends WebSocket {
+  constructor(...args) { super(...args); this.on('error', () => {}); }
+};
 if (process.getuid?.() === 0) throw new Error('Run the TTY peer companion as a non-root user.');
 const reader = createInterface({input:process.stdin});
 const [line] = await once(reader, 'line');

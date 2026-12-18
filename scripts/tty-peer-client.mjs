@@ -7,7 +7,12 @@ import {peerWires} from '../shared/tty-peer-wire.mjs';
 
 // The pipe carries a JSON setup record followed by opaque Noise records.
 // Authentication, SSH credentials and terminal data handling stay in wssh.
-globalThis.WebSocket = WebSocket;
+// The ws package emits an unhandled 'error' event on connection failures, which
+// would crash the client when a relay is unreachable; the browser API only
+// reports failures through close, so attach a no-op error listener.
+globalThis.WebSocket = class extends WebSocket {
+  constructor(...args) { super(...args); this.on('error', () => {}); }
+};
 const incoming = process.stdin.iterator({destroyOnReturn:false});
 let buffered = Buffer.alloc(0);
 async function take(size) {
