@@ -48,7 +48,7 @@ export function networkConfig(input) {
     if (names.has(type)) throw new Error('Combine endpoints of the same type in one provider.');
     names.add(type);
     if (['nats', 'nostr', 'mqtt', 'torrent', 'websocket', ...gatewayProviders].includes(type)) {
-      if (!Array.isArray(urls) || !urls.length || urls.length > 8) throw new Error('Invalid signaling relay list.');
+      if (!Array.isArray(urls) || !urls.length || urls.length > 32) throw new Error('Invalid signaling relay list.');
       const endpoints = [...new Set(urls.map(value => validateURL(value, 'wss:')))];
       if (gatewayProviders.includes(type) && endpoints.some(value => new URL(value).search)) {
         throw new Error('Signaling gateways may not contain queries.');
