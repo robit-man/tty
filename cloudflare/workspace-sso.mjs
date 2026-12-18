@@ -86,7 +86,9 @@ export async function workspaceSSO(request, env) {
   if (url.protocol !== 'https:' || url.origin !== origin) return reply(404, 'Not found');
   const config = configuration(env);
   if (url.pathname === '/v1/workspace-sso-enabled') {
-    return request.method === 'GET' ? reply(config ? 204 : 404, null) : reply(405, null);
+    // The probe answers 204 when workspace SSO is configured and 200 when it is
+    // not, so a disabled probe stays a successful (quiet) fetch for the page.
+    return request.method === 'GET' ? reply(config ? 204 : 200, config ? null : 'disabled') : reply(405, null);
   }
   if (!config) return reply(404, 'Not found');
 

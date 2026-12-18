@@ -68,8 +68,13 @@ async function resolveKey(request, env, key, origin, hostedAPI) {
   if (env.RELAY_JOIN_LIMIT && !(await env.RELAY_JOIN_LIMIT.limit({ key })).success) {
     return new Response(null, { status: 429, headers });
   }
-  const directory = env.TTY_KEYS.get(env.TTY_KEYS.idFromName(lookup));
-  const route = await directory.fetch('https://directory.internal/');
+  let route;
+  try {
+    const directory = env.TTY_KEYS.get(env.TTY_KEYS.idFromName(lookup));
+    route = await directory.fetch('https://directory.internal/');
+  } catch (_) {
+    return new Response(null, { status: 503, headers });
+  }
   return new Response(route.body, { status: route.status, headers });
 }
 
@@ -113,7 +118,11 @@ export default {
         return plain(403, 'Terminal link required');
       }
     }
-    return env.TTY_ROOMS.get(env.TTY_ROOMS.idFromName(address)).fetch(request);
+    try {
+      return await env.TTY_ROOMS.get(env.TTY_ROOMS.idFromName(address)).fetch(request);
+    } catch (_) {
+      return plain(503, 'Provider is offline');
+    }
   },
 };
 

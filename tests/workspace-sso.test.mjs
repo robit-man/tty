@@ -12,7 +12,7 @@ test('workspace SSO uses a signed Access subject with origin isolation and stabl
       method:'POST', headers:{Origin:origin, 'X-TTY-Workspace-Salt':salt,
         ...(token ? {'Cf-Access-Jwt-Assertion':token} : {}), ...fields}
     }), env);
-    assert.equal((await worker.fetch(new Request(app + '-enabled'), {})).status, 404);
+    assert.equal((await worker.fetch(new Request(app + '-enabled'), {})).status, 200);
     assert.equal((await worker.fetch(new Request(app + '-enabled'), env)).status, 204);
     assert.equal((await key(null)).status, 401);
     assert.equal((await key(accessToken(alice), {Origin:'https://other.example'})).status, 403);

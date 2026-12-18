@@ -36,9 +36,9 @@ test('site forwards guest routes only and keeps request headers through the serv
     TTY_RELAY:{fetch:request => new Response(request.url + ' ' + request.headers.get('Origin'))}
   };
   const get = path => site.fetch(new Request('https://preview.example' + path, {headers:{Origin:'https://mirror.example'}}), env);
-  assert.equal(await get('/').text(), 'asset /');
-  assert.equal(await get('/v1/host/key').text(), 'asset /v1/host/key');
-  assert.equal(await get('/mcp').text(), 'https://tty.pointblankllc.com/mcp https://mirror.example');
+  assert.equal(await (await get('/')).text(), 'asset /');
+  assert.equal(await (await get('/v1/host/key')).text(), 'asset /v1/host/key');
+  assert.equal(await (await get('/mcp')).text(), 'https://tty.pointblankllc.com/mcp https://mirror.example');
 });
 
 test('same-origin relay lookup requires the lookup credential without an Origin header', async () => {
