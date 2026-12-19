@@ -914,8 +914,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         if (!source) { channelLost(peer); return; }
         selectPeerSource(peer, source);
       }
-      const relay = !peer.socket.route || peer.socket.route === 'TTY Relay';
-      if (!peer.direct && relay && !view.requestedUpgrade && session.resume.host.startsWith('relay.')) {
+      // The dedicated Quick Tunnel is the desktop's fast path on the broker and
+      // relay routes; a won P2P room stays as the selected peer transport.
+      const peerTransport = peer.socket.route?.endsWith(' / WebRTC');
+      if (!peer.direct && !peerTransport && !view.requestedUpgrade && session.resume.host.startsWith('relay.')) {
         view.requestedUpgrade = true;
         send({socket:session.socket}, {type:'desktop-upgrade'});
       }
