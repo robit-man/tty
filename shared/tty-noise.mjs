@@ -150,7 +150,8 @@ export class NoiseSocket {
       return;
     }
     this.sending = this.sending.then(async () => {
-      const size = this.sendPayloadLimit;
+      const size = text ? this.sendPayloadLimit : Math.min(this.sendPayloadLimit,
+        (this.wire.preferredFrameLimit ?? 65535) - 17);
       if (text && bytes.length > size) throw new Error('Oversized Noise control message');
       for (let start = 0; start < Math.max(1, bytes.length); start += size) {
         if (this.wire.readyState !== WebSocket.OPEN) return;
@@ -178,13 +179,12 @@ export class NoiseSocket {
   }
 }
 export class RacingSocket {
-  constructor(host, secret, desktop, network, activeCarrier) {
+  constructor(host, secret, desktop, network, activeCarrier, hostOnly = Boolean(activeCarrier)) {
     this.controller = new AbortController();
     this.candidates = new Set();
     this.queue = [];
     this.running = 0;
     this.activeCarrier = activeCarrier;
-    const hostOnly = Boolean(activeCarrier);
     const opens = network.browserRoutes(secret, hostOnly);
     this.pending = (network.relay ? 1 : 0) + opens.length + (network.discover ? 1 : 0);
     this.timer = setTimeout(() => this.fail(), 18000);
@@ -221,7 +221,8 @@ export class RacingSocket {
 
   add(socket) {
     this.candidates.add(socket);
-    const timeout = setTimeout(() => { if (this.winner !== socket) socket.close(); }, 6000);
+    const timeout = setTimeout(() => { if (this.winner !== socket) socket.close(); },
+      socket.carrier === 'WebRTC' ? 12000 : socket.carrier === 'NKN' ? 10000 : 6000);
     socket.onclose = event => {
       clearTimeout(timeout);
       this.candidates.delete(socket);

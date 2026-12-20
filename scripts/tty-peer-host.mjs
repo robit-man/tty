@@ -5,7 +5,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { wsconnect } from '@nats-io/nats-core';
 import { RTCPeerConnection } from 'werift';
 import WebSocket from 'ws';
-import { createNetwork, networkConfig, peerFrame, peerFrameLimit, peerProof, streamId } from '../shared/tty-network.mjs';
+import { createNetwork, networkConfig, peerFrame, peerFrameLimit, peerInlineFrameLimit, peerProof, streamId } from '../shared/tty-network.mjs';
 import { nknSeed } from '../shared/tty-nkn.mjs';
 
 const quiet = () => {};
@@ -59,7 +59,9 @@ function bindRoom({room, roomHash}) {
     let entry = streams.get(address);
     if (!entry) {
       if (data.byteLength !== 48 || openSockets.size >= 24) return;
-      const socket = new WebSocket('ws://127.0.0.1:' + port + '/ws/v2');
+      const socket = new WebSocket('ws://127.0.0.1:' + port + '/ws/v2', {
+        headers:{'X-TTY-Preferred-Frame':String(peerInlineFrameLimit)}, perMessageDeflate:false, maxPayload:peerFrameLimit
+      });
       socket.binaryType = 'arraybuffer';
       entry = {peer, id, socket, sending:Promise.resolve(), queued:0};
       streams.set(address, entry);
@@ -79,9 +81,13 @@ function bindRoom({room, roomHash}) {
           endStream(entry);
           return;
         }
+        if (entry.queued >= 1024 * 1024) socket.pause();
         entry.sending = entry.sending.then(() => streams.has(address)
           ? frame.send(packet, {target:peer, metadata:id}) : undefined)
-          .catch(() => endStream(entry)).finally(() => { entry.queued -= packet.byteLength; });
+          .catch(() => endStream(entry)).finally(() => {
+            entry.queued -= packet.byteLength;
+            if (entry.queued < 256 * 1024 && socket.readyState === WebSocket.OPEN) socket.resume();
+          });
       });
     } else if (entry.socket.readyState === WebSocket.OPEN &&
                entry.socket.bufferedAmount + data.byteLength <= 16 * 1024 * 1024) {

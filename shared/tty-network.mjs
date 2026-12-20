@@ -15,6 +15,9 @@ const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16)
 const hexKey = /^[a-f0-9]{64}$/;
 export const streamId = /^[a-f0-9]{32}$/;
 export const peerFrameLimit = 65535;
+// Trystero's 16 KiB inline action includes its header and stream metadata.
+// Binary Noise records below this limit avoid a bulk offer/accept round trip.
+export const peerInlineFrameLimit = 16000;
 export const randomStream = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 export function peerFrame(value) {
   if (value instanceof ArrayBuffer && value.byteLength <= peerFrameLimit) return value;
@@ -151,7 +154,7 @@ export function createNetwork(connect) {
       // warnOnRelayFailure:false keeps individual relay failures (rate limits, IP
       // blocks, offline hosts) out of the console; the room still fails over to the
       // remaining relays and the UI surfaces the overall connection state.
-      const relayConfig = type === 'supabase' ? {supabaseKey:key} : urls ? {urls, redundancy:urls.length, warnOnRelayFailure:false} : {warnOnRelayFailure:false};
+      const relayConfig = type === 'supabase' ? {supabaseKey:key} : urls ? {urls, warnOnRelayFailure:false} : {warnOnRelayFailure:false};
       const strategy = gatewayProviders.includes(type) ? websocket : strategies[type];
       return {type, roomHash:room, room:strategy({
         appId:gatewayProviders.includes(type) ? appId + ':' + type : url || appId,

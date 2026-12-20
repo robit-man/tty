@@ -1,5 +1,7 @@
 # Decentralized transport
 
+See the [transport performance audit](transport-optimization.md) for the protocol documentation, per-carrier implementation checks and measured browser qualification.
+
 A TTY Relay key is a 32-byte capability written as 64 hexadecimal characters. Use the same key when the hosting site, broker, network, or IP address changes. The Quick Tunnel host retains the key in its existing private identity file. Cycling the key revokes the old capability and changes its rendezvous identifiers.
 
 The browser converts the key into an unpadded Base64URL token locally. The lookup and admission values are the lowercase SHA-256 digests of UTF-8 strings formed by appending that token to `tty-relay-lookup-v1:` and `tty-relay-admission-v1:` respectively. Brokers receive derived identifiers, ciphertext, and operational metadata. SSH usernames and authentication are carried inside Noise. A person with the capability can authenticate as a Noise peer. SSH still verifies the host and authenticates the remote account.

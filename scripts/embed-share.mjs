@@ -48,10 +48,10 @@ let rendered = existing;
 }
 for (const [name, install] of [
   ['tty-share', 'window.TTYShare = createTTYShare(window.TTYShareVendor.connect, location, (...args) => window.TTYNetwork.shareRelay(...args));'],
-  ['tty-noise', `window.TTYTerminalSocket = function (host, secret, desktop, activeCarrier) {
+  ['tty-noise', `window.TTYTerminalSocket = function (host, secret, desktop, activeCarrier, hostOnly) {
   const network = window.TTYNetwork;
   return network && host.startsWith('relay.')
-    ? new RacingSocket(host, secret, desktop, network, activeCarrier) : new NoiseSocket(host, secret, desktop);
+    ? new RacingSocket(host, secret, desktop, network, activeCarrier, hostOnly) : new NoiseSocket(host, secret, desktop);
 };`],
   ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
   ['tty-file-browser', 'window.TTYFileBrowser = {fileBreadcrumbs, fileEntry, fileMatches, compareFiles};'],

@@ -37,9 +37,13 @@ export async function forwardNkn(session, socket) {
     const prefix = Buffer.alloc(2);
     prefix.writeUInt16BE(data.length);
     queued += data.length;
+    if (queued >= 1024 * 1024) socket.pause();
     write = write.then(() => {
       if (!closed) return session.write(Buffer.concat([prefix, data]));
-    }).catch(close).finally(() => { queued -= data.length; });
+    }).catch(close).finally(() => {
+      queued -= data.length;
+      if (queued < 256 * 1024 && !closed && socket.readyState === WebSocket.OPEN) socket.resume();
+    });
   });
   try {
     while (!closed && socket.readyState === WebSocket.OPEN) {

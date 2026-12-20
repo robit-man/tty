@@ -5,7 +5,7 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
   const controller = new AbortController();
   const [prefix, id] = topic.split('.out.');
   const url = route.url.replace(/\/$/, '') + '/v1/mesh/' + prefix + '/' + id;
-  let closed = false, outbound = Promise.resolve(), queued = 0;
+  let closed = false, outbound = Promise.resolve(), queued = 0, longPoll = false;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -16,7 +16,8 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
     const signal = stream ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]);
     while (true) {
       const response = await fetch(url, {method, body, redirect:'error', credentials:'omit', cache:'no-store',
-        headers:{...(body ? {'Content-Type':'application/octet-stream'} : {}), ...(stream ? {Accept:'text/event-stream'} : {})}, signal});
+        headers:{...(body ? {'Content-Type':'application/octet-stream'} : {}),
+          ...(stream ? {Accept:'text/event-stream'} : method === 'GET' && longPoll ? {Prefer:'wait=2'} : {})}, signal});
       if (response.status === 200) return response;
       await response.body?.cancel();
       // An overflowing mailbox rejects this frame before it can be queued.
@@ -71,14 +72,21 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
     failed();
   };
   const poll = async () => {
+    let lastFrame = performance.now();
     while (!closed) {
-      if (!await read(await request('GET'))) await new Promise(resolve => setTimeout(resolve, 300));
+      const started = performance.now();
+      if (await read(await request('GET'))) lastFrame = performance.now();
+      else if (!longPoll || performance.now() - started < 1000) {
+        await new Promise(resolve => setTimeout(resolve, performance.now() - lastFrame < 2000 ? 50 : 300));
+      }
     }
   };
   signal.addEventListener('abort', close, {once:true});
   try {
     signal.throwIfAborted();
-    await (await request('PUT')).body?.cancel();
+    const registered = await request('PUT');
+    longPoll = registered.headers.get('TTY-Mailbox-Long-Poll') === '1';
+    await registered.body?.cancel();
     signal.throwIfAborted();
     void (route.type === 'sse' ? events() : poll()).catch(failed);
     return {close, publish(_name, packet) {

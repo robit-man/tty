@@ -3,13 +3,19 @@ import {finalizeEvent, generateSecretKey, verifyEvent} from 'nostr-tools/pure';
 const eventKind = 25081;
 const textLimit = 100000;
 const base64 = bytes => {
+  if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
   let text = '';
-  for (const byte of bytes) text += String.fromCharCode(byte);
+  for (let offset = 0; offset < bytes.length; offset += 0x4000) {
+    text += String.fromCharCode(...bytes.subarray(offset, offset + 0x4000));
+  }
   return btoa(text);
 };
 function decode(content, receive) {
   if (typeof content !== 'string' || content.length > textLimit) return;
-  try { receive(Uint8Array.from(atob(content), char => char.charCodeAt(0))); } catch (_) {}
+  try {
+    receive(typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(content) :
+      Uint8Array.from(atob(content), char => char.charCodeAt(0)));
+  } catch (_) {}
 }
 
 export function textBroker(route, topic, receive, disconnected, signal) {

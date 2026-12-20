@@ -147,3 +147,45 @@ test('native HTTP mailbox preserves v22 binary envelope and isolates client stre
     await new Promise(resolve => service.close(resolve));
   }
 });
+
+test('mailbox long poll wakes on delivery while preserving legacy polling and SSE queue order', async () => {
+  const service = meshMailbox();
+  await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
+  const client = 'c'.repeat(32);
+  const room = 'http://127.0.0.1:' + service.address().port + '/v1/mesh/tty.host.v1.' + '2'.repeat(64) + '/';
+  const node = room + 'node', peer = room + client;
+  const envelope = value => Buffer.concat([Buffer.from(client), Buffer.of(1), Buffer.alloc(50000, value)]);
+  try {
+    const register = await fetch(node, {method:'PUT'});
+    assert.equal(register.headers.get('TTY-Mailbox-Long-Poll'), '1');
+    await fetch(peer, {method:'PUT'});
+    const waiting = fetch(node, {headers:{Prefer:'wait=2'}});
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal((await fetch(node)).status, 409, 'Only one poll may dequeue a mailbox at a time');
+    const sent = performance.now();
+    assert.equal((await fetch(peer, {method:'POST', body:envelope(5)})).status, 200);
+    assert.deepEqual(Buffer.from(await (await waiting).arrayBuffer()), envelope(5));
+    assert(performance.now() - sent < 500, 'Long poll did not wake promptly');
+    assert.equal((await (await fetch(node)).arrayBuffer()).byteLength, 0);
+
+    for (let i = 0; i < 8; i++) assert.equal((await fetch(node, {method:'POST', body:envelope(i)})).status, 200);
+    const stream = await fetch(peer, {headers:{Accept:'text/event-stream'}});
+    const reader = stream.body.getReader(), decoder = new TextDecoder();
+    let buffer = '', received = 0;
+    try {
+      while (received < 8) {
+        const {value, done} = await reader.read();
+        assert.equal(done, false);
+        buffer += decoder.decode(value, {stream:true});
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const line = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          assert.deepEqual(Buffer.from(line.slice(6), 'base64'), envelope(received++).subarray(32));
+        }
+      }
+    } finally { await reader.cancel(); }
+  } finally {
+    await new Promise(resolve => service.close(resolve));
+  }
+});

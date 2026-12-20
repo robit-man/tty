@@ -94,8 +94,11 @@ function mqtt(url, topic, receive, disconnected, signal) {
       client.subscribe(topic, {qos:0}, (error, granted) => {
         if (error || granted?.[0]?.qos !== 0) { fail(); return; }
         signal.removeEventListener('abort', fail);
-        resolve({close, publish:(name, packet) => client.publish(name, packet, {qos:0}, error => {
-          if (error) fail();
+        resolve({close, publish:(name, packet) => new Promise((done, reject) => {
+          client.publish(name, packet, {qos:0}, error => {
+            if (error) { fail(); reject(error); }
+            else done();
+          });
         })});
       });
     });
@@ -119,10 +122,14 @@ async function openBroker(route, token, signal, profile, connectNATS) {
   wire.frameLimit = limit;
   wire.profile = profile;
 
-  function finish() {
+  function finish(pending) {
     if (state === 3) return;
     state = 3;
-    connection?.close();
+    if (pending) {
+      let timer;
+      void Promise.race([pending, new Promise(resolve => { timer = setTimeout(resolve, 750); })])
+        .catch(() => {}).finally(() => { clearTimeout(timer); connection?.close(); });
+    } else connection?.close();
     wire.dispatchEvent(new Event('close'));
   }
   function receive(packet) {
@@ -147,10 +154,14 @@ async function openBroker(route, token, signal, profile, connectNATS) {
     return publish(1, bytes);
   };
   wire.close = () => {
+    let pending;
     if (state === 1) {
-      try { publish(2, new Uint8Array()); } catch (_) {}
+      try {
+        const sent = publish(2, new Uint8Array());
+        pending = connection.flush ? Promise.resolve(sent).then(() => connection.flush()) : sent;
+      } catch (_) {}
     }
-    finish();
+    finish(pending);
   };
 
   try {
@@ -179,7 +190,7 @@ export function brokerCandidates(routes, token, connectNATS, hostOnly = false) {
   const ordered = routes.flatMap(route => {
     const profiles = route.type === 'relay' ? ['relay'] : brokerProfiles.filter(profile => !route.espOnly || profile === 'esp');
     return profiles.map(profile => {
-      const key = JSON.stringify([route.type, route.url, profile]);
+      const key = JSON.stringify([token, route.type, route.url, profile]);
       return {route, profile, key, health:healthByRoute.get(key)};
     });
   }).sort((a, b) => (b.health?.success || 0) - (a.health?.success || 0));
@@ -194,7 +205,7 @@ export function brokerCandidates(routes, token, connectNATS, hostOnly = false) {
       const failures = Math.min(5, (healthByRoute.get(key)?.failures ?? 0) + 1);
       remember({failures, until:Date.now() + (500 * 2 ** failures) * (1 + Math.random() / 4)});
     }
-    return async signal => {
+    const open = async signal => {
       await waitFor(signal, delay);
       try {
         const wire = profile === 'relay' ? await openRelay(route.url, token, signal) :
@@ -207,6 +218,8 @@ export function brokerCandidates(routes, token, connectNATS, hostOnly = false) {
         throw error;
       }
     };
+    open.profile = profile;
+    return open;
   });
   return candidates;
 }

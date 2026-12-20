@@ -66,6 +66,8 @@ export function wakuGateway({rest, shard, origins = [], tls} = {}) {
 
   async function subscribe({signal, deliver, setReady, hasSubscribers}) {
     let subscribed = false;
+    let activeUntil = 0;
+    let hadSubscribers = false;
     while (!signal.aborted) {
       let delay = 200;
       try {
@@ -76,14 +78,22 @@ export function wakuGateway({rest, shard, origins = [], tls} = {}) {
           subscribed = true;
           setReady(true);
         }
-        if (!hasSubscribers()) delay = 500;
+        if (!hasSubscribers()) {
+          hadSubscribers = false;
+          delay = 100;
+        }
         else {
+          if (!hadSubscribers) activeUntil = Date.now() + 2000;
+          hadSubscribers = true;
           const reply = await request(messages, undefined, signal);
           if (!reply.ok) {
             await reply.body?.cancel();
             throw new Error('Waku message retrieval failed.');
           }
-          for (const entry of await readBatch(reply)) distribute(entry, deliver);
+          const batch = await readBatch(reply);
+          if (batch.length) activeUntil = Date.now() + 2000;
+          for (const entry of batch) distribute(entry, deliver);
+          if (Date.now() < activeUntil) delay = 50;
         }
       } catch (_) {
         subscribed = false;

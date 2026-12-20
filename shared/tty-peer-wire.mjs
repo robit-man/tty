@@ -1,4 +1,4 @@
-import {decodeHex, peerFrame, peerProof, randomStream} from './tty-network.mjs';
+import {decodeHex, peerFrame, peerInlineFrameLimit, peerProof, randomStream} from './tty-network.mjs';
 
 const quiet = () => {};
 
@@ -65,6 +65,8 @@ export function peerWires({type, room, roomHash}, hostKey, onError = quiet) {
     const providerLabel = {waku:'Waku', zenoh:'Zenoh', matrix:'Matrix'}[type] || type;
     wire.route = providerLabel + ' / WebRTC';
     wire.carrier = 'WebRTC';
+    wire.preferredFrameLimit = peerInlineFrameLimit;
+    Object.defineProperty(wire, 'bufferedAmount', {get:() => queued});
     wire.send = data => {
       if (state !== 1) return;
       queued += data.byteLength;
@@ -74,6 +76,7 @@ export function peerWires({type, room, roomHash}, hostKey, onError = quiet) {
       }
       pending = pending.then(() => state === 1 ? frame.send(data, {target:entry.peer, metadata:id}) : undefined)
         .catch(() => entry.close()).finally(() => { queued -= data.byteLength; });
+      return pending;
     };
     wire.close = () => entry.close();
     streams.set(id, entry);

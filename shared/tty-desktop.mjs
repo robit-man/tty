@@ -515,11 +515,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     send({socket:session.socket}, {type:'desktop-upgrade'});
   }
 
-  function retryUpgrade() {
+  function retryUpgrade(retryAfter = 0) {
     cancelUpgrade();
     view.requestedUpgrade = false;
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
-    const delay = Math.min(60000, 10000 * 2 ** Math.min(view.upgradeFailures || 0, 3));
+    const backoff = Math.min(300000, 10000 * 2 ** Math.min(view.upgradeFailures || 0, 5));
+    const delay = Math.max(backoff, retryAfter);
     view.upgradeFailures = (view.upgradeFailures || 0) + 1;
     view.upgradeTimer = setTimeout(() => requestUpgrade(view.peer), delay);
   }
@@ -674,12 +675,23 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     const fastPath = peer.direct || peer.socket.route?.endsWith(' / WebRTC');
     send(peer, {type:'desktop-stream', selection:peer.selection, width:frameWidth,
       quality:fastPath ? qualities.at(-1) : qualities[peer.level], window:fastPath ? 4 : 2, hidden:document.hidden});
+    peer.lastAck = performance.now();
     streamDeadline(peer);
   }
 
   function acknowledgeFrame(peer, seq, resync = false) {
     send(peer, {type:'desktop-stream-ack', selection:peer.selection, seq, resync, hidden:document.hidden});
+    peer.lastAck = performance.now();
     streamDeadline(peer);
+  }
+
+  function standbyKeepalive(peer) {
+    clearTimeout(peer.timer);
+    peer.timer = setTimeout(() => {
+      if (view.standby !== peer) return;
+      send(peer, {type:'desktop-list'});
+      streamDeadline(peer);
+    }, 30000);
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -913,6 +925,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     }
     view.standby = null;
     view.peer = peer;
+    clearTimeout(peer.timer);
     peer.width = peer.height = 0;
     audio.attach(peer);
     control.disabled = !peer.canControl;
@@ -1025,6 +1038,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       audio.receive(peer, reply);
     } else if (reply.type === 'desktop-clipboard-data' || reply.type === 'desktop-clipboard-result') {
       receiveClipboard(peer, reply);
+    } else if (reply.type === 'desktop-sources' && view.standby === peer) {
+      peer.sources = sourceList(reply.sources);
+      clearTimeout(peer.deadline);
+      standbyKeepalive(peer);
     } else if (reply.type === 'desktop-sources' && view.peer === peer) {
       const previous = selectedSource;
       peer.sources = sourceList(reply.sources);
@@ -1036,7 +1053,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     } else if (reply.type === 'desktop-selected') {
       if (reply.source === peer.source && (!peer.tileSize || reply.selection === peer.selection)) {
         peer.selecting = false;
-        if (view.standby === peer) clearTimeout(peer.deadline);
+        if (view.standby === peer) {
+          clearTimeout(peer.deadline);
+          standbyKeepalive(peer);
+        }
         else if (peer.stream) startStream(peer);
         else requestFrame(peer, 0);
       }
@@ -1055,7 +1075,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       peer.frame = {bytes:new Uint8Array(reply.bytes), offset:0, reply,
         selection:peer.stream ? reply.selection : peer.selection};
     } else if (reply.type === 'desktop-stream-idle') {
-      if (peer.stream && !peer.selecting && reply.selection === peer.selection) streamDeadline(peer);
+      if (view.standby !== peer && peer.stream && !peer.selecting && reply.selection === peer.selection) {
+        if (performance.now() - peer.lastAck >= 30000) acknowledgeFrame(peer, 0);
+        else streamDeadline(peer);
+      }
     } else if (reply.type === 'desktop-unchanged') {
       if (!peer.stream && !peer.selecting) frameFinished(peer, false);
     } else if (reply.type === 'desktop-unavailable') {
@@ -1082,7 +1105,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function connect(host, key, direct = false) {
-    const socket = new TerminalSocket(host, key, direct);
+    const socket = new TerminalSocket(host, key, direct, undefined, true);
     const peer = {socket, direct, ready:false, level:direct ? 4 : 3, avg:130, fast:0, sequence:0, selection:0};
     socket.onmessage = ({data}) => receive(peer, data);
     socket.onclose = () => channelLost(peer);
@@ -1116,7 +1139,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function onSignal(reply) {
     if (reply?.type === 'desktop-upgrade-unavailable' && view.requestedUpgrade && !view.peer?.direct) {
-      retryUpgrade();
+      const delay = Number.isSafeInteger(reply.retryAfter) && reply.retryAfter > 0 ? Math.min(300, reply.retryAfter) * 1000 : 0;
+      retryUpgrade(delay);
       return;
     }
     if (reply?.type !== 'desktop-offer' ||

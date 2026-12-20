@@ -67,7 +67,7 @@ try {
   while (wire.readyState !== WebSocket.CLOSED) {
     const data = await record(17, peerFrameLimit);
     if (!await opened || wire.readyState !== WebSocket.OPEN) break;
-    wire.send(data);
+    await wire.send(data);
   }
 } catch (_) {
   // The parent owns the connection race and handles an unsuccessful candidate.

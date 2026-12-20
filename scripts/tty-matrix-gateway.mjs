@@ -60,9 +60,9 @@ export function matrixGateway({homeserver, token, peers, origins = [], tls} = {}
     let since, backoff = 1000;
     while (!signal.aborted) {
       try {
-        const query = new URLSearchParams({timeout:since ? '2000' : '0', filter, set_presence:'offline'});
+        const query = new URLSearchParams({timeout:since ? '10000' : '0', filter, set_presence:'offline'});
         if (since) query.set('since', since);
-        const response = await request('sync?' + query, {}, signal, 5500);
+        const response = await request('sync?' + query, {}, signal, 15000);
         if (!response.ok) {
           await response.body?.cancel();
           throw new Error('Matrix device sync failed.');
