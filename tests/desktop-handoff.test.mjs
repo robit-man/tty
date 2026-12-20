@@ -323,10 +323,36 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.equal(resumed.sent.at(-1).seq, 5);
     assert.equal(resumed.sent.at(-1).resync, false);
     assert.equal(resumed.sent.some(message => message.type === 'desktop-frame'), false);
+
+    desktop.onSignal(session, offer);
+    const fast = sockets.at(-1);
+    await fast.message({...ready, tileSize:96, stream:1});
+    await fast.message({type:'desktop-selected', source:'blue', selection:1});
+    assert.equal(fast.sent.at(-1).window, 4);
+    await fast.message({...revision, seq:1, base:0});
+    await fast.pixels();
+    assert.equal(desktop.route(session), 'Cloudflare Tunnel');
+    assert.equal(resumed.closed, undefined);
+    assert.deepEqual(resumed.sent.at(-1), {type:'desktop-select', source:'blue', selection:2});
+    const pauseMark = resumed.sent.length;
+    // Drain a frame sent before the old provider received its selection reset.
+    await resumed.message({...revision, seq:6, base:5, tiles:[0]});
+    await resumed.pixels();
+    await resumed.message({type:'desktop-selected', source:'blue', selection:2});
+    assert.equal(resumed.sent.length, pauseMark);
+    fast.onclose();
+    assert.equal(sockets.at(-1), fast, 'Failback must not create a new relay socket');
+    assert.deepEqual(resumed.sent.at(-1), {type:'desktop-select', source:'blue', selection:3});
+    await resumed.message({type:'desktop-selected', source:'blue', selection:3});
+    assert.equal(resumed.sent.at(-1).type, 'desktop-stream');
+    await resumed.message({...revision, selection:3, seq:7, base:0});
+    await resumed.pixels();
+    assert.equal(desktop.route(session), 'TTY Relay');
+    assert.equal(resumed.sent.at(-1).seq, 7);
     resumed.onclose();
     assert.equal(desktop.open(session), false);
     t.mock.timers.tick(10000);
-    assert.equal(sockets.at(-1), resumed);
+    assert.equal(sockets.at(-1), fast);
   } finally {
     desktop.disconnect(session);
   }

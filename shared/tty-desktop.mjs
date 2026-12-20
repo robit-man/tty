@@ -324,7 +324,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const quickHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/;
   const maxFrame = 4 * 1024 * 1024;
   const maxClipboard = 1024 * 1024, clipboardChunk = 2048;
-  const view = {peer:null, candidate:null, attempts:0, failures:0, control:false, wantsControl:true};
+  const view = {peer:null, candidate:null, standby:null, attempts:0, failures:0, control:false, wantsControl:true};
   const audio = desktopAudio($('audio'), $('microphone'), $('audio-status'), () => view.peer, send);
   const listeners = new AbortController();
   const observer = new ResizeObserver(() => {
@@ -479,6 +479,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     peer.socket.close();
   }
 
+  function closeStandby() {
+    const peer = view.standby;
+    view.standby = null;
+    closePeer(peer);
+  }
+
   function dropPeer() {
     releaseInput();
     closeClipboard();
@@ -524,6 +530,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     clearTimeout(view.retryTimer);
     cancelUpgrade();
+    closeStandby();
     dropPeer();
     audio.close();
     listeners.abort();
@@ -715,7 +722,17 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       releaseInput();
       closeClipboard();
       view.control = false;
-      closePeer(view.peer);
+      const previous = view.peer;
+      if (previous?.stream && peer.direct) {
+        // Reset the old provider's frame selection without starting another
+        // stream. The authenticated broker channel remains ready for failback.
+        view.standby = previous;
+        previous.painted = false;
+        clearTimeout(previous.timer);
+        send(previous, {type:'desktop-control', enabled:false});
+        if (previous.audio) send(previous, {type:'desktop-audio', direction:'playback', enabled:false});
+        selectPeerSource(previous, previous.source);
+      } else closePeer(previous);
       view.peer = peer;
       view.candidate = null;
       view.upgradeFailures = 0;
@@ -888,8 +905,36 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     }, delay);
   }
 
+  function activateStandby() {
+    const peer = view.standby;
+    if (!peer || peer.socket.readyState !== WebSocket.OPEN) {
+      closeStandby();
+      return false;
+    }
+    view.standby = null;
+    view.peer = peer;
+    peer.width = peer.height = 0;
+    audio.attach(peer);
+    control.disabled = !peer.canControl;
+    if (peer.sources.some(source => source.id === selectedSource)) {
+      updateSourceMenu(peer);
+      selectPeerSource(peer, selectedSource);
+    } else {
+      // A new window may have appeared while the direct channel was active.
+      peer.refreshSelection = true;
+      streamDeadline(peer);
+      send(peer, {type:'desktop-list'});
+    }
+    retryUpgrade();
+    return true;
+  }
+
   function channelLost(peer, problem = '') {
     if (closed || suspended) return;
+    if (view.standby === peer) {
+      closeStandby();
+      return;
+    }
     if (view.candidate === peer) {
       view.candidate = null;
       closePeer(peer);
@@ -904,10 +949,13 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     view.requestedUpgrade = false;
     reconnectNotice(problem);
     if (problem) {
+      closeStandby();
       canvas.hidden = true;
       context.clearRect(0, 0, canvas.width, canvas.height);
       setup.hidden = !/enroll|guacd/i.test(problem);
-    } else if (peer.direct) fallback();
+    } else if (peer.direct) {
+      if (!activateStandby()) fallback();
+    }
     else scheduleReconnect();
   }
 
@@ -916,6 +964,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     clearTimeout(view.retryTimer);
     view.retryTimer = 0;
     cancelUpgrade();
+    closeStandby();
     dropPeer();
     reconnectNotice();
   }
@@ -929,7 +978,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   async function receive(peer, data) {
-    if (view.peer !== peer && view.candidate !== peer) return;
+    if (view.peer !== peer && view.candidate !== peer && view.standby !== peer) return;
     if (data instanceof ArrayBuffer) {
       if (peer.readGuacamole) peer.readGuacamole(data);
       else await pixels(peer, data);
@@ -980,11 +1029,15 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       const previous = selectedSource;
       peer.sources = sourceList(reply.sources);
       updateSourceMenu(peer);
-      if (previous !== selectedSource) selectSource(peer);
+      if (peer.refreshSelection) {
+        peer.refreshSelection = false;
+        selectPeerSource(peer, selectedSource);
+      } else if (previous !== selectedSource) selectSource(peer);
     } else if (reply.type === 'desktop-selected') {
       if (reply.source === peer.source && (!peer.tileSize || reply.selection === peer.selection)) {
         peer.selecting = false;
-        if (peer.stream) startStream(peer);
+        if (view.standby === peer) clearTimeout(peer.deadline);
+        else if (peer.stream) startStream(peer);
         else requestFrame(peer, 0);
       }
     } else if (reply.type === 'desktop-frame') {
