@@ -17,12 +17,13 @@ export async function httpBroker(route, topic, receive, disconnected, signal) {
     while (true) {
       const response = await fetch(url, {method, body, redirect:'error', credentials:'omit', cache:'no-store',
         headers:{...(body ? {'Content-Type':'application/octet-stream'} : {}),
-          ...(stream ? {Accept:'text/event-stream'} : method === 'GET' && longPoll ? {Prefer:'wait=2'} : {})}, signal});
+          ...(stream ? {Accept:'text/event-stream'} : method !== 'PUT' && longPoll ? {Prefer:'wait=2'} : {})}, signal});
       if (response.status === 200) return response;
+      const retryAfter = Number(response.headers.get('Retry-After'));
       await response.body?.cancel();
       // An overflowing mailbox rejects this frame before it can be queued.
       if (method !== 'POST' || response.status !== 429) throw new Error('TTY HTTP broker refused the request.');
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise(resolve => setTimeout(resolve, Math.min(3500, Math.max(100, retryAfter * 1000 || 100))));
       signal.throwIfAborted();
     }
   };

@@ -179,14 +179,18 @@ export class NoiseSocket {
   }
 }
 export class RacingSocket {
-  constructor(host, secret, desktop, network, activeCarrier, hostOnly = Boolean(activeCarrier)) {
+  constructor(host, secret, desktop, network, activeCarrier, hostOnly = Boolean(activeCarrier), independent = false) {
     this.controller = new AbortController();
     this.candidates = new Set();
     this.queue = [];
     this.running = 0;
-    this.activeCarrier = activeCarrier;
-    const opens = network.browserRoutes(secret, hostOnly);
-    this.pending = (network.relay ? 1 : 0) + opens.length + (network.discover ? 1 : 0);
+    this.concurrency = independent ? 3 : 8;
+    this.activeCarrier = independent ? undefined : activeCarrier;
+    const excluded = independent ? activeCarrier : undefined;
+    const eligible = open => !excluded || open.carrier !== excluded;
+    const opens = network.browserRoutes(secret, hostOnly).filter(eligible);
+    const legacy = network.relay && excluded !== 'TTY Relay';
+    this.pending = (legacy ? 1 : 0) + opens.length + (network.discover ? 1 : 0);
     this.timer = setTimeout(() => this.fail(), 18000);
     const signal = this.controller.signal;
     const start = async open => {
@@ -195,6 +199,7 @@ export class RacingSocket {
         const candidate = await open();
         wire = candidate.wire;
         signal.throwIfAborted();
+        if (excluded && (wire.carrier || wire.route) === excluded) throw new Error('Carrier already in use.');
         if (wire.readyState >= WebSocket.CLOSING) throw new Error('TTY route disconnected.');
         this.add(new NoiseSocket(host, secret, desktop, wire));
       } catch (_) {
@@ -206,15 +211,16 @@ export class RacingSocket {
       this.queue.push(() => start(async () => ({wire:await open(signal)})));
       this.advance();
     };
-    if (network.relay) {
+    if (legacy) {
       const address = network.capabilityToken(host.slice(6)) === secret ? undefined : host.slice(6);
       queue(signal => network.openRelay('wss://tty.pointblankllc.com', secret, signal, address));
     }
     for (const open of opens) queue(open);
     if (network.discover) void network.discover(secret, signal, hostOnly).then(discovered => {
       if (signal.aborted) return;
-      this.pending += discovered.length;
-      for (const open of discovered) queue(open);
+      const available = discovered.filter(eligible);
+      this.pending += available.length;
+      for (const open of available) queue(open);
     }).catch(() => {}).finally(() => this.rejected(false));
     if (!this.pending) queueMicrotask(() => this.fail());
   }
@@ -278,7 +284,7 @@ export class RacingSocket {
   }
 
   advance() {
-    while (!this.controller.signal.aborted && this.running < 8 && this.queue.length) {
+    while (!this.controller.signal.aborted && this.running < this.concurrency && this.queue.length) {
       this.running++;
       void this.queue.shift()();
     }

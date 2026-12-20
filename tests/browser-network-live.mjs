@@ -86,10 +86,10 @@ try {
         wire.close();
       });
       await page.waitForFunction(expected => window.fixtureSockets.length > 1 &&
-        window.fixtureSockets.at(-1).route === expected && window.fixtureSockets.at(-1).readyState === 1,
+        window.fixtureSockets.findLast(socket => !socket.parallelLane && socket.readyState === 1)?.route === expected,
       alternative.type + ' / WebRTC', {timeout:25000});
       await page.getByText(/Session \d+ reconnected\./).waitFor({timeout:9000});
-      await page.evaluate(() => window.fixtureSockets.at(-1).send(new TextEncoder().encode('tty-route-resumed\r')));
+      await page.evaluate(() => window.fixtureSockets.findLast(socket => !socket.parallelLane && socket.readyState === 1).send(new TextEncoder().encode('tty-route-resumed\r')));
       await page.getByText(/tty-route-resumed/).first().waitFor({timeout:9000});
       assert.equal(await readFile(fixture + '/auth-log', 'utf8'), before);
       console.log('PASS resumed the same PTY over', alternative.type, 'after closing', current);

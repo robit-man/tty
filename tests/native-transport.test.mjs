@@ -148,6 +148,27 @@ test('native HTTP mailbox preserves v22 binary envelope and isolates client stre
   }
 });
 
+test('negotiated mailbox publications wait for queue capacity instead of receiving 429', async () => {
+  const service = meshMailbox();
+  await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
+  const id = 'b'.repeat(32);
+  const room = 'http://127.0.0.1:' + service.address().port + '/v1/mesh/tty.esp.v1.' + '3'.repeat(64) + '/';
+  const node = room + 'node', peer = room + id;
+  const frame = Buffer.concat([Buffer.from(id), Buffer.of(1), Buffer.alloc(48, 1)]);
+  const last = Buffer.concat([Buffer.from(id), Buffer.of(1), Buffer.alloc(48, 2)]);
+  try {
+    await fetch(node, {method:'PUT'});
+    await fetch(peer, {method:'PUT'});
+    for (let i = 0; i < 32; i++) assert.equal((await fetch(peer, {method:'POST', body:frame})).status, 200);
+    const waiting = fetch(peer, {method:'POST', headers:{Prefer:'wait=2'}, body:last});
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(Buffer.from(await (await fetch(node)).arrayBuffer()), frame);
+    assert.equal((await waiting).status, 200);
+    for (let i = 0; i < 31; i++) assert.deepEqual(Buffer.from(await (await fetch(node)).arrayBuffer()), frame);
+    assert.deepEqual(Buffer.from(await (await fetch(node)).arrayBuffer()), last);
+  } finally { await new Promise(resolve => service.close(resolve)); }
+});
+
 test('mailbox long poll wakes on delivery while preserving legacy polling and SSE queue order', async () => {
   const service = meshMailbox();
   await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));

@@ -9,12 +9,14 @@ const retention = 90000;
 export function meshMailbox({origin = '*', tls} = {}) {
   const topics = new Map();
   let allocated = 0;
+  let waitingBytes = 0, waitingCount = 0;
 
   function dispose(mailbox) {
     for (const packet of mailbox.queue) allocated -= packet.length;
     mailbox.queue.length = 0;
     mailbox.stream?.end();
     mailbox.waiter?.();
+    for (const writer of [...(mailbox.writers ?? [])]) writer.finish(404);
   }
   function sweep() {
     const now = Date.now();
@@ -51,11 +53,44 @@ export function meshMailbox({origin = '*', tls} = {}) {
     return true;
   }
 
+  function drainWriters(mailbox) {
+    while (mailbox.writers?.length) {
+      const writer = mailbox.writers[0];
+      if (writer.response.destroyed) writer.finish();
+      else if (deliver(mailbox, writer.packet)) writer.finish(200);
+      else break;
+    }
+  }
+
+  function waitForCapacity(mailbox, packet, response, reply, seconds) {
+    const writers = mailbox.writers ??= [];
+    if (writers.length >= 8 || waitingCount >= 64 || waitingBytes + packet.length > 4 * 1024 * 1024) {
+      reply(429);
+      return;
+    }
+    waitingCount++;
+    waitingBytes += packet.length;
+    const writer = {packet, response, finish(status) {
+      const index = writers.indexOf(writer);
+      if (index < 0) return;
+      writers.splice(index, 1);
+      waitingBytes -= packet.length;
+      waitingCount--;
+      clearTimeout(timer);
+      if (status && !response.destroyed) reply(status);
+    }};
+    const timer = setTimeout(() => writer.finish(429), seconds * 1000);
+    writers.push(writer);
+    response.once('close', () => writer.finish());
+    drainWriters(mailbox);
+  }
+
   const handle = async (request, response) => {
     const headers = {'Cache-Control':'no-store', 'Access-Control-Allow-Origin':origin,
-      'TTY-Mailbox-Long-Poll':'1', 'Access-Control-Expose-Headers':'TTY-Mailbox-Long-Poll'};
+      'TTY-Mailbox-Long-Poll':'1', 'Access-Control-Expose-Headers':'TTY-Mailbox-Long-Poll, Retry-After'};
     function reply(status, data = Buffer.alloc(0)) {
-      response.writeHead(status, {...headers, 'Content-Length':data.length, 'Content-Type':'application/octet-stream'}).end(data);
+      response.writeHead(status, {...headers, ...(status === 429 ? {'Retry-After':'1'} : {}),
+        'Content-Length':data.length, 'Content-Type':'application/octet-stream'}).end(data);
     }
     try {
       const match = pathPattern.exec(request.url);
@@ -93,6 +128,7 @@ export function meshMailbox({origin = '*', tls} = {}) {
           response.once('close', () => {
             if (mailbox.stream === response) delete mailbox.stream;
             mailbox.expires = Date.now() + retention;
+            drainWriters(mailbox);
           });
           const drain = () => {
             while (mailbox.queue.length && !response.destroyed && !response.writableNeedDrain) {
@@ -100,6 +136,7 @@ export function meshMailbox({origin = '*', tls} = {}) {
               allocated -= packet.length;
               response.write('data: ' + packet.toString('base64') + '\n\n');
             }
+            drainWriters(mailbox);
           };
           response.on('drain', drain);
           drain();
@@ -108,7 +145,11 @@ export function meshMailbox({origin = '*', tls} = {}) {
         const packet = mailbox.queue.shift();
         if (packet) allocated -= packet.length;
         const preference = /(?:^|,\s*)wait=([1-2])(?:\s*,|$)/.exec(request.headers.prefer ?? '');
-        if (packet || !preference) { reply(200, packet); return; }
+        if (packet || !preference) {
+          reply(200, packet);
+          drainWriters(mailbox);
+          return;
+        }
         const finish = data => {
           clearTimeout(timeout);
           if (mailbox.waiter === finish) delete mailbox.waiter;
@@ -122,6 +163,7 @@ export function meshMailbox({origin = '*', tls} = {}) {
           clearTimeout(timeout);
           if (mailbox.waiter === finish) delete mailbox.waiter;
         });
+        drainWriters(mailbox);
         return;
       }
       const length = Number(request.headers['content-length']);
@@ -140,7 +182,11 @@ export function meshMailbox({origin = '*', tls} = {}) {
           (packet[32] === 1 ? size < 50 : packet[32] !== 2 || size !== 33)) { reply(400); return; }
       const recipient = topic.get(id === 'node' ? target : 'node');
       if (!recipient) { reply(404); return; }
-      reply(deliver(recipient, id === 'node' ? packet.subarray(32) : packet) ? 200 : 429);
+      const frame = id === 'node' ? packet.subarray(32) : packet;
+      const preference = /(?:^|,\s*)wait=([1-2])(?:\s*,|$)/.exec(request.headers.prefer ?? '');
+      if (!recipient.writers?.length && deliver(recipient, frame)) reply(200);
+      else if (preference) waitForCapacity(recipient, frame, response, reply, Number(preference[1]));
+      else reply(429);
     } catch (_) {
       if (!response.headersSent) reply(400);
       else response.destroy();

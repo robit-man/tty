@@ -109,7 +109,7 @@ try {
   await page.getByText('SSH_RECEIVED:real-' + provider + '-signaling', {exact:true}).waitFor();
   await page.locator('#session-status').click();
   const carrier = native ? 'NATS' : 'WebRTC (' + label + ' signaling)';
-  assert.ok((await page.locator('.stats-session-detail').textContent()).endsWith(' · ' + carrier));
+  assert.ok((await page.locator('.stats-session-detail').textContent()).includes(' · ' + carrier));
   console.log('PASS Chromium authenticated a real OpenSSH session over ' + carrier + ' with Pointblank DNS blocked');
   if (process.env.TTY_SIGNAL_TEST_SHARE) {
     await page.locator('#session-status').click();

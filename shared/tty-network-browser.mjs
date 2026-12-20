@@ -19,14 +19,14 @@ try {
 
 export function browserRoutes(token) {
   return config.providers.flatMap(provider => {
-    if (provider.type === 'nkn') return provider.urls.map(url => async signal => {
+    if (provider.type === 'nkn') return provider.urls.map(url => Object.assign(async signal => {
       const address = await nknAddress(token);
       signal.throwIfAborted();
       const wire = new WebSocket(url.replace(/\/$/, '') + '/v1/nkn/' + address);
       wire.route = 'NKN';
       return wire;
-    });
-    return [async signal => {
+    }, {carrier:'NKN'}));
+    return [Object.assign(async signal => {
       if (typeof RTCPeerConnection !== 'function') throw new Error('WebRTC is unavailable.');
       signal.throwIfAborted();
       const address = token + ':' + provider.type;
@@ -60,7 +60,7 @@ export function browserRoutes(token) {
         release();
         throw error;
       }
-    }];
+    }, {carrier:'WebRTC'})];
   });
 }
 
@@ -77,8 +77,8 @@ window.TTYNetwork = Object.freeze({
   shareRelay:(invite, host, legacy) => shareRelay(config, connect, invite, host, legacy),
   browserRoutes: (token, hostOnly) => {
     const brokers = brokerCandidates(config.routes, token, window.TTYShareVendor.connect, hostOnly);
-    return [...brokers.filter(open => open.profile !== 'esp'), ...browserRoutes(token),
-      ...brokers.filter(open => open.profile === 'esp')];
+    return [...brokers.filter(open => !open.cooldown && open.profile !== 'esp'), ...browserRoutes(token),
+      ...brokers.filter(open => !open.cooldown && open.profile === 'esp'), ...brokers.filter(open => open.cooldown)];
   },
   discover: config.directory?.relays.length ? async (token, signal, hostOnly) => {
     const routes = await discoverRoutes(config.directory, token, signal);

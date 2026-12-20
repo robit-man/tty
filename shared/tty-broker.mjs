@@ -193,17 +193,19 @@ export function brokerCandidates(routes, token, connectNATS, hostOnly = false) {
       const key = JSON.stringify([token, route.type, route.url, profile]);
       return {route, profile, key, health:healthByRoute.get(key)};
     });
-  }).sort((a, b) => (b.health?.success || 0) - (a.health?.success || 0));
+  }).sort((a, b) => Number((a.health?.until || 0) > now) - Number((b.health?.until || 0) > now) ||
+    (b.health?.success || 0) - (a.health?.success || 0));
   const candidates = ordered.map(({route, profile, key, health}, index) => {
-    const delay = (health?.until > now ? Math.min(5000, health.until - now) : 0) +
+    const cooldown = Math.max(0, (health?.until || 0) - now);
+    const delay = cooldown +
       index * 90 + (profile === 'esp' ? 600 : 0);
     function remember(value) {
       if (!healthByRoute.has(key) && healthByRoute.size >= 96) healthByRoute.delete(healthByRoute.keys().next().value);
       healthByRoute.set(key, value);
     }
     function failed() {
-      const failures = Math.min(5, (healthByRoute.get(key)?.failures ?? 0) + 1);
-      remember({failures, until:Date.now() + (500 * 2 ** failures) * (1 + Math.random() / 4)});
+      const failures = Math.min(7, (healthByRoute.get(key)?.failures ?? 0) + 1);
+      remember({failures, until:Date.now() + Math.min(60000, 500 * 2 ** failures) * (1 + Math.random() / 4)});
     }
     const open = async signal => {
       await waitFor(signal, delay);
@@ -219,6 +221,9 @@ export function brokerCandidates(routes, token, connectNATS, hostOnly = false) {
       }
     };
     open.profile = profile;
+    open.cooldown = cooldown;
+    open.carrier = route.type === 'relay' ? (route.url.replace(/\/$/, '') === 'wss://tty.pointblankllc.com' ? 'TTY Relay' : 'WebSocket relay') :
+      route.type === 'sse' ? 'HTTPS' : route.type.toUpperCase();
     return open;
   });
   return candidates;
