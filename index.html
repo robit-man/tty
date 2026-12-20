@@ -2963,13 +2963,14 @@ class NoiseSocket {
   }
 }
 class RacingSocket {
-  constructor(host, secret, desktop, network, activeCarrier, hostOnly = Boolean(activeCarrier), independent = false) {
+  constructor(host, secret, desktop, network, activeCarrier, hostOnly = Boolean(activeCarrier), independent = false, preference) {
     this.controller = new AbortController();
     this.candidates = new Set();
     this.queue = [];
     this.running = 0;
     this.concurrency = independent ? 3 : 8;
     this.activeCarrier = independent ? undefined : activeCarrier;
+    this.preference = preference;
     const excluded = independent ? activeCarrier : undefined;
     const eligible = open => !excluded || open.carrier !== excluded;
     const opens = network.browserRoutes(secret, hostOnly).filter(eligible);
@@ -3050,6 +3051,10 @@ class RacingSocket {
   }
 
   priority(socket) {
+    if (this.preference === 'desktop') {
+      if (socket.carrier === this.activeCarrier) return 1;
+      return ['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier) ? 3 : 2;
+    }
     if (!this.activeCarrier) return 3;
     if (socket.carrier === 'HTTPS') return 1;
     return socket.carrier === this.activeCarrier ? 2 : 3;
@@ -3120,10 +3125,10 @@ class RacingSocket {
     this.onclose?.({secureError:'Couldn’t authenticate the machine over an available TTY route.'});
   }
 }
-window.TTYTerminalSocket = function (host, secret, desktop, activeCarrier, hostOnly, independent) {
+window.TTYTerminalSocket = function (host, secret, desktop, activeCarrier, hostOnly, independent, preference) {
   const network = window.TTYNetwork;
   return network && host.startsWith('relay.')
-    ? new RacingSocket(host, secret, desktop, network, activeCarrier, hostOnly, independent) : new NoiseSocket(host, secret, desktop);
+    ? new RacingSocket(host, secret, desktop, network, activeCarrier, hostOnly, independent, preference) : new NoiseSocket(host, secret, desktop);
 };
 })();
 </script>
@@ -23064,29 +23069,75 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     if (peer?.width) hooks.screenChanged?.();
   }
 
+  function desktopRank(peer) {
+    if (peer?.direct || peer?.socket.route === 'Cloudflare Tunnel') return 4;
+    if (peer?.socket.carrier === 'WebRTC' || peer?.socket.route?.endsWith(' / WebRTC')) return 3;
+    return ['NATS', 'WebSocket relay', 'TTY Relay'].includes(peer?.socket.carrier || peer?.socket.route) ? 2 : 1;
+  }
+
   function cancelUpgrade() {
     clearTimeout(view.upgradeTimer);
-    const candidate = view.candidate;
-    view.candidate = null;
+    clearTimeout(view.upgradeDeadline);
     view.offer = null;
-    closePeer(candidate);
+    if (view.candidate?.direct) {
+      const candidate = view.candidate;
+      view.candidate = null;
+      closePeer(candidate);
+    }
+  }
+
+  function cancelAlternate() {
+    clearTimeout(view.alternateTimer);
+    view.alternateTimer = 0;
+    if (view.candidate && !view.candidate.direct) {
+      const candidate = view.candidate;
+      view.candidate = null;
+      closePeer(candidate);
+    }
+  }
+
+  function scheduleAlternate(peer, wait = 1500) {
+    if (closed || suspended || view.peer !== peer || !peer?.stream || !peer.socket.carrier ||
+        view.candidate || view.standby || view.alternateTimer || !session.resume?.host.startsWith('relay.')) return;
+    view.alternateTimer = setTimeout(() => {
+      view.alternateTimer = 0;
+      if (view.peer !== peer || view.candidate || view.standby || closed || suspended) return;
+      try {
+        view.candidate = connectRelay(peer.socket.carrier, true);
+      } catch (_) {
+        scheduleAlternate(peer, Math.min(60000, 5000 * 2 ** Math.min(view.alternateFailures = (view.alternateFailures || 0) + 1, 4)));
+      }
+    }, wait);
   }
 
   function requestUpgrade(peer) {
-    if (closed || suspended || !peer?.ready || peer.direct || peer.socket.route?.endsWith(' / WebRTC') ||
+    if (closed || suspended || view.peer !== peer || !peer?.ready || desktopRank(peer) >= 3 ||
         view.requestedUpgrade || !session.resume.host.startsWith('relay.')) return;
+    const wait = (view.upgradeNotBefore || 0) - performance.now();
+    if (wait > 0) {
+      clearTimeout(view.upgradeTimer);
+      view.upgradeTimer = setTimeout(() => requestUpgrade(view.peer), wait);
+      return;
+    }
     view.requestedUpgrade = true;
     send({socket:session.socket}, {type:'desktop-upgrade'});
+    // An upgrade request can be lost when the terminal carrier changes. A
+    // missing offer must not leave a broker desktop stuck in that state.
+    view.upgradeDeadline = setTimeout(() => retryUpgrade(), 45000);
   }
 
   function retryUpgrade(retryAfter = 0) {
+    if (closed || suspended) return;
     cancelUpgrade();
     view.requestedUpgrade = false;
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     const backoff = Math.min(300000, 10000 * 2 ** Math.min(view.upgradeFailures || 0, 5));
     const delay = Math.max(backoff, retryAfter);
+    const now = performance.now();
+    view.upgradeNotBefore = Math.max(view.upgradeNotBefore || 0, now + delay);
     view.upgradeFailures = (view.upgradeFailures || 0) + 1;
-    view.upgradeTimer = setTimeout(() => requestUpgrade(view.peer), delay);
+    view.upgradeTimer = setTimeout(() => requestUpgrade(view.peer), view.upgradeNotBefore - now);
+    scheduleAlternate(view.peer, 0);
   }
 
   function close() {
@@ -23095,6 +23146,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     clearTimeout(view.retryTimer);
     cancelUpgrade();
+    cancelAlternate();
     closeStandby();
     dropPeer();
     audio.close();
@@ -23230,15 +23282,15 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     }, document.hidden ? Math.max(wait, 750) : wait);
   }
 
-  function streamDeadline(peer) {
+  function streamDeadline(peer, millis = 8000) {
     clearTimeout(peer.deadline);
-    peer.deadline = setTimeout(() => channelLost(peer), 8000);
+    peer.deadline = setTimeout(() => channelLost(peer), millis);
   }
 
   function startStream(peer) {
-    const fastPath = peer.direct || peer.socket.route?.endsWith(' / WebRTC');
-    send(peer, {type:'desktop-stream', selection:peer.selection, width:frameWidth,
-      quality:fastPath ? qualities.at(-1) : qualities[peer.level], window:fastPath ? 4 : 2, hidden:document.hidden});
+    const rank = desktopRank(peer), fastPath = rank >= 3, constrained = rank === 1;
+    send(peer, {type:'desktop-stream', selection:peer.selection, width:constrained ? 1280 : frameWidth,
+      quality:fastPath ? qualities.at(-1) : constrained ? qualities[2] : qualities[peer.level], window:fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden});
     peer.lastAck = performance.now();
     streamDeadline(peer);
   }
@@ -23255,7 +23307,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       if (view.standby !== peer) return;
       send(peer, {type:'desktop-list'});
       streamDeadline(peer);
-    }, 30000);
+    }, 15000);
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -23286,6 +23338,16 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     requestFrame(peer, delay);
   }
 
+  function parkStandby(peer) {
+    closeStandby();
+    view.standby = peer;
+    peer.painted = false;
+    clearTimeout(peer.timer);
+    send(peer, {type:'desktop-control', enabled:false});
+    if (peer.audio) send(peer, {type:'desktop-audio', direction:'playback', enabled:false});
+    selectPeerSource(peer, peer.source);
+  }
+
   function present(peer, picture, width, height) {
     if (view.candidate === peer) {
       if (!peer.guacamole && selectedSource && peer.source !== selectedSource &&
@@ -23293,30 +23355,40 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         selectPeerSource(peer, selectedSource);
         return false;
       }
-      // A successful handshake can still end before the desktop sends pixels.
-      // Keep the authenticated Relay viewer until the candidate paints.
+      const previous = view.peer;
+      // A slower authenticated candidate can still be a useful idle standby.
+      // Only replace a healthy viewer when the new carrier has painted and is
+      // suitable for higher-throughput desktop streaming.
+      if (!peer.direct && previous?.painted && desktopRank(peer) <= desktopRank(previous)) {
+        view.candidate = null;
+        if (peer.stream) parkStandby(peer);
+        else closePeer(peer);
+        return false;
+      }
       releaseInput();
       closeClipboard();
       view.control = false;
-      const previous = view.peer;
-      if (previous?.stream && peer.direct) {
-        // Reset the old provider's frame selection without starting another
-        // stream. The authenticated broker channel remains ready for failback.
-        view.standby = previous;
-        previous.painted = false;
-        clearTimeout(previous.timer);
-        send(previous, {type:'desktop-control', enabled:false});
-        if (previous.audio) send(previous, {type:'desktop-audio', direction:'playback', enabled:false});
-        selectPeerSource(previous, previous.source);
-      } else closePeer(previous);
+      if (previous?.stream && previous.socket.readyState === WebSocket.OPEN) parkStandby(previous);
+      else closePeer(previous);
       view.peer = peer;
       view.candidate = null;
-      view.upgradeFailures = 0;
+      view.alternateFailures = 0;
+      if (peer.direct) {
+        view.upgradeFailures = 0;
+        view.upgradeNotBefore = 0;
+      }
+      if (!peer.direct && desktopRank(peer) >= 3) {
+        cancelUpgrade();
+        view.requestedUpgrade = false;
+        send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
+      }
       audio.attach(peer);
       updateSourceMenu(peer);
       control.disabled = !peer.canControl;
       control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
       right.disabled = keyboard.disabled = true;
+      requestUpgrade(peer);
+      scheduleAlternate(peer);
     }
     if (view.peer !== peer) return false;
     if (canvas.width !== width || canvas.height !== height) {
@@ -23370,7 +23442,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     }
     frame.bytes.set(new Uint8Array(data), frame.offset);
     frame.offset += data.byteLength;
-    if (frame.offset !== frame.bytes.length) return;
+    if (frame.offset !== frame.bytes.length) {
+      const remaining = 30000 - (performance.now() - frame.started);
+      if (remaining <= 0) channelLost(peer);
+      else if (view.standby !== peer) streamDeadline(peer, Math.min(8000, remaining));
+      return;
+    }
     peer.frame = null;
     if (frame.selection !== peer.selection || peer.selecting) return;
     const {seq, base, size, tiles} = frame.reply;
@@ -23510,30 +23587,52 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     if (closed || suspended) return;
     if (view.standby === peer) {
       closeStandby();
+      scheduleAlternate(view.peer, 3000);
       return;
     }
     if (view.candidate === peer) {
       view.candidate = null;
       closePeer(peer);
-      if (!peer.ready && !problem && view.attempts < 9 && view.offer) {
-        view.upgradeTimer = setTimeout(() => direct(view.offer), 900);
-      } else retryUpgrade();
+      if (!view.peer) {
+        cancelUpgrade();
+        view.requestedUpgrade = false;
+        scheduleReconnect();
+      } else if (peer.direct) {
+        // A successfully authenticated one-use offer cannot be reused after
+        // the desktop provider refused or closed the channel.
+        if (!peer.authenticated && !problem && view.attempts < 9 && view.offer) {
+          view.upgradeTimer = setTimeout(() => direct(view.offer), 900);
+        } else retryUpgrade();
+      } else {
+        scheduleAlternate(view.peer, Math.min(60000, 5000 * 2 ** Math.min(view.alternateFailures = (view.alternateFailures || 0) + 1, 4)));
+      }
       return;
     }
     if (view.peer !== peer) return;
+    view.failedCarrier = peer.socket.carrier;
     dropPeer();
-    cancelUpgrade();
-    view.requestedUpgrade = false;
-    reconnectNotice(problem);
     if (problem) {
+      reconnectNotice(problem);
+      cancelUpgrade();
+      cancelAlternate();
+      view.requestedUpgrade = false;
       closeStandby();
       canvas.hidden = true;
       context.clearRect(0, 0, canvas.width, canvas.height);
       setup.hidden = !/enroll|guacd/i.test(problem);
-    } else if (peer.direct) {
-      if (!activateStandby()) fallback();
+    } else if (activateStandby()) {
+      // Leave the last image visible while the authenticated standby repaints.
+      notice.hidden = true;
+    } else {
+      reconnectNotice();
+      if (!view.candidate) {
+        cancelUpgrade();
+        cancelAlternate();
+        view.requestedUpgrade = false;
+        if (peer.direct) fallback();
+        else scheduleReconnect();
+      }
     }
-    else scheduleReconnect();
   }
 
   function suspend() {
@@ -23541,6 +23640,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     clearTimeout(view.retryTimer);
     view.retryTimer = 0;
     cancelUpgrade();
+    cancelAlternate();
     closeStandby();
     dropPeer();
     reconnectNotice();
@@ -23597,7 +23697,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       }
       // The dedicated Quick Tunnel is the desktop's fast path on the broker and
       // relay routes; a won P2P room stays as the selected peer transport.
-      requestUpgrade(peer);
+      if (!candidate) {
+        requestUpgrade(peer);
+        scheduleAlternate(peer);
+      }
     } else if (reply.type === 'desktop-audio-status' || reply.type === 'desktop-audio-pcm') {
       audio.receive(peer, reply);
     } else if (reply.type === 'desktop-clipboard-data' || reply.type === 'desktop-clipboard-result') {
@@ -23636,8 +23739,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         channelLost(peer);
         return;
       }
-      peer.frame = {bytes:new Uint8Array(reply.bytes), offset:0, reply,
+      peer.frame = {bytes:new Uint8Array(reply.bytes), offset:0, started:performance.now(), reply,
         selection:peer.stream ? reply.selection : peer.selection};
+      if (view.standby !== peer) streamDeadline(peer);
     } else if (reply.type === 'desktop-stream-idle') {
       if (view.standby !== peer && peer.stream && !peer.selecting && reply.selection === peer.selection) {
         if (performance.now() - peer.lastAck >= 30000) acknowledgeFrame(peer, 0);
@@ -23668,35 +23772,49 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     }
   }
 
-  function connect(host, key, direct = false) {
-    const socket = new TerminalSocket(host, key, direct, undefined, true);
+  function connect(host, key, direct = false, avoidCarrier, independent = false) {
+    const socket = new TerminalSocket(host, key, direct, avoidCarrier, true, independent, 'desktop');
     const peer = {socket, direct, ready:false, level:direct ? 4 : 3, avg:130, fast:0, sequence:0, selection:0};
     socket.onmessage = ({data}) => receive(peer, data);
     socket.onclose = () => channelLost(peer);
     peer.deadline = setTimeout(() => channelLost(peer), direct ? 5500 : 17000);
     socket.onopen = () => {
+      peer.authenticated = true;
       clearTimeout(peer.deadline);
       peer.deadline = setTimeout(() => channelLost(peer), 25000);
     };
     return peer;
   }
 
-  function fallback() {
-    if (closed || suspended || view.peer || session.state !== 'online') return;
+  function connectRelay(avoidCarrier, independent = false) {
     const resume = session.resume;
-    if (!resume) return;
-    let peer;
-    try { peer = view.peer = connect(resume.host, resume.key); }
-    catch (_) { reconnectNotice(); scheduleReconnect(); return; }
+    const peer = connect(resume.host, resume.key, false, avoidCarrier, independent);
     const ready = peer.socket.onopen;
     peer.socket.onopen = () => {
       ready();
       send(peer, {type:'desktop', v:1, session:resume.id, resume:resume.secret});
     };
+    return peer;
+  }
+
+  function fallback() {
+    if (closed || suspended || view.peer || session.state !== 'online' || !session.resume) return;
+    try { view.peer = connectRelay(view.failedCarrier); }
+    catch (_) { reconnectNotice(); scheduleReconnect(); }
   }
 
   function direct(offer) {
-    if (closed || suspended || !offer || view.candidate || !view.peer?.ready || view.peer.direct) return;
+    if (closed || suspended || !offer || !view.peer?.ready || view.peer.direct || view.candidate?.direct) return;
+    if (desktopRank(view.peer) >= 3) {
+      cancelUpgrade();
+      view.requestedUpgrade = false;
+      send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
+      return;
+    }
+    // At most two desktop helpers can exist under one SSH attachment.
+    // Release the speculative relay candidate before presenting the direct offer.
+    cancelAlternate();
+    closeStandby();
     view.attempts++;
     view.candidate = connect(offer.host, offer.key, true);
   }
@@ -23712,6 +23830,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     view.offer = reply;
     view.attempts = 0;
     clearTimeout(view.upgradeTimer);
+    clearTimeout(view.upgradeDeadline);
     direct(reply);
   }
 

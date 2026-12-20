@@ -179,13 +179,14 @@ export class NoiseSocket {
   }
 }
 export class RacingSocket {
-  constructor(host, secret, desktop, network, activeCarrier, hostOnly = Boolean(activeCarrier), independent = false) {
+  constructor(host, secret, desktop, network, activeCarrier, hostOnly = Boolean(activeCarrier), independent = false, preference) {
     this.controller = new AbortController();
     this.candidates = new Set();
     this.queue = [];
     this.running = 0;
     this.concurrency = independent ? 3 : 8;
     this.activeCarrier = independent ? undefined : activeCarrier;
+    this.preference = preference;
     const excluded = independent ? activeCarrier : undefined;
     const eligible = open => !excluded || open.carrier !== excluded;
     const opens = network.browserRoutes(secret, hostOnly).filter(eligible);
@@ -266,6 +267,10 @@ export class RacingSocket {
   }
 
   priority(socket) {
+    if (this.preference === 'desktop') {
+      if (socket.carrier === this.activeCarrier) return 1;
+      return ['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier) ? 3 : 2;
+    }
     if (!this.activeCarrier) return 3;
     if (socket.carrier === 'HTTPS') return 1;
     return socket.carrier === this.activeCarrier ? 2 : 3;

@@ -29,8 +29,9 @@ test('Desktop keeps its dimensions and input mode through compression and transp
   class Socket {
     readyState = 1;
     sent = [];
-    constructor(_host, _key, direct) {
-      this.route = direct ? 'Cloudflare Tunnel' : 'TTY Relay';
+    constructor(_host, _key, direct, _avoid, _hostOnly, independent) {
+      this.route = direct ? 'Cloudflare Tunnel' : independent ? 'NATS' : 'TTY Relay';
+      if (independent) this.carrier = 'NATS';
       sockets.push(this);
     }
     send(value) { this.sent.push(JSON.parse(value)); }
@@ -253,6 +254,7 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.equal(desktop.route(session), 'Cloudflare Tunnel');
     assert.deepEqual(complete.sent.at(-1), {type:'desktop-control', enabled:true});
 
+    t.mock.timers.enable({apis:['setTimeout']});
     complete.onclose();
     const recovered = sockets.at(-1);
     await recovered.message(ready);
@@ -263,7 +265,6 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.equal(screen.style.transform, 'translate(0px, 0px)');
     assert.deepEqual(recovered.sent.at(-1), {type:'desktop-control', enabled:true});
 
-    t.mock.timers.enable({apis:['setTimeout']});
     recovered.onclose();
     assert.equal(desktop.isOpen(session), true);
     assert.equal(desktop.route(session), undefined);
@@ -353,6 +354,44 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     assert.equal(desktop.open(session), false);
     t.mock.timers.tick(10000);
     assert.equal(sockets.at(-1), fast);
+
+    // MQTT can continue receiving a frame while its slow broker takes longer
+    // than the former eight-second whole-frame deadline. An independent path
+    // can upgrade it even while Cloudflare is cooling down.
+    desktop.open(session);
+    const mqtt = sockets.at(-1);
+    mqtt.route = mqtt.carrier = 'MQTT';
+    await mqtt.message({...ready, tileSize:96, stream:1});
+    const mqttSource = mqtt.sent.at(-1).source;
+    await mqtt.message({type:'desktop-selected', source:mqttSource, selection:1});
+    assert.equal(mqtt.sent.at(-1).width, 1280);
+    assert.equal(mqtt.sent.at(-1).window, 1);
+    desktop.onSignal(session, {type:'desktop-upgrade-unavailable', retryAfter:120});
+    await mqtt.message({...revision, bytes:2, selection:1, seq:1, base:0});
+    clock += 5000;
+    t.mock.timers.tick(5000);
+    await mqtt.pixels();
+    const alternate = sockets.at(-1);
+    assert.notEqual(alternate, mqtt);
+    assert.equal(alternate.carrier, 'NATS');
+    clock += 5000;
+    t.mock.timers.tick(5000);
+    await mqtt.pixels();
+    assert.equal(desktop.route(session), 'MQTT');
+    assert.equal(mqtt.closed, undefined);
+    await alternate.message({...ready, tileSize:96, stream:1});
+    await alternate.message({type:'desktop-selected', source:mqttSource, selection:1});
+    await alternate.message({...revision, selection:1, seq:1, base:0});
+    await alternate.pixels();
+    assert.equal(desktop.route(session), 'NATS');
+    assert.equal(mqtt.closed, undefined, 'The original carrier stays authenticated');
+    await mqtt.message({type:'desktop-selected', source:mqttSource, selection:2});
+    alternate.onclose();
+    assert.equal(sockets.at(-1), alternate, 'Failover reuses the parked broker');
+    await mqtt.message({type:'desktop-selected', source:mqttSource, selection:3});
+    await mqtt.message({...revision, selection:3, seq:2, base:0});
+    await mqtt.pixels();
+    assert.equal(desktop.route(session), 'MQTT');
   } finally {
     desktop.disconnect(session);
   }
