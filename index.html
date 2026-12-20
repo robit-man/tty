@@ -387,6 +387,7 @@ button:not(:disabled):active { transform: scale(.96); }
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  -webkit-touch-callout: none;
 }
 .pane-label:hover, .pane-label[aria-expanded="true"] { background: var(--hover); }
 .pane-label:focus-visible { outline-offset: -2px; }
@@ -927,7 +928,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 }
 .password-pill .pill-note { flex-basis: 100%; padding: 2px 6px; color: var(--muted); font-size: 12px; text-align: end; }
 .password-pill .pill-note[data-error="true"] { color: var(--error); }
-:is(#term-menu, #files-menu) {
+:is(#term-menu, #files-menu, #pane-address-menu) {
   position: fixed;
   z-index: 8;
   display: flex;
@@ -940,8 +941,9 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   background: var(--raised);
   box-shadow: var(--menu-shadow);
 }
-#term-menu[hidden] { display: none; }
-:is(#term-menu, #files-menu) button {
+:is(#term-menu, #pane-address-menu)[hidden] { display: none; }
+#pane-address-menu { z-index: 30; }
+:is(#term-menu, #files-menu, #pane-address-menu) button {
   min-block-size: 38px;
   padding: 0 12px;
   border: 0;
@@ -951,7 +953,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   font: inherit;
   font-size: 14px;
 }
-:is(#term-menu, #files-menu) button:is(:hover, :focus-visible) { background: var(--hover); }
+:is(#term-menu, #files-menu, #pane-address-menu) button:is(:hover, :focus-visible) { background: var(--hover); }
 #term-menu button:disabled { color: var(--muted); background: transparent; }
 #term-menu input {
   flex: 1 0 100%;
@@ -1730,6 +1732,9 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   <button id="pane-font-larger" class="font-step" type="button" aria-label="Increase text size">
     <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
   </button>
+</div>
+<div id="pane-address-menu" role="menu" aria-label="Pane address" hidden>
+  <button id="pane-copy-address" type="button" role="menuitem">Copy address</button>
 </div>
 <div id="connect-passkey-wait" hidden>
   <span role="status">Waiting for passkey…</span>
@@ -24548,6 +24553,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const softKeys = $('soft-keys');
   const sidebarToggle = $('toggle-sessions');
   const fontMenu = $('pane-font-menu');
+  const paneAddressMenu = $('pane-address-menu');
   const openFontMenuKey = 'tty-open-font-menu';
   const smallerFont = $('pane-font-smaller');
   const largerFont = $('pane-font-larger');
@@ -24601,6 +24607,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   let drag = null;
   let suppressClick = null;
   let fontSession = null;
+  let paneAddressSession = null;
   let touchCloseRow = null;
   let sidebarOpen = false;
   let intake = null;
@@ -25160,6 +25167,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     statusButton.setAttribute('aria-expanded', String(show));
     if (show) {
       closeFontMenu();
+      closePaneAddressMenu();
       renderStats();
       statsTimer = setInterval(renderStats, 1000);
       $('close-stats').focus({preventScroll: true});
@@ -26293,6 +26301,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       fitScreenTiles();
       for (const session of visiblePanes.keys()) fitTerminal(session);
       positionFontMenu();
+      positionPaneAddressMenu();
     });
   }
 
@@ -26329,6 +26338,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function toggleFontMenu(session) {
+    closePaneAddressMenu();
     if (fontSession === session) {
       closeFontMenu();
       return;
@@ -26494,6 +26504,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function renderPanes() {
     closeFontMenu();
+    closePaneAddressMenu();
     visiblePanes.clear();
     splitElements.clear();
     tileTracks.clear();
@@ -26736,6 +26747,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!drag.moved && Math.hypot(drag.x - event.clientX, drag.y - event.clientY) < 6) return;
     if (!drag.moved) {
       closeFontMenu();
+      closePaneAddressMenu();
       if (drag.fromSidebar) {
         sidebarTrash.hidden = false;
         drag.session.row.dataset.dragged = 'true';
@@ -26836,10 +26848,102 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.tabAddress.hidden = !prefix;
     session.paneLabel.textContent = session.id + ' ' + user + (session.qtty ? ' · ' + session.qtty : '');
     session.paneLabel.setAttribute('aria-label', 'Text size for session ' + session.id + ', ' + user);
+    if (paneAddress(session)) {
+      session.paneLabel.title = 'Text size · Right-click or touch and hold to copy address';
+      session.paneLabel.setAttribute('aria-keyshortcuts', 'Shift+F10');
+    }
     session.tab.title = session.guest ? user + ' · Shared terminal' : user + '@' + host;
     session.tab.setAttribute('aria-label', 'Session ' + session.id + ', ' + user +
       (session.guest ? ', shared terminal' : ' at ' + host));
     session.close.setAttribute('aria-label', 'Close session ' + session.id + ', ' + user);
+  }
+
+  function paneAddress(session) {
+    if (session.guest) return '';
+    if (relayHost.test(session.host)) return session.host.slice(6);
+    return tunnelHost.test(session.host) ? session.host : '';
+  }
+
+  function positionPaneAddressMenu() {
+    if (!paneAddressSession) return;
+    const anchor = paneAddressSession.paneLabel.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+    positionContextMenu(paneAddressMenu, anchor.left + anchor.width / 2, anchor.bottom, {
+      left, top, right:left + (viewport?.width ?? innerWidth), bottom:top + (viewport?.height ?? innerHeight)
+    });
+  }
+
+  function closePaneAddressMenu(restoreFocus = false) {
+    if (!paneAddressSession) return;
+    const trigger = paneAddressSession.paneLabel;
+    paneAddressSession = null;
+    trigger.setAttribute('aria-expanded', 'false');
+    paneAddressMenu.hidden = true;
+    if (paneAddressMenu.parentElement !== document.body) document.body.append(paneAddressMenu);
+    if (restoreFocus) trigger.focus({preventScroll:true});
+  }
+
+  function showPaneAddressMenu(session, focus) {
+    if (!paneAddress(session) || !visiblePanes.has(session)) return;
+    closeFontMenu();
+    closePaneAddressMenu();
+    paneAddressSession = session;
+    const fullscreen = document.fullscreenElement;
+    if (fullscreen?.contains(session.paneLabel)) fullscreen.append(paneAddressMenu);
+    session.paneLabel.setAttribute('aria-expanded', 'true');
+    paneAddressMenu.hidden = false;
+    positionPaneAddressMenu();
+    if (focus) $('pane-copy-address').focus({preventScroll:true});
+  }
+
+  function wirePaneLabel(session) {
+    const label = session.paneLabel;
+    let press = null;
+    let suppress = 0;
+    const cancel = event => {
+      if (press?.pointer !== event.pointerId) return;
+      clearTimeout(press.timer);
+      if (press.opened) suppress = performance.now() + 900;
+      press = null;
+    };
+    const open = focus => {
+      if (press) {
+        clearTimeout(press.timer);
+        press.opened = true;
+        if (drag?.pointer === press.pointer && !drag.moved) drag = null;
+      }
+      showPaneAddressMenu(session, focus);
+    };
+    label.addEventListener('pointerdown', event => {
+      if (!event.isPrimary) return;
+      suppress = 0;
+      if (event.pointerType === 'mouse' || event.button !== 0 || !paneAddress(session)) return;
+      const {pointerId:pointer, clientX:x, clientY:y} = event;
+      press = {pointer, x, y, opened:false, timer:setTimeout(() => open(false), 480)};
+    });
+    label.addEventListener('pointermove', event => {
+      if (press?.pointer === event.pointerId && !press.opened &&
+          Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 6) cancel(event);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) label.addEventListener(type, cancel);
+    label.addEventListener('contextmenu', event => {
+      if (!paneAddress(session)) return;
+      event.preventDefault();
+      if (!press?.opened && performance.now() >= suppress) open(!press && event.pointerType !== 'touch');
+    });
+    label.addEventListener('keydown', event => {
+      if (!paneAddress(session) || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+      event.preventDefault();
+      showPaneAddressMenu(session, true);
+    });
+    label.addEventListener('click', event => {
+      if (press?.opened || performance.now() < suppress) {
+        event.preventDefault();
+        return;
+      }
+      toggleFontMenu(session);
+    });
   }
 
   function addSession(user, host, placement, guest = false) {
@@ -26885,7 +26989,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     paneBar.className = 'pane-bar';
     paneLabel.className = 'pane-label';
     paneLabel.type = 'button';
-    paneLabel.setAttribute('aria-controls', fontMenu.id);
+    paneLabel.setAttribute('aria-controls', fontMenu.id + ' ' + paneAddressMenu.id);
     paneLabel.setAttribute('aria-expanded', 'false');
     minimize.className = 'pane-minimize';
     minimize.type = 'button';
@@ -27031,7 +27135,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       pullTab.setAttribute('aria-expanded', String(open));
       pullTab.title = open ? 'Hide pane controls' : 'Show pane controls';
     };
-    panel.addEventListener('fullscreenchange', () => setBarOpen(false));
+    panel.addEventListener('fullscreenchange', () => {
+      setBarOpen(false);
+      if (paneAddressSession === session) closePaneAddressMenu();
+    });
     maximize.addEventListener('click', () => {
       const full = panel.dataset.fullWindow === undefined;
       panel.toggleAttribute('data-full-window', full);
@@ -27069,7 +27176,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     body.addEventListener('pointerdown', () => {
       if (panel.dataset.barOpen !== undefined) setBarOpen(false);
     }, true);
-    paneLabel.addEventListener('click', () => toggleFontMenu(session));
+    wirePaneLabel(session);
     paneBar.addEventListener('click', event => {
       if (!event.target.closest('button')) setActive(session, true);
     });
@@ -31177,6 +31284,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function showDialog(dialog) {
     if (dialog.open || intake?.passkey) return;
     closeFontMenu();
+    closePaneAddressMenu();
     dialog.showModal();
     fade(dialog, 0, 1).catch(() => {});
     updateViewport();
@@ -31539,6 +31647,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     document.documentElement.style.setProperty('--soft-keys-height', (softKeys.hidden ? 0 : softKeys.offsetHeight) + 'px');
     positionConnectPanel();
     positionFontMenu();
+    positionPaneAddressMenu();
   }
 
   const cursorKeys = new Map([
@@ -31732,6 +31841,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   });
   smallerFont.addEventListener('click', () => changeFontSize(-1));
   largerFont.addEventListener('click', () => changeFontSize(1));
+  $('pane-copy-address').addEventListener('click', async () => {
+    const session = paneAddressSession;
+    if (!session) return;
+    const copied = await copyText(paneAddress(session));
+    if (paneAddressSession === session) closePaneAddressMenu(true);
+    live(copied ? 'Address copied to the clipboard.' : 'Browser blocked clipboard copy.');
+  });
   wireSharing();
   wireBrowserPeer();
   wireFileExplorer();
@@ -31765,6 +31881,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (fontSession && !fontMenu.contains(event.target) && !fontSession.paneLabel.contains(event.target)) {
       closeFontMenu();
     }
+    if (paneAddressSession && !paneAddressMenu.contains(event.target) && !paneAddressSession.paneLabel.contains(event.target)) {
+      closePaneAddressMenu();
+    }
     if (touchCloseRow && !touchCloseRow.contains(event.target)) showTouchClose();
     if (!recentList.hidden && !recents.contains(event.target)) toggleRecents(false);
   }, true);
@@ -31777,6 +31896,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       event.preventDefault();
       event.stopPropagation();
       closeFontMenu(true);
+    } else if (paneAddressSession) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePaneAddressMenu(true);
     } else if (!recentList.hidden) {
       event.preventDefault();
       event.stopPropagation();
@@ -31875,6 +31998,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   document.addEventListener('focusin', event => {
     if (fontSession && !fontMenu.contains(event.target) && !fontSession.paneLabel.contains(event.target)) {
       closeFontMenu();
+    }
+    if (paneAddressSession && !paneAddressMenu.contains(event.target) && !paneAddressSession.paneLabel.contains(event.target)) {
+      closePaneAddressMenu();
     }
     if (!recentList.hidden && !recents.contains(event.target)) toggleRecents(false);
     updateViewport();
