@@ -502,6 +502,22 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     closePeer(candidate);
   }
 
+  function requestUpgrade(peer) {
+    if (closed || suspended || !peer?.ready || peer.direct || peer.socket.route?.endsWith(' / WebRTC') ||
+        view.requestedUpgrade || !session.resume.host.startsWith('relay.')) return;
+    view.requestedUpgrade = true;
+    send({socket:session.socket}, {type:'desktop-upgrade'});
+  }
+
+  function retryUpgrade() {
+    cancelUpgrade();
+    view.requestedUpgrade = false;
+    send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
+    const delay = Math.min(60000, 10000 * 2 ** Math.min(view.upgradeFailures || 0, 3));
+    view.upgradeFailures = (view.upgradeFailures || 0) + 1;
+    view.upgradeTimer = setTimeout(() => requestUpgrade(view.peer), delay);
+  }
+
   function close() {
     closed = true;
     void exitShortcuts();
@@ -559,6 +575,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     peer.selecting = true;
     peer.selection++;
     peer.sequence = 0;
+    peer.resyncing = false;
     const request = {type:'desktop-select', source};
     if (peer.tileSize) request.selection = peer.selection;
     send(peer, request);
@@ -641,6 +658,29 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     }, document.hidden ? Math.max(wait, 750) : wait);
   }
 
+  function streamDeadline(peer) {
+    clearTimeout(peer.deadline);
+    peer.deadline = setTimeout(() => channelLost(peer), 8000);
+  }
+
+  function startStream(peer) {
+    const fastPath = peer.direct || peer.socket.route?.endsWith(' / WebRTC');
+    send(peer, {type:'desktop-stream', selection:peer.selection, width:frameWidth,
+      quality:fastPath ? qualities.at(-1) : qualities[peer.level], window:fastPath ? 4 : 2, hidden:document.hidden});
+    streamDeadline(peer);
+  }
+
+  function acknowledgeFrame(peer, seq, resync = false) {
+    send(peer, {type:'desktop-stream-ack', selection:peer.selection, seq, resync, hidden:document.hidden});
+    streamDeadline(peer);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    for (const peer of [view.peer, view.candidate]) {
+      if (peer?.stream && !peer.selecting) acknowledgeFrame(peer, 0);
+    }
+  }, {signal:listeners.signal});
+
   function frameFinished(peer, actual) {
     clearTimeout(peer.deadline);
     const now = performance.now();
@@ -678,6 +718,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       closePeer(view.peer);
       view.peer = peer;
       view.candidate = null;
+      view.upgradeFailures = 0;
       audio.attach(peer);
       updateSourceMenu(peer);
       control.disabled = !peer.canControl;
@@ -715,8 +756,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     const size = peer.tileSize;
     const columns = Math.ceil(width / size), rows = Math.ceil(height / size);
     const atlasColumns = Math.min(8, tiles.length);
-    if (image.naturalWidth !== atlasColumns * size ||
-        image.naturalHeight !== Math.ceil(tiles.length / atlasColumns) * size ||
+    if ((image.naturalWidth ?? image.width) !== atlasColumns * size ||
+        (image.naturalHeight ?? image.height) !== Math.ceil(tiles.length / atlasColumns) * size ||
         new Set(tiles).size !== tiles.length ||
         tiles.some(tile => !Number.isSafeInteger(tile) || tile < 0 || tile >= columns * rows)) {
       throw new Error('Invalid desktop tile atlas');
@@ -744,28 +785,40 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     if (patch && (view.peer !== peer || !peer.painted || base !== peer.sequence ||
         size[0] !== peer.width || size[1] !== peer.height)) {
       peer.sequence = 0;
-      frameFinished(peer, false);
+      if (peer.stream) {
+        acknowledgeFrame(peer, seq, !peer.resyncing);
+        peer.resyncing = true;
+      } else frameFinished(peer, false);
       return;
     }
-    const url = URL.createObjectURL(new Blob([frame.bytes], {type:'image/jpeg'}));
+    const blob = new Blob([frame.bytes], {type:'image/jpeg'});
+    let image, url;
     try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
+      if (peer.stream && typeof createImageBitmap === 'function') image = await createImageBitmap(blob);
+      else {
+        url = URL.createObjectURL(blob);
+        image = new Image();
+        image.src = url;
+        await image.decode();
+      }
       if (frame.selection !== peer.selection || (view.peer !== peer && view.candidate !== peer)) return;
       if (patch) drawTiles(peer, image, ...size, tiles);
       else {
-        if (peer.tileSize && (image.naturalWidth !== size[0] || image.naturalHeight !== size[1])) {
+        const width = image.naturalWidth ?? image.width, height = image.naturalHeight ?? image.height;
+        if (peer.tileSize && (width !== size[0] || height !== size[1])) {
           throw new Error('Incorrect desktop frame dimensions');
         }
-        if (!present(peer, image, image.naturalWidth, image.naturalHeight)) return;
+        if (!present(peer, image, width, height)) return;
+        peer.resyncing = false;
       }
       if (peer.tileSize) peer.sequence = seq;
-      frameFinished(peer, true);
+      if (peer.stream) acknowledgeFrame(peer, seq);
+      else frameFinished(peer, true);
     } catch (_) {
       if (frame.selection === peer.selection) channelLost(peer);
     } finally {
-      URL.revokeObjectURL(url);
+      image?.close?.();
+      if (url) URL.revokeObjectURL(url);
     }
   }
 
@@ -842,12 +895,13 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       closePeer(peer);
       if (!peer.ready && !problem && view.attempts < 9 && view.offer) {
         view.upgradeTimer = setTimeout(() => direct(view.offer), 900);
-      }
+      } else retryUpgrade();
       return;
     }
     if (view.peer !== peer) return;
     dropPeer();
     cancelUpgrade();
+    view.requestedUpgrade = false;
     reconnectNotice(problem);
     if (problem) {
       canvas.hidden = true;
@@ -894,6 +948,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       peer.audio = reply.audio === true;
       peer.microphone = reply.microphone === true;
       peer.tileSize = reply.tileSize === 96 ? reply.tileSize : 0;
+      peer.stream = Boolean(peer.tileSize && reply.stream === 1);
       const candidate = view.candidate === peer;
       if (!candidate) {
         if (!peer.sources.some(source => source.id === selectedSource)) {
@@ -916,11 +971,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       }
       // The dedicated Quick Tunnel is the desktop's fast path on the broker and
       // relay routes; a won P2P room stays as the selected peer transport.
-      const peerTransport = peer.socket.route?.endsWith(' / WebRTC');
-      if (!peer.direct && !peerTransport && !view.requestedUpgrade && session.resume.host.startsWith('relay.')) {
-        view.requestedUpgrade = true;
-        send({socket:session.socket}, {type:'desktop-upgrade'});
-      }
+      requestUpgrade(peer);
     } else if (reply.type === 'desktop-audio-status' || reply.type === 'desktop-audio-pcm') {
       audio.receive(peer, reply);
     } else if (reply.type === 'desktop-clipboard-data' || reply.type === 'desktop-clipboard-result') {
@@ -933,11 +984,13 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     } else if (reply.type === 'desktop-selected') {
       if (reply.source === peer.source && (!peer.tileSize || reply.selection === peer.selection)) {
         peer.selecting = false;
-        requestFrame(peer, 0);
+        if (peer.stream) startStream(peer);
+        else requestFrame(peer, 0);
       }
     } else if (reply.type === 'desktop-frame') {
       const validRevision = !peer.tileSize ||
         (Number.isSafeInteger(reply.base) && reply.base >= 0 && Number.isSafeInteger(reply.seq) && reply.seq > reply.base &&
+         (!peer.stream || Number.isSafeInteger(reply.selection)) &&
          Array.isArray(reply.size) && reply.size.length === 2 &&
          reply.size.every(value => Number.isSafeInteger(value) && value >= 1 && value <= 2560) &&
          (reply.base === 0 ? reply.tiles === undefined :
@@ -946,11 +999,14 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         channelLost(peer);
         return;
       }
-      peer.frame = {bytes:new Uint8Array(reply.bytes), offset:0, reply, selection:peer.selection};
+      peer.frame = {bytes:new Uint8Array(reply.bytes), offset:0, reply,
+        selection:peer.stream ? reply.selection : peer.selection};
+    } else if (reply.type === 'desktop-stream-idle') {
+      if (peer.stream && !peer.selecting && reply.selection === peer.selection) streamDeadline(peer);
     } else if (reply.type === 'desktop-unchanged') {
-      if (!peer.selecting) frameFinished(peer, false);
+      if (!peer.stream && !peer.selecting) frameFinished(peer, false);
     } else if (reply.type === 'desktop-unavailable') {
-      if (peer.selecting) return;
+      if (peer.selecting || (peer.stream && reply.selection !== peer.selection)) return;
       clearTimeout(peer.deadline);
       if (view.candidate === peer) { channelLost(peer); return; }
       canvas.hidden = true;
@@ -960,7 +1016,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       allowInput();
       notice.hidden = false;
       status.textContent = reply.message;
-      requestFrame(peer, 400);
+      if (peer.stream) streamDeadline(peer);
+      else requestFrame(peer, 400);
     } else if (reply.type === 'desktop-error' || reply.type === 'error') {
       const message = typeof reply.message === 'string' ? reply.message : '';
       const blocked = ['desktop', 'bad_request'].includes(reply.code) ||
@@ -1005,6 +1062,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function onSignal(reply) {
+    if (reply?.type === 'desktop-upgrade-unavailable' && view.requestedUpgrade && !view.peer?.direct) {
+      retryUpgrade();
+      return;
+    }
     if (reply?.type !== 'desktop-offer' ||
         !quickHost.test(reply.host || '') || !/^[A-Za-z0-9_-]{43}$/.test(reply.key || '')) return;
     view.offer = reply;

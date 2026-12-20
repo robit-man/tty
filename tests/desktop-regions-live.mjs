@@ -14,7 +14,9 @@ export function traceDesktopFrames(page) {
           socket.send = data => {
             if (typeof data === 'string') {
               const request = JSON.parse(data);
-              if (request.type === 'desktop-frame') return send(JSON.stringify({...request, quality:75}));
+              if (request.type === 'desktop-frame' || request.type === 'desktop-stream') {
+                return send(JSON.stringify({...request, quality:75}));
+              }
             }
             return send(data);
           };
