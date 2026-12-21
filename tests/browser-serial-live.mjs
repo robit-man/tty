@@ -25,11 +25,12 @@ try {
       if (port.readable.locked || port.writable.locked) throw new Error('The serial streams are still locked.');
       fixture.closed++;
     };
-    Object.defineProperty(navigator, 'serial', {value:{getPorts:async () => fixture.selected ? [port] : [], requestPort: async () => {
+    fixture.serialAPI = {getPorts:async () => fixture.selected ? [port] : [], requestPort: async () => {
       if (!navigator.userActivation.isActive) throw new Error('Missing browser user activation.');
       fixture.selected++;
       return port;
-    }}});
+    }};
+    Object.defineProperty(navigator, 'serial', {value:undefined, configurable:true});
 
     class Socket {
       readyState = WebSocket.CONNECTING;
@@ -104,6 +105,7 @@ try {
   await page.locator('#serial-console .xterm-helper-textarea').press('X');
   await page.waitForFunction(() => window.serialFixture.hostInput.length === 1 && window.serialFixture.acks === 19);
   await page.getByRole('button', {name:'Disconnect', exact:true}).click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'serial', {value:window.serialFixture.serialAPI, configurable:true}));
   await page.locator('#serial-direction').selectOption('local');
   await page.locator('#serial-settings summary').click();
   await page.locator('#serial-custom').check();
