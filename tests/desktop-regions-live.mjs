@@ -95,8 +95,13 @@ export async function verifyDesktopRegions(page, open, close) {
     const updates = await frames();
     assert.equal(updates.length, 8);
     for (const update of updates) {
-      if (legacy) assert.equal(update.tiles, undefined);
-      else assert.deepEqual(update.tiles, [66]);
+      if (legacy) {
+        assert.equal(update.tiles, undefined);
+        assert.equal(update.rects, undefined);
+      } else if (update.rects) {
+        assert(update.rects.some(([x, y, w, h]) => x <= 32 && x + w > 32 && y <= 645 && y + h > 645));
+        assert(update.rects.reduce((sum, [, , w, h]) => sum + w * h, 0) <= 50 * 27);
+      } else assert.deepEqual(update.tiles, [66]);
     }
     await page.waitForTimeout(300);
     assert.deepEqual(await frames(), [], 'Idle desktop unexpectedly sent image data');
@@ -110,7 +115,7 @@ export async function verifyDesktopRegions(page, open, close) {
     await waitForColor(0);
     const recovered = await frames();
     assert.equal(recovered.length, 2);
-    assert(recovered[0].tiles?.length);
+    assert(recovered[0].tiles?.length || recovered[0].rects?.length);
     assert.equal(recovered[1].base, 0);
     await close();
     marker.stdin.write('#00ee00\n');
@@ -118,7 +123,7 @@ export async function verifyDesktopRegions(page, open, close) {
     await open();
     const full = await workload(true);
     assert(partial < full * .3, 'Region updates did not substantially reduce transfer size');
-    console.log(`PASS 8 live X11 changes over Relay: ${partial} JPEG bytes tiled versus ${full} full (${(100 - partial / full * 100).toFixed(1)}% fewer). Still pixels retained, idle image traffic zero, missing base recovered.`);
+    console.log(`PASS 8 live X11 changes over Relay: ${partial} partial-update bytes versus ${full} full-frame bytes (${(100 - partial / full * 100).toFixed(1)}% fewer). Still pixels retained, idle image traffic zero, missing base recovered.`);
   } finally {
     marker.kill();
     await exit;
