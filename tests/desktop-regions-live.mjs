@@ -114,7 +114,8 @@ export async function verifyDesktopRegions(page, open, close) {
     marker.stdin.write('#ee0000\n');
     await waitForColor(0);
     const recovered = await frames();
-    assert.equal(recovered.length, 2);
+    // A recovered base may arrive as a rapid preview followed by exact patches.
+    assert(recovered.length >= 2);
     assert(recovered[0].tiles?.length || recovered[0].rects?.length);
     assert.equal(recovered[1].base, 0);
     await close();
