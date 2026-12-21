@@ -726,7 +726,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       Math.max(800, Math.round((viewport.clientWidth || frameWidth) * Math.min(globalThis.devicePixelRatio || 1, 1.5)))) : constrained ? 1280 : frameWidth;
     send(peer, {type:'desktop-stream', selection:peer.selection, width,
       quality:optimized ? (fastPath ? 68 : constrained ? 38 : 52) : fastPath ? qualities.at(-1) : constrained ? qualities[2] : qualities[peer.level],
-      window:optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden,
+      window:peer.motion ? (constrained ? 3 : 4) : optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden,
       ...(optimized ? {codec:'webp', maxBytes:constrained ? 48 * 1024 : fastPath ? 160 * 1024 : 96 * 1024} : {}),
       ...(peer.content ? {content:1, deflate:typeof DecompressionStream === 'function'} : {})});
     peer.lastAck = performance.now();
@@ -1190,6 +1190,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       peer.stream = Boolean(peer.tileSize && reply.stream === 1);
       peer.webp = peer.stream && Array.isArray(reply.codecs) && reply.codecs.includes('webp');
       peer.content = peer.webp && reply.content === 1;
+      peer.motion = peer.content && reply.motion === 1;
       peer.tileLimit = peer.webp && Number.isSafeInteger(reply.tileLimit) ? Math.min(512, reply.tileLimit) : 64;
       const candidate = view.candidate === peer;
       if (!candidate) {
