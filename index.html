@@ -23321,12 +23321,13 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   function startStream(peer) {
     const rank = desktopRank(peer), fastPath = rank >= 3, constrained = rank === 1;
     const optimized = peer.webp;
-    const width = optimized ? Math.min(constrained ? 1024 : fastPath ? frameWidth : 1440,
+    const width = peer.content ? 2560 : optimized ? Math.min(constrained ? 1024 : fastPath ? frameWidth : 1440,
       Math.max(800, Math.round((viewport.clientWidth || frameWidth) * Math.min(globalThis.devicePixelRatio || 1, 1.5)))) : constrained ? 1280 : frameWidth;
     send(peer, {type:'desktop-stream', selection:peer.selection, width,
       quality:optimized ? (fastPath ? 68 : constrained ? 38 : 52) : fastPath ? qualities.at(-1) : constrained ? qualities[2] : qualities[peer.level],
       window:optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden,
-      ...(optimized ? {codec:'webp', maxBytes:constrained ? 48 * 1024 : fastPath ? 160 * 1024 : 96 * 1024} : {})});
+      ...(optimized ? {codec:'webp', maxBytes:constrained ? 48 * 1024 : fastPath ? 160 * 1024 : 96 * 1024} : {}),
+      ...(peer.content ? {content:1, deflate:typeof DecompressionStream === 'function'} : {})});
     peer.lastAck = performance.now();
     streamDeadline(peer);
   }
@@ -23434,7 +23435,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     const needsLayout = canvas.hidden || canvas.style.width === '' || peer.width !== width || peer.height !== height;
     peer.width = width;
     peer.height = height;
-    context.drawImage(picture, 0, 0);
+    context.drawImage(picture, 0, 0, width, height);
     peer.painted = true;
     canvas.hidden = false;
     view.failures = 0;
@@ -23470,6 +23471,73 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     }
   }
 
+  function validContentFrame(reply) {
+    const {base, size, codec, overview, atlasSize, rects, copies} = reply;
+    const dimensions = value => Array.isArray(value) && value.length === 2 &&
+      value.every(n => Number.isSafeInteger(n) && n > 0 && n <= 2560);
+    const rectangle = (x, y, w, h, [width, height]) => w > 0 && h > 0 && x >= 0 && y >= 0 &&
+      x + w <= width && y + h <= height;
+    const entries = (value, limit, valid) => Array.isArray(value) && value.length > 0 && value.length <= limit &&
+      value.every(entry => Array.isArray(entry) && entry.length === 6 && entry.every(Number.isSafeInteger) && valid(...entry));
+    const compressed = codec === 'rgb-deflate' || codec === 'rgb-sub';
+    const image = codec === 'webp' || compressed;
+    if (!base) return rects === undefined && copies === undefined && reply.tiles === undefined &&
+      (overview === true ? codec === 'jpeg' && atlasSize === undefined :
+        image && (compressed ? dimensions(atlasSize) && atlasSize.every((n, i) => n === size[i]) : atlasSize === undefined));
+    if (overview !== undefined || (!rects && !copies) || reply.tiles !== undefined) return false;
+    if (copies !== undefined && !entries(copies, 64, (sx, sy, dx, dy, w, h) =>
+      rectangle(sx, sy, w, h, size) && rectangle(dx, dy, w, h, size))) return false;
+    if (rects === undefined) return codec === 'copy' && reply.bytes === 1 && atlasSize === undefined;
+    return image && dimensions(atlasSize) && atlasSize[0] * atlasSize[1] <= 1024 * 1024 &&
+      entries(rects, 128, (x, y, w, h, sx, sy) => rectangle(x, y, w, h, size) && rectangle(sx, sy, w, h, atlasSize));
+  }
+
+  async function decodeRaster(frame) {
+    const [width, height] = frame.reply.atlasSize;
+    const rgb = new Uint8Array(width * height * 3);
+    const reader = new Blob([frame.bytes]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+    let offset = 0;
+    try {
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (value.length > rgb.length - offset) throw new Error('Oversized desktop raster');
+        rgb.set(value, offset);
+        offset += value.length;
+      }
+      if (offset !== rgb.length) throw new Error('Incomplete desktop raster');
+    } finally {
+      await reader.cancel();
+    }
+    if (frame.reply.codec === 'rgb-sub') {
+      const stride = width * 3;
+      for (let row = 0; row < rgb.length; row += stride) {
+        for (let i = row + 3; i < row + stride; i++) rgb[i] += rgb[i - 3];
+      }
+    }
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
+      rgba[j] = rgb[i]; rgba[j + 1] = rgb[i + 1]; rgba[j + 2] = rgb[i + 2]; rgba[j + 3] = 255;
+    }
+    const raster = document.createElement('canvas');
+    raster.width = width; raster.height = height;
+    raster.getContext('2d', {alpha:false}).putImageData(new ImageData(rgba, width, height), 0, 0);
+    return raster;
+  }
+
+  function drawContent(image, reply) {
+    if (reply.rects && (reply.atlasSize[0] !== (image.naturalWidth ?? image.width) ||
+        reply.atlasSize[1] !== (image.naturalHeight ?? image.height))) throw new Error('Invalid desktop rectangle atlas');
+    if (reply.copies) {
+      // Every copy reads the same previous frame, including overlapping scrolls.
+      const previous = document.createElement('canvas');
+      previous.width = canvas.width; previous.height = canvas.height;
+      previous.getContext('2d', {alpha:false}).drawImage(canvas, 0, 0);
+      for (const [sx, sy, x, y, w, h] of reply.copies) context.drawImage(previous, sx, sy, w, h, x, y, w, h);
+    }
+    for (const [x, y, w, h, sx, sy] of reply.rects ?? []) context.drawImage(image, sx, sy, w, h, x, y, w, h);
+  }
+
   async function pixels(peer, data) {
     const frame = peer.frame;
     if (!frame || data.byteLength > frame.bytes.length - frame.offset) {
@@ -23497,24 +23565,32 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       } else frameFinished(peer, false);
       return;
     }
-    const blob = new Blob([frame.bytes], {type:frame.reply.codec === 'webp' ? 'image/webp' : 'image/jpeg'});
     let image, url;
     try {
-      if (peer.stream && typeof createImageBitmap === 'function') image = await createImageBitmap(blob);
+      const codec = frame.reply.codec;
+      if (peer.content && codec === 'copy') {
+        if (frame.bytes[0] !== 0) throw new Error('Invalid desktop copy');
+      } else if (peer.content && (codec === 'rgb-deflate' || codec === 'rgb-sub')) image = await decodeRaster(frame);
       else {
-        url = URL.createObjectURL(blob);
-        image = new Image();
-        image.src = url;
-        await image.decode();
+        const blob = new Blob([frame.bytes], {type:codec === 'webp' ? 'image/webp' : 'image/jpeg'});
+        if (peer.stream && typeof createImageBitmap === 'function') image = await createImageBitmap(blob);
+        else {
+          url = URL.createObjectURL(blob);
+          image = new Image();
+          image.src = url;
+          await image.decode();
+        }
       }
       if (frame.selection !== peer.selection || (view.peer !== peer && view.candidate !== peer)) return;
-      if (patch) drawTiles(peer, image, ...size, tiles);
+      if (patch && peer.content) drawContent(image, frame.reply);
+      else if (patch) drawTiles(peer, image, ...size, tiles);
       else {
         const width = image.naturalWidth ?? image.width, height = image.naturalHeight ?? image.height;
-        if (peer.tileSize && (width !== size[0] || height !== size[1])) {
+        const overview = peer.content && frame.reply.overview === true;
+        if (overview ? width > size[0] || height > size[1] : peer.tileSize && (width !== size[0] || height !== size[1])) {
           throw new Error('Incorrect desktop frame dimensions');
         }
-        if (!present(peer, image, width, height)) return;
+        if (!present(peer, image, ...(overview ? size : [width, height]))) return;
         peer.resyncing = false;
       }
       if (peer.tileSize) peer.sequence = seq;
@@ -23712,6 +23788,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       peer.tileSize = reply.tileSize === 96 ? reply.tileSize : 0;
       peer.stream = Boolean(peer.tileSize && reply.stream === 1);
       peer.webp = peer.stream && Array.isArray(reply.codecs) && reply.codecs.includes('webp');
+      peer.content = peer.webp && reply.content === 1;
       peer.tileLimit = peer.webp && Number.isSafeInteger(reply.tileLimit) ? Math.min(512, reply.tileLimit) : 64;
       const candidate = view.candidate === peer;
       if (!candidate) {
@@ -23771,7 +23848,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
          (!peer.stream || Number.isSafeInteger(reply.selection)) &&
          Array.isArray(reply.size) && reply.size.length === 2 &&
          reply.size.every(value => Number.isSafeInteger(value) && value >= 1 && value <= 2560) &&
-         (reply.base === 0 ? reply.tiles === undefined :
+         (peer.content ? validContentFrame(reply) : reply.base === 0 ? reply.tiles === undefined :
            Array.isArray(reply.tiles) && reply.tiles.length >= 1 && reply.tiles.length <= (peer.tileLimit || 64)));
       if (!validRevision || !Number.isSafeInteger(reply.bytes) || reply.bytes < 1 || reply.bytes > maxFrame || peer.frame) {
         channelLost(peer);
@@ -23813,7 +23890,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   function connect(host, key, direct = false, avoidCarrier, independent = false) {
     const socket = new TerminalSocket(host, key, direct, avoidCarrier, true, independent, 'desktop');
     const peer = {socket, direct, ready:false, level:direct ? 4 : 3, avg:130, fast:0, sequence:0, selection:0};
-    socket.onmessage = ({data}) => receive(peer, data);
+    let received = Promise.resolve();
+    socket.onmessage = ({data}) => {
+      received = received.then(() => receive(peer, data)).catch(() => channelLost(peer));
+      return received;
+    };
     socket.onclose = () => channelLost(peer);
     peer.deadline = setTimeout(() => channelLost(peer), direct ? 5500 : 17000);
     socket.onopen = () => {
