@@ -185,12 +185,18 @@ export class RacingSocket {
     this.candidates = new Set();
     this.queue = [];
     this.running = 0;
-    this.concurrency = independent ? 3 : 8;
+    const bulk = ['files', 'files-retry', 'bulk', 'bulk-retry'].includes(preference);
+    this.concurrency = bulk ? 2 : independent || preference === 'desktop' ? 3 : 8;
     this.activeCarrier = independent ? undefined : activeCarrier;
     this.preference = preference;
     const excluded = independent ? activeCarrier : undefined;
     const eligible = open => !excluded || open.carrier !== excluded;
     const opens = network.browserRoutes(secret, hostOnly).filter(eligible);
+    if (bulk || preference === 'desktop') {
+      const rank = open => open.cooldown ? 5 : ['NATS', 'WebSocket relay', 'TTY Relay'].includes(open.carrier) ? 0
+        : open.carrier === 'WebRTC' ? 2 : open.carrier === 'HTTPS' ? 3 : 1;
+      opens.sort((a, b) => rank(a) - rank(b));
+    }
     const legacy = network.relay && excluded !== 'TTY Relay';
     this.pending = (legacy ? 1 : 0) + opens.length + (network.discover ? 1 : 0);
     this.timer = setTimeout(() => this.fail(), 18000);
@@ -272,8 +278,8 @@ export class RacingSocket {
       if (socket.carrier === this.activeCarrier) return 1;
       return ['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier) ? 3 : 2;
     }
-    if (this.preference === 'files' || this.preference === 'files-retry') {
-      if (this.preference === 'files-retry' && socket.carrier === this.activeCarrier) return 1;
+    if (['files', 'files-retry', 'bulk', 'bulk-retry'].includes(this.preference)) {
+      if (this.preference.endsWith('-retry') && socket.carrier === this.activeCarrier) return 1;
       if (['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier)) return 3;
       return socket.carrier === 'HTTPS' ? 1 : 2;
     }

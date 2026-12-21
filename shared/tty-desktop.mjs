@@ -721,8 +721,13 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function startStream(peer) {
     const rank = desktopRank(peer), fastPath = rank >= 3, constrained = rank === 1;
-    send(peer, {type:'desktop-stream', selection:peer.selection, width:constrained ? 1280 : frameWidth,
-      quality:fastPath ? qualities.at(-1) : constrained ? qualities[2] : qualities[peer.level], window:fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden});
+    const optimized = peer.webp;
+    const width = optimized ? Math.min(constrained ? 1024 : fastPath ? frameWidth : 1440,
+      Math.max(800, Math.round((viewport.clientWidth || frameWidth) * Math.min(globalThis.devicePixelRatio || 1, 1.5)))) : constrained ? 1280 : frameWidth;
+    send(peer, {type:'desktop-stream', selection:peer.selection, width,
+      quality:optimized ? (fastPath ? 68 : constrained ? 38 : 52) : fastPath ? qualities.at(-1) : constrained ? qualities[2] : qualities[peer.level],
+      window:optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden,
+      ...(optimized ? {codec:'webp', maxBytes:constrained ? 48 * 1024 : fastPath ? 160 * 1024 : 96 * 1024} : {})});
     peer.lastAck = performance.now();
     streamDeadline(peer);
   }
@@ -893,7 +898,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       } else frameFinished(peer, false);
       return;
     }
-    const blob = new Blob([frame.bytes], {type:'image/jpeg'});
+    const blob = new Blob([frame.bytes], {type:frame.reply.codec === 'webp' ? 'image/webp' : 'image/jpeg'});
     let image, url;
     try {
       if (peer.stream && typeof createImageBitmap === 'function') image = await createImageBitmap(blob);
@@ -1107,6 +1112,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       peer.microphone = reply.microphone === true;
       peer.tileSize = reply.tileSize === 96 ? reply.tileSize : 0;
       peer.stream = Boolean(peer.tileSize && reply.stream === 1);
+      peer.webp = peer.stream && Array.isArray(reply.codecs) && reply.codecs.includes('webp');
+      peer.tileLimit = peer.webp && Number.isSafeInteger(reply.tileLimit) ? Math.min(512, reply.tileLimit) : 64;
       const candidate = view.candidate === peer;
       if (!candidate) {
         if (!peer.sources.some(source => source.id === selectedSource)) {
@@ -1166,7 +1173,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
          Array.isArray(reply.size) && reply.size.length === 2 &&
          reply.size.every(value => Number.isSafeInteger(value) && value >= 1 && value <= 2560) &&
          (reply.base === 0 ? reply.tiles === undefined :
-           Array.isArray(reply.tiles) && reply.tiles.length >= 1 && reply.tiles.length <= 64));
+           Array.isArray(reply.tiles) && reply.tiles.length >= 1 && reply.tiles.length <= (peer.tileLimit || 64)));
       if (!validRevision || !Number.isSafeInteger(reply.bytes) || reply.bytes < 1 || reply.bytes > maxFrame || peer.frame) {
         channelLost(peer);
         return;

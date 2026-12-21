@@ -9,6 +9,7 @@ import { requestBrowserInvite, serveBrowserPeer } from './tty-browser-peer.mjs';
 const quiet = () => {};
 const join = createNetwork(window.TTYShareVendor.connect);
 const active = new Map();
+const peerHealth = new Map();
 let config;
 try {
   config = networkConfig(JSON.parse(document.getElementById('tty-network-config').textContent));
@@ -26,20 +27,37 @@ export function browserRoutes(token) {
       wire.route = 'NKN';
       return wire;
     }, {carrier:'NKN'}));
+    const address = token + ':' + provider.type;
+    const health = peerHealth.get(address);
+    if (health?.until > Date.now() && !active.get(address)?.authenticated) return [];
     return [Object.assign(async signal => {
       if (typeof RTCPeerConnection !== 'function') throw new Error('WebRTC is unavailable.');
       signal.throwIfAborted();
-      const address = token + ':' + provider.type;
       let key = active.get(address);
       if (!key) {
+        key = {references:0, authenticated:false, lastWarning:0};
+        const failed = error => {
+          const now = Date.now();
+          if (!key.authenticated) {
+            const prior = peerHealth.get(address);
+            if (!prior || prior.until <= now) {
+              const failures = Math.min(5, (prior?.failures || 0) + 1);
+              peerHealth.set(address, {failures, until:now + Math.min(60000, 4000 * 2 ** failures)});
+            }
+          }
+          if (error && now - key.lastWarning > 15000) {
+            key.lastWarning = now;
+            console.warn('TTY signaling', provider.type, error.code);
+          }
+        };
         const ready = (async () => {
           const {room} = await roomCredentials(token);
           const pin = config.hostKeys.get(room);
           const publicKey = pin ? await crypto.subtle.importKey('raw', decodeHex(pin), 'Ed25519', false, ['verify']) : null;
           const [spec] = await join({...config, providers:[provider]}, token);
-          return {room:spec.room, open:peerWires(spec, publicKey, error => console.warn('TTY signaling', provider.type, error.code))};
+          return {room:spec.room, open:peerWires(spec, publicKey, failed)};
         })();
-        key = {references:0, ready};
+        Object.assign(key, {ready, failed});
         active.set(address, key);
       }
       clearTimeout(key.idle);
@@ -50,13 +68,17 @@ export function browserRoutes(token) {
         key.idle = setTimeout(() => {
           active.delete(address);
           key.ready.then(({room}) => room.leave()).catch(quiet);
-        }, 12000);
+        }, key.authenticated ? 12000 : peerHealth.get(address)?.until > Date.now() ? 0 : 3000);
       }
       try {
         const session = await key.ready;
         signal.throwIfAborted();
-        return session.open(release);
+        const wire = session.open(release);
+        wire.authenticated = () => { key.authenticated = true; peerHealth.delete(address); };
+        wire.failed = () => key.failed();
+        return wire;
       } catch (error) {
+        if (!signal.aborted) key.failed();
         release();
         throw error;
       }
