@@ -5,13 +5,21 @@ const {chromium} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox']});
 const addresses = ['a'.repeat(64), 'b'.repeat(64)];
+const rooms = ['c'.repeat(64), addresses[1]];
+const recents = addresses.map((address, index) => ({user:'fixture',
+  link:site + '#tty=v3.' + rooms[index] + '.' + Buffer.from(address, 'hex').toString('base64url')}));
 
 async function openPage(options = {}) {
   const page = await browser.newPage(options);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {origin:new URL(site).origin});
-  await page.addInitScript(addresses => localStorage.setItem('tty-workspace', JSON.stringify(addresses.map((address, index) => ({
-    user:'fixture', host:'relay.' + address, qtty:'fixture-' + index
-  })))), addresses);
+  await page.addInitScript(({rooms, recents}) => {
+    if (sessionStorage.getItem('pane-address-fixture')) return;
+    sessionStorage.setItem('pane-address-fixture', '1');
+    localStorage.setItem('tty-workspace', JSON.stringify(rooms.map((room, index) => ({
+      user:'fixture', host:'relay.' + room, qtty:'fixture-' + index
+    }))));
+    localStorage.setItem('tty-recent-sessions', JSON.stringify(recents));
+  }, {rooms, recents});
   if (process.env.TTY_STAGE) await page.route(site, route => route.fulfill({path:process.env.TTY_STAGE, contentType:'text/html'}));
   await page.goto(site);
   await page.locator('#connect-dialog').waitFor();
@@ -40,6 +48,7 @@ try {
   const activeLabel = desktop.locator('.pane-label:visible');
   for (const [index, address] of addresses.entries()) {
     await desktop.locator('#tab-' + (index + 1)).click();
+    assert.equal(await desktop.locator('#tab-' + (index + 1) + ' .tab-address').textContent(), address.slice(0, 4));
     await activeLabel.click({button:'right'});
     assert.equal(await fontMenu.isVisible(), false);
     await copyAddress(desktop, address);
@@ -56,7 +65,27 @@ try {
   await activeLabel.click({button:'right'});
   await desktop.locator('#session-status').click();
   await menu.waitFor({state:'hidden'});
-  console.log('PASS right-click copies each pane’s complete relay address; keyboard, dismissal and text sizing work.');
+  console.log('PASS right-click copies each pane’s original key, including a legacy relay room; keyboard, dismissal and text sizing work.');
+  await desktop.reload();
+  await desktop.locator('#connect-dialog').waitFor();
+  await desktop.locator('#recents-toggle').click();
+  assert.deepEqual(await desktop.locator('.recent-host').allTextContents(), addresses);
+  await desktop.locator('#recents-toggle').click();
+  await desktop.keyboard.press('Escape');
+  await desktop.locator('#connect-dialog').waitFor({state:'hidden'});
+  await desktop.locator('#tab-1').click();
+  await activeLabel.click({button:'right'});
+  await copyAddress(desktop, addresses[0]);
+  await desktop.evaluate(() => localStorage.removeItem('tty-recent-sessions'));
+  await desktop.reload();
+  await desktop.locator('#connect-dialog').waitFor();
+  await desktop.keyboard.press('Escape');
+  await desktop.locator('#connect-dialog').waitFor({state:'hidden'});
+  await desktop.locator('#tab-1').click();
+  assert.equal(await desktop.locator('#tab-1 .tab-address').isVisible(), false);
+  await activeLabel.click({button:'right'});
+  assert.equal(await menu.isVisible(), false);
+  console.log('PASS reload restores the original legacy key from saved connection history; an unknown room is never copied as a key.');
   await desktop.close();
 
   const mobile = await openPage({viewport:{width:390, height:844}, isMobile:true, hasTouch:true, deviceScaleFactor:2});
@@ -64,6 +93,7 @@ try {
   const mobileMenu = mobile.locator('#pane-address-menu');
   const mobileFont = mobile.locator('#pane-font-menu');
   const cdp = await mobile.context().newCDPSession(mobile);
+  await mobile.locator('#tab-1').click();
   const rect = await mobileLabel.boundingBox();
   const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
   const touch = async (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
@@ -77,7 +107,7 @@ try {
   await touch('touchEnd');
   assert.equal(await mobileMenu.isVisible(), true);
   assert.equal(await mobileFont.isVisible(), false);
-  await copyAddress(mobile, addresses[1], true);
+  await copyAddress(mobile, addresses[0], true);
   await touch('touchStart', [{x,y}]);
   await touch('touchMove', [{x:x + 30, y:y + 30}]);
   await mobile.locator('#app[data-dragging="true"]').waitFor();

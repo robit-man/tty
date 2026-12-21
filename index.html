@@ -26266,8 +26266,16 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const savedRelay = intake?.savedRelay;
     if (savedRelay?.key === key) return {destination: savedRelay.destination};
     const host = 'relay.' + key;
-    const saved = readRecents().map(entry => parseLink(entry.link)).find(link => link?.host === host);
-    return {destination: saved || {host, token:window.TTYNetwork.capabilityToken(key)}};
+    const token = window.TTYNetwork.capabilityToken(key);
+    const saved = readRecents().map(entry => parseLink(entry.link))
+      .find(link => link && relayHost.test(link.host) && link.token === token);
+    return {destination: saved || {host, token}};
+  }
+
+  function relayKeyFromToken(token) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return '';
+    const bytes = fromBase64(token.replaceAll('-', '+').replaceAll('_', '/') + '=');
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
   function terminalLink(host, token) {
@@ -26303,8 +26311,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function fillRecentEndpoint(link) {
     const destination = parseLink(link);
     if (relayHost.test(destination.host)) {
-      const bytes = fromBase64(destination.token.replaceAll('-', '+').replaceAll('_', '/') + '=');
-      const key = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+      const key = relayKeyFromToken(destination.token);
       // Keep the selected room for reconnects, including trays that predate key discovery.
       intake.savedRelay = {key, destination};
       endpoint.value = key;
@@ -26333,8 +26340,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       button.className = 'recent-item';
       name.textContent = entry.user;
       host.className = 'recent-host';
-      const address = parseLink(entry.link).host;
-      host.textContent = relayHost.test(address) ? address.slice(6) : address;
+      const destination = parseLink(entry.link);
+      host.textContent = relayHost.test(destination.host) ? relayKeyFromToken(destination.token) : destination.host;
       button.append(name, host);
       button.addEventListener('click', () => fillRecent(entry));
       return button;
@@ -26961,26 +26968,39 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function changeSessionLabel(session, user, host) {
     session.user = user;
     session.host = host;
-    const prefix = relayHost.test(host) ? host.slice(6, 10) : '';
+    const address = paneAddress(session);
+    const prefix = relayHost.test(host) ? address.slice(0, 4) : '';
     session.tabUser.textContent = user;
     session.tabAddress.textContent = prefix;
     session.tabAddress.hidden = !prefix;
     session.paneLabel.textContent = session.id + ' ' + user + (session.qtty ? ' · ' + session.qtty : '');
     session.paneLabel.setAttribute('aria-label', 'Text size for session ' + session.id + ', ' + user);
-    if (paneAddress(session)) {
+    if (address) {
       session.paneLabel.title = 'Text size · Right-click or touch and hold to copy address';
       session.paneLabel.setAttribute('aria-keyshortcuts', 'Shift+F10');
+    } else {
+      session.paneLabel.title = 'Text size';
+      session.paneLabel.removeAttribute('aria-keyshortcuts');
+      if (paneAddressSession === session) closePaneAddressMenu();
     }
-    session.tab.title = session.guest ? user + ' · Shared terminal' : user + '@' + host;
+    session.tab.title = session.guest ? user + ' · Shared terminal' : user + (address ? '@' + address : '');
     session.tab.setAttribute('aria-label', 'Session ' + session.id + ', ' + user +
-      (session.guest ? ', shared terminal' : ' at ' + host));
+      (session.guest ? ', shared terminal' : address ? ' at ' + address : ''));
     session.close.setAttribute('aria-label', 'Close session ' + session.id + ', ' + user);
   }
 
   function paneAddress(session) {
     if (session.guest) return '';
-    if (relayHost.test(session.host)) return session.host.slice(6);
-    return tunnelHost.test(session.host) ? session.host : '';
+    if (!relayHost.test(session.host)) return tunnelHost.test(session.host) ? session.host : '';
+    if (session.quickPane && !quickWorkspace) return '';
+    // The legacy relay room may differ from the key used to authenticate the connection.
+    const connected = session.relayDestination;
+    if (connected?.host === session.host) return relayKeyFromToken(connected.token);
+    const profileId = session.quickPane?.profile || session.restartProfile;
+    const profile = quickWorkspace?.data.profiles.find(entry => entry.id === profileId);
+    const matches = entry => entry.user === session.user && parseLink(entry.link)?.host === session.host;
+    const saved = profile && matches(profile) ? profile : readRecents().find(matches);
+    return saved ? relayKeyFromToken(parseLink(saved.link).token) : '';
   }
 
   function positionPaneAddressMenu() {
@@ -27731,11 +27751,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       desktop.disconnect(session);
       detachSocket(session);
       stopResume(session);
+      delete session.relayDestination;
       stopSessionSharing(session);
       session.state = 'offline';
       delete session.liveLogin;
       delete session.restartProfile;
       if (session.quickPane) session.quickPane = {id:session.quickPane.id, profile:session.quickPane.profile};
+      changeSessionLabel(session, session.user, session.host);
       session.term.reset();
       session.term.clear();
       session.term.writeln('Workspace locked.');
@@ -27937,12 +27959,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           session = addSession(profile.user, destination.host, null);
           nextSession++;
           session.qtty = qttyName.test(pane.qtty || '') ? pane.qtty : null;
-          changeSessionLabel(session, profile.user, destination.host);
         }
         const desktopView = savedPanePreference(pane, 'desktop');
         session.desktopView = desktopView === true || desktopView === 'true';
         restoreFontSize(session, savedPanePreference(pane, 'fontSize'));
         session.quickPane = {...pane, desktop:session.desktopView};
+        changeSessionLabel(session, profile.user, destination.host);
         restored.set(pane.id, session);
         if (session.state === 'online' || session.state === 'connecting' || session.state === 'reconnecting') continue;
         if (!reconnect.has(profile)) reconnect.set(profile, []);
@@ -28003,7 +28025,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.desktopView = pane.desktop === true;
       restoreFontSize(session, pane.fontSize);
       changeSessionLabel(session, pane.user, pane.host);
-      session.term.writeln('qtty session ' + pane.qtty + ' is waiting on ' + pane.host + '.');
+      session.term.writeln('qtty session ' + pane.qtty + ' is waiting to reconnect.');
       reconnectHint(session);
       return session;
     });
@@ -28110,6 +28132,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const resumeInputLimit = 1 << 20;
 
   function startResume(session, host, key, message) {
+    session.relayDestination = relayHost.test(host) ? {host, token:key} : null;
+    if (session.host === host) changeSessionLabel(session, session.user, host);
     session.fileAccess = message.files === true;
     session.serialAccess = message.serial === true;
     session.desktopAccess = message.desktop === true;
@@ -29488,6 +29512,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.state = 'offline';
     if (session.stats.started && !session.stats.ended) session.stats.ended = performance.now();
     session.lastSize = '';
+    changeSessionLabel(session, session.user, session.host);
     stopSessionSharing(session);
     clearLocalCursor(session);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Client disconnected');
@@ -31954,6 +31979,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   recentToggle.addEventListener('click', () => toggleRecents(recentList.hidden));
   clearRecents.addEventListener('click', () => {
     storeRecents([]);
+    for (const session of sessions) changeSessionLabel(session, session.user, session.host);
     renderRecents();
     renderForm();
     recentToggle.focus({preventScroll: true});
@@ -31963,7 +31989,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   $('pane-copy-address').addEventListener('click', async () => {
     const session = paneAddressSession;
     if (!session) return;
-    const copied = await copyText(paneAddress(session));
+    const address = paneAddress(session);
+    if (!address) { closePaneAddressMenu(true); return; }
+    const copied = await copyText(address);
     if (paneAddressSession === session) closePaneAddressMenu(true);
     live(copied ? 'Address copied to the clipboard.' : 'Browser blocked clipboard copy.');
   });
