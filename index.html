@@ -29726,7 +29726,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (bridge?.console && console.firstChild !== bridge.console.element) console.replaceChildren(bridge.console.element);
     else if (!bridge?.console) console.replaceChildren();
     $('serial-status').textContent = !available ? 'Update Quick Tunnel on this host to v2.12.3 or later, then reconnect.'
-      : !supported ? remote ? 'Remote serial devices require Quick Tunnel v2.12.20 or later.'
+      : !supported ? remote ? 'Remote serial devices require Quick Tunnel v2.12.21 or later.'
         : 'Web Serial is unavailable in this browser.' : session.serialStatus || '';
     $('serial-connect').hidden = Boolean(bridge);
     $('serial-connect').disabled = !available || !supported || Boolean(session.serialInventory) || !selected?.value || selected.disabled;
