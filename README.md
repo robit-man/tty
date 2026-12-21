@@ -96,9 +96,9 @@ The hosted relay transferred 64 MiB in each direction three times over one authe
 
 ## Serial device passthrough
 
-Connect a serial device to the computer running the browser. Sign in to the remote host in TTY, open the USB icon in its pane, set the baud rate, and choose the device in the browser picker. Copy the device path shown in TTY and open it from the remote shell or a serial tool. Closing the dialog leaves the device attached. Use **Disconnect** to release it.
+Sign in to the remote host in TTY and open the USB icon in its pane. Select **Remote machine** to discover a serial port attached to that host and use it in an interactive serial terminal. Select **Share a local device with remote machine** to expose a browser-authorized serial port to the remote shell as a private pseudo-terminal. Copy the displayed device path to use it in a remote serial tool. Closing the dialog leaves the device attached. Use **Disconnect** to release it.
 
-The bridge carries raw bytes in both directions over the encrypted TTY connection. It requires a browser with Web Serial on HTTPS and Quick Tunnel v2.12.3 or later on the host. Set the physical port’s line settings in TTY. The remote device is a pseudo-terminal, so programs that require USB enumeration, remote baud changes, or hardware modem-control signals may need a different connection. An unplug, disconnect, or tab close ends the bridge. Select the device again after reconnecting.
+Remote device access requires Quick Tunnel v2.12.20 or later and the SSH user's permission to open the device. Local forwarding requires Web Serial on HTTPS and Quick Tunnel v2.12.3 or later. Automatic settings use the remote port's current configuration, or the local port's last successful settings (115200 baud and 8N1 on first use). **Advanced port settings** lets you override baud rate and framing. The local forwarding bridge carries raw bytes in both directions, with a pseudo-terminal on the remote host. Hardware modem-control signals and USB enumeration require a physical port. An unplug, disconnect, or tab close ends the bridge.
 
 ## Remote desktop
 

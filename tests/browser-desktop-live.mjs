@@ -51,7 +51,7 @@ try {
   const tab = page.getByRole('tab', {selected:true});
   const tabUser = tab.locator('.tab-user'), tabAddress = tab.locator('.tab-address');
   assert.equal(await tabUser.textContent(), 'roko');
-  assert.equal(await tabAddress.textContent(), fixture.hash.split('.')[1].slice(0, 4));
+  assert.equal(await tabAddress.textContent(), key.slice(0, 4));
   await tabUser.evaluate(el => { el.textContent = 'very_long_fixture_username'; });
   assert(await tabUser.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
   assert(await tabAddress.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right));

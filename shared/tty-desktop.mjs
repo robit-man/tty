@@ -593,6 +593,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     session.desktopButton.setAttribute('aria-pressed', 'false');
     session.desktopButton.setAttribute('aria-label', 'Open desktop for terminal pane ' + session.id);
     session.desktopButton.title = 'Open remote desktop';
+    session.setTabMode?.('terminal');
     unmount();
   }
 
@@ -2065,6 +2066,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   session.desktopButton.setAttribute('aria-pressed', 'true');
   session.desktopButton.setAttribute('aria-label', 'Return to terminal pane ' + session.id);
   session.desktopButton.title = 'Return to terminal';
+  session.setTabMode?.('desktop');
   sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
   status.textContent = 'Opening desktop…';
   observer.observe(viewport);
