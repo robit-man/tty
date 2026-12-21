@@ -63,6 +63,12 @@ try {
         if (request.type === 'hello' || request.type === 'fork') this.reply(ready());
         if (request.type === 'ping') this.reply({type:'pong', in:0});
         if (request.type === 'files') {
+          if (window.fileConnectionFailures > 0) {
+            window.fileConnectionFailures--;
+            this.readyState = WebSocket.CLOSED;
+            queueMicrotask(() => this.onclose?.({secureError:'The encrypted terminal connection was interrupted.'}));
+            return;
+          }
           this.destination = request.session;
           this.ref = btoa('/pane/' + request.session[0]);
           this.reply({type:'files-ready', cwd:this.ref, folders:true});
@@ -190,6 +196,7 @@ try {
   await drag(screen, 'dragleave');
   await outlined.waitFor({state:'detached'});
   await drag(screen, 'dragover');
+  await page.evaluate(() => { window.fileConnectionFailures = 3; });
   assert.equal(await drag(screen, 'drop'), true);
   const dialog = page.locator('#files-dialog');
   const rows = dialog.locator('#files-list');
@@ -203,6 +210,7 @@ try {
   const uploads = () => page.evaluate(() => window.uploads);
   await dialog.waitFor();
   await path('/pane/2');
+  assert.equal(await page.evaluate(() => window.fileConnectionFailures), 0);
   await dialog.locator('#files-drop-summary').getByText('drop.txt', {exact:true}).waitFor();
   assert(await upload.isEnabled());
   assert(await cancel.isVisible());
@@ -216,6 +224,17 @@ try {
   assert.deepEqual(await uploads(), []);
   assert.equal(filePickers, 0);
 
+  // A cancelled drop must stop its retry loop even while every route is failing.
+  await page.evaluate(() => { window.fileConnectionFailures = 1000; });
+  await drag(screen, 'drop');
+  await dialog.getByText('Reconnecting file access…', {exact:true}).waitFor();
+  await cancel.click();
+  await dialog.waitFor({state:'hidden'});
+  const remainingFailures = await page.evaluate(() => window.fileConnectionFailures);
+  await page.waitForTimeout(650);
+  assert.equal(await page.evaluate(() => window.fileConnectionFailures), remainingFailures);
+  await page.evaluate(() => { window.fileConnectionFailures = 0; });
+
   const payload = Array.from(new TextEncoder().encode('payload'));
   await page.evaluate(() => { window.holdUpload = true; });
   await drag(screen, 'drop');
@@ -228,7 +247,7 @@ try {
   await transfer.waitFor({state:'hidden'});
   assert.match(await ring(2).getAttribute('aria-label'), /Upload progress for session 2/);
   assert.equal(await ring(1).count(), 0);
-  assert(await ring(2).evaluate(button => button === button.parentElement.lastElementChild));
+  assert(await ring(2).evaluate(button => button.nextElementSibling?.classList.contains('tab-mode')));
   await ring(2).click();
   await transfer.getByText('0 B / 7 B', {exact:true}).waitFor();
   await transfer.getByRole('button', {name:'Continue in background'}).click();

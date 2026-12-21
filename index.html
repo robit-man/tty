@@ -2923,7 +2923,8 @@ class NoiseSocket {
         if (body[0] !== 0 && body[0] !== 1) throw new Error('Invalid Noise message type');
         if (!this.closing) await this.onmessage?.({data: body[0] === 0 ? decoder.decode(body.subarray(1)) : body.buffer.slice(1)});
       }).catch(() => {
-        this.fail('Couldn’t verify the encrypted terminal connection. Copy a fresh link from the tray.');
+        this.fail(this.incoming ? 'The encrypted terminal connection was interrupted.'
+          : 'Couldn’t verify the encrypted terminal connection. Check the relay key.');
       }).finally(() => { this.queued -= data.byteLength || data.length || 0; });
     });
     wire.addEventListener('error', () => this.onerror?.());
@@ -3072,6 +3073,11 @@ class RacingSocket {
     if (this.preference === 'desktop') {
       if (socket.carrier === this.activeCarrier) return 1;
       return ['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier) ? 3 : 2;
+    }
+    if (this.preference === 'files' || this.preference === 'files-retry') {
+      if (this.preference === 'files-retry' && socket.carrier === this.activeCarrier) return 1;
+      if (['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier)) return 3;
+      return socket.carrier === 'HTTPS' ? 1 : 2;
     }
     if (!this.activeCarrier) return 3;
     if (socket.carrier === 'HTTPS') return 1;
@@ -30116,7 +30122,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function updateFileControls(view) {
-    const available = view?.location && view.socket?.readyState === WebSocket.OPEN && !view.op;
+    const available = view?.location && view.fileReady && view.socket?.readyState === WebSocket.OPEN && !view.op;
     $('files-up').disabled = !available || view.location.ref === view.location.parent;
     $('files-back').disabled = !available || view.historyIndex <= 0;
     $('files-forward').disabled = !available || view.historyIndex + 1 >= view.history.length;
@@ -30232,11 +30238,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const job = view.transfer;
     if (job?.state !== 'running') return;
     Object.assign(job, {state, message});
+    clearTimeout(view.timer);
     clearTimeout(job.uploadTimer);
     if (state !== 'complete') view.op?.writer?.abort().catch(() => {});
     view.op = null;
     job.view = null;
-    view.socket.close();
+    view.socket?.close();
     syncTransfer(job);
     if (shownTransfer !== job && job.session.row.isConnected) live(message);
   }
@@ -30253,7 +30260,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function startTransfer(view, fields) {
-    if (view !== filesView || view.op || view.socket?.readyState !== WebSocket.OPEN ||
+    const upload = fields.direction === 'Upload';
+    if (view !== filesView || (!upload && (view.op || view.socket?.readyState !== WebSocket.OPEN)) ||
+        (upload && view.op && view.op.type !== 'list') ||
         view.session.fileTransfer?.state === 'running') return null;
     const {session} = view;
     discardTransfer(session);
@@ -30334,6 +30343,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function listFiles(view, ref, branch = false, historyIndex) {
     if (!view || !fileOperation(view, {type:'list', ref}, {ref, branch, historyIndex})) return;
+    watchFileConnection(view, view.socket);
     if (!branch) {
       $('files-create').hidden = true;
       clearFileSearch(view);
@@ -30344,9 +30354,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
-  function createFileSocket(session) {
+  function createFileSocket(session, failedCarrier) {
     const {host, key, id, secret} = session.resume;
-    const socket = new window.TTYTerminalSocket(host, key, false, session.socket?.carrier);
+    const socket = new window.TTYTerminalSocket(host, key, false, failedCarrier || session.socket?.carrier,
+      true, false, failedCarrier ? 'files-retry' : 'files');
     socket.onopen = () => socket.send(JSON.stringify({type:'files', v:1, session:id, resume:secret,
       qtty:session.qtty, cwd:session.cwd}));
     return socket;
@@ -30609,14 +30620,20 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function startUpload(view, {roots, ...plan}) {
     view.uploadRoots = roots;
     const job = startTransfer(view, {direction:'Upload', destination:view.uploadPath, plan, total:plan.total, root:0});
-    if (job) nextFileUpload(view);
+    if (!job) return;
+    if (view.fileReady && !view.op && view.socket?.readyState === WebSocket.OPEN) nextFileUpload(view);
+    else {
+      view.retryUpload = {index:0, bytes:0, finished:0, verify:false};
+      view.op = null;
+      fileSocketLost(view, view.socket, 'Reconnecting file access…');
+    }
   }
 
   function watchUpload(view) {
     const job = view.transfer;
     clearTimeout(job.uploadTimer);
     job.uploadTimer = setTimeout(() => {
-      finishTransfer(view, 'failed', 'The host stopped responding while uploading ' + job.current + '.');
+      fileSocketLost(view, view.socket, 'The host stopped responding while uploading ' + job.current + '.');
     }, 90000);
   }
 
@@ -30627,6 +30644,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       finishTransfer(view, 'complete', 'Upload complete.');
       return;
     }
+    view.uploadCheckpoint = {index:job.root - 1, bytes:job.bytes, finished:job.finished};
     const {name, file, children} = root;
     job.current = name;
     job.message = '';
@@ -30634,8 +30652,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     syncTransfer(job);
     const started = children
       ? fileOperation(view, {type: 'upload-tree', ref: view.uploadFolder, name}, {children, next:0})
-      : fileOperation(view, {type: 'upload', ref: view.uploadFolder, name, size: file.size}, {file, offset:0, confirmed:0});
-    if (!started) finishTransfer(view, 'failed', 'The file connection closed before the upload could start.');
+      : fileOperation(view, {type: 'upload', ref: view.uploadFolder, name, size: file.size},
+        {file, offset:0, confirmed:0, commitPending:file.size === 0});
+    if (!started) {
+      view.retryUpload = {...view.uploadCheckpoint, verify:false};
+      job.root = view.uploadCheckpoint.index;
+      fileSocketLost(view, view.socket, 'The file connection closed before the upload could start.');
+    }
   }
 
   async function* droppedFolder(directory, parent = []) {
@@ -30697,6 +30720,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         watchUpload(view);
         syncTransfer(view.transfer);
       }
+      op.commitPending = true;
       sendFiles(view, {type: 'tree-finish'});
       return;
     }
@@ -30720,6 +30744,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     while (op.offset < through && fileViewActive(view) && view.op === op && view.socket.readyState === WebSocket.OPEN) {
       const data = await op.file.slice(op.offset, Math.min(through, op.offset + chunk)).arrayBuffer();
       if (!fileViewActive(view) || view.op !== op || view.socket.readyState !== WebSocket.OPEN) return;
+      if (op.type === 'upload' && op.offset + data.byteLength === op.file.size) op.commitPending = true;
       await view.socket.send(new Uint8Array(data));
       if (!fileViewActive(view) || view.op !== op || view.socket.readyState !== WebSocket.OPEN) return;
       op.offset += data.byteLength;
@@ -30930,8 +30955,113 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     link.click();
   }
 
+  function rememberInterruptedUpload(view, verify, error = '') {
+    const job = view.transfer;
+    const checkpoint = view.uploadCheckpoint;
+    view.retryUpload = {...checkpoint, verify, error};
+    job.root = checkpoint.index;
+    job.bytes = checkpoint.bytes;
+    job.finished = checkpoint.finished;
+    view.op = null;
+  }
+
+  function continueUploadAfterReconnect(view) {
+    const retry = view.retryUpload;
+    if (!retry.verify) {
+      view.retryUpload = null;
+      nextFileUpload(view);
+      return;
+    }
+    view.verifyUpload = {root:view.uploadRoots[retry.index], tasks:[{type:'list', ref:view.uploadFolder, lookup:true}]};
+    view.transfer.message = 'Checking whether the host finished the upload…';
+    syncTransfer(view.transfer);
+    nextUploadVerification(view);
+  }
+
+  function nextUploadVerification(view) {
+    const verification = view.verifyUpload;
+    const task = verification.task = verification.tasks.shift();
+    if (!task) {
+      const {root} = verification;
+      const retry = view.retryUpload;
+      const job = view.transfer;
+      job.bytes = retry.bytes + (root.file?.size ?? root.children.reduce((total, entry) => total + (entry.file?.size || 0), 0));
+      job.finished = retry.finished + 1 + (root.children?.length || 0);
+      job.root = retry.index + 1;
+      view.verifyUpload = view.retryUpload = null;
+      view.connectionRetries = 0;
+      nextFileUpload(view);
+      return;
+    }
+    task.entries = [];
+    task.received = 0;
+    task.threshold = fileWindow;
+    watchUpload(view);
+    sendFiles(view, {type:task.type, ref:task.ref});
+  }
+
+  function queueVerifiedEntry(verification, actual, expected, path) {
+    const folder = !expected.file;
+    if (!actual || actual.kind !== (folder ? 'folder' : 'file') || (!folder && actual.size !== expected.file.size)) return false;
+    verification.tasks.push(folder ? {type:'list', ref:actual.ref, path} : {type:'download', ref:actual.ref, file:expected.file});
+    return true;
+  }
+
+  async function uploadVerificationReply(view, data) {
+    const verification = view.verifyUpload;
+    const task = verification.task;
+    const conflict = () => finishTransfer(view, 'failed', 'A different file or folder already exists at the upload destination.');
+    watchUpload(view);
+    if (data instanceof ArrayBuffer) {
+      if (task.type !== 'download' || task.received + data.byteLength > task.file.size) return conflict();
+      const expected = new Uint8Array(await task.file.slice(task.received, task.received + data.byteLength).arrayBuffer());
+      if (view.verifyUpload !== verification || !fileViewActive(view)) return;
+      if (!new Uint8Array(data).every((byte, index) => byte === expected[index])) return conflict();
+      task.received += data.byteLength;
+      if (task.received >= task.threshold) {
+        sendFiles(view, {type:'continue'});
+        task.threshold += fileWindow;
+      }
+      return;
+    }
+    const reply = JSON.parse(data);
+    if (reply.type === 'error' || reply.type === 'file-error') {
+      if (reply.type === 'error' && ['expired', 'timeout', 'ssh_error', 'files'].includes(reply.code)) {
+        fileSocketLost(view, view.socket, reply.message);
+        return;
+      }
+      finishTransfer(view, 'failed', reply.message || 'Could not verify the uploaded file.');
+      return;
+    }
+    if (reply.type === 'entry' && task.type === 'list') task.entries.push(reply.entry);
+    if (reply.type === 'download' && (task.type !== 'download' || reply.size !== task.file.size)) return conflict();
+    if (reply.type !== 'done') return;
+    if (task.type === 'download') {
+      if (task.received !== task.file.size) return conflict();
+    } else if (task.lookup) {
+      const actual = task.entries.find(entry => entry.name === verification.root.name);
+      if (!actual) {
+        const retry = view.retryUpload;
+        view.verifyUpload = view.retryUpload = null;
+        if (retry.error) return finishTransfer(view, 'failed', retry.error);
+        view.ambiguousUploadRoot = retry.index;
+        nextFileUpload(view);
+        return;
+      }
+      if (!queueVerifiedEntry(verification, actual, verification.root, [])) return conflict();
+    } else {
+      const entries = verification.root.children.filter(entry => entry.path.length === task.path.length + 1 &&
+        task.path.every((part, index) => entry.path[index] === part));
+      const actual = new Map(task.entries.map(entry => [entry.name, entry]));
+      if (actual.size !== entries.length || !entries.every(entry =>
+        queueVerifiedEntry(verification, actual.get(entry.path.at(-1)), entry, entry.path))) return conflict();
+    }
+    nextUploadVerification(view);
+  }
+
   async function fileReply(view, data) {
     if (!fileViewActive(view)) return;
+    if (view.verifyUpload) return uploadVerificationReply(view, data);
     const op = view.op;
     const job = view.transfer;
     if (data instanceof ArrayBuffer) {
@@ -30954,13 +31084,29 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const reply = JSON.parse(data);
     if (reply.type === 'files-ready') {
       clearTimeout(view.timer);
+      view.fileReady = true;
       view.folders = reply.folders === true;
       view.start = reply.cwd;
-      listFiles(view, reply.cwd);
+      if (view.retryUpload) {
+        continueUploadAfterReconnect(view);
+      } else {
+        const retry = view.retryList;
+        view.retryList = null;
+        listFiles(view, retry?.ref || reply.cwd, retry?.branch, retry?.historyIndex);
+      }
       return;
     }
     if (reply.type === 'error' || reply.type === 'file-error') {
+      if (reply.type === 'error' && ['expired', 'timeout', 'ssh_error', 'files'].includes(reply.code)) {
+        fileSocketLost(view, view.socket, reply.message);
+        return;
+      }
       if (job) {
+        if (op?.commitPending && view.ambiguousUploadRoot === view.uploadCheckpoint?.index) {
+          rememberInterruptedUpload(view, true, reply.message || 'The upload could not be completed.');
+          continueUploadAfterReconnect(view);
+          return;
+        }
         finishTransfer(view, 'failed', reply.message || 'The transfer failed.');
         return;
       }
@@ -31012,12 +31158,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (job) {
         if (op.type === 'upload') confirmUploadBytes(job, op);
         job.finished++;
+        view.connectionRetries = 0;
         nextFileUpload(view);
         return;
       }
       updateFileControls(view);
       fileStatus('');
       if (op.type === 'list') {
+        clearTimeout(view.timer);
+        view.connectionRetries = 0;
         if (op.branch) {
           view.tree.set(op.ref, op.entries);
           view.expanded.add(op.ref);
@@ -31277,6 +31426,85 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     restore?.querySelector(focusExpander ? '.file-expand' : '.file-name')?.focus({preventScroll:true});
   }
 
+  function watchFileConnection(view, socket) {
+    clearTimeout(view.timer);
+    view.timer = setTimeout(() => fileSocketLost(view, socket, 'The file connection timed out.'), 22000);
+  }
+
+  function fileSocketLost(view, socket, message) {
+    if (!fileViewActive(view) || view.socket !== socket) return;
+    clearTimeout(view.timer);
+    if (socket) {
+      socket.onopen = socket.onclose = socket.onmessage = null;
+      socket.close();
+    }
+    view.socket = null;
+    view.fileReady = false;
+    const job = view.transfer;
+    const op = view.op;
+    if (job) clearTimeout(job.uploadTimer);
+    if (job?.direction === 'Upload' && !view.retryUpload && ['upload', 'upload-tree'].includes(op?.type)) {
+      rememberInterruptedUpload(view, Boolean(op.commitPending));
+    }
+    view.verifyUpload = null;
+    const canRetry = !view.failed && view.session.resume &&
+      (job ? Boolean(view.retryUpload) : !op || op.type === 'list');
+    if (!canRetry) {
+      if (job) finishTransfer(view, 'failed', message || 'The file transfer was interrupted.');
+      else {
+        view.op = null;
+        hideFileMenu();
+        clearFileSearch(view);
+        updateFileControls(view);
+        if (!view.failed) fileStatus(message || 'The file connection closed.');
+      }
+      return;
+    }
+    if (op?.type === 'list') view.retryList = {ref:op.ref, branch:op.branch, historyIndex:op.historyIndex};
+    else if (!view.retryList && view.location) view.retryList = {ref:view.location.ref, historyIndex:view.historyIndex};
+    view.op = null;
+    view.connectionRetries = (view.connectionRetries || 0) + 1;
+    const delay = Math.min(15000, 250 * 2 ** Math.min(view.connectionRetries - 1, 6)) * (.85 + Math.random() * .3);
+    const retryMessage = 'Reconnecting file access…';
+    if (job) {
+      job.message = retryMessage;
+      syncTransfer(job);
+    } else {
+      hideFileMenu();
+      clearFileSearch(view);
+      updateFileControls(view);
+      fileStatus(retryMessage);
+    }
+    view.timer = setTimeout(() => {
+      if (!fileViewActive(view)) return;
+      if (view.session.state === 'online' && view.session.resume) connectFileView(view, socket?.carrier);
+      else if (view.session.resume) fileSocketLost(view, null, message);
+      else if (job) finishTransfer(view, 'failed', 'The remote SSH session ended.');
+      else fileStatus('The remote SSH session ended.');
+    }, delay);
+  }
+
+  function connectFileView(view, failedCarrier) {
+    let socket;
+    view.fileReady = false;
+    try {
+      socket = view.socket = createFileSocket(view.session, failedCarrier);
+    } catch (_) {
+      view.socket = null;
+      fileSocketLost(view, null, 'Could not open the file connection.');
+      return;
+    }
+    watchFileConnection(view, socket);
+    socket.onmessage = ({data}) => {
+      if (view.socket !== socket || !fileViewActive(view)) return;
+      if (view.op?.type === 'list') watchFileConnection(view, socket);
+      return fileReply(view, data).catch(() => {
+        fileSocketLost(view, socket, 'The file action was interrupted.');
+      });
+    };
+    socket.onclose = ({secureError} = {}) => fileSocketLost(view, socket, secureError);
+  }
+
   function openFiles(session, trigger, dropped = null) {
     if (filesView || session.state !== 'online' || !session.resume) return;
     if (session.fileTransfer?.state === 'running') {
@@ -31329,36 +31557,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     fileStatus('Opening files…');
-    const socket = view.socket = createFileSocket(session);
-    view.timer = setTimeout(() => {
-      if (filesView !== view) return;
-      view.failed = true;
-      fileStatus('File access timed out. Check that SSH and SFTP are available.');
-      socket.close();
-    }, 15000);
-    socket.onmessage = ({data}) => fileReply(view, data).catch(() => {
-      if (!fileViewActive(view)) return;
-      if (view.transfer) {
-        finishTransfer(view, 'failed', 'The file transfer was interrupted.');
-        return;
-      }
-      view.failed = true;
-      fileStatus('The file action was interrupted.');
-      socket.close();
-    });
-    socket.onclose = ({secureError}) => {
-      if (!fileViewActive(view)) return;
-      if (view.transfer) {
-        finishTransfer(view, 'failed', secureError || 'The file connection closed before the transfer finished.');
-        return;
-      }
-      clearTimeout(view.timer);
-      view.op = null;
-      hideFileMenu();
-      clearFileSearch(view);
-      updateFileControls(view);
-      if (!view.failed) fileStatus(secureError || 'The file connection closed. Open Files again to reconnect.');
-    };
+    connectFileView(view);
   }
 
   function setFileDropPane(session = null) {

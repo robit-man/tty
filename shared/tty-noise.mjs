@@ -121,7 +121,8 @@ export class NoiseSocket {
         if (body[0] !== 0 && body[0] !== 1) throw new Error('Invalid Noise message type');
         if (!this.closing) await this.onmessage?.({data: body[0] === 0 ? decoder.decode(body.subarray(1)) : body.buffer.slice(1)});
       }).catch(() => {
-        this.fail('Couldn’t verify the encrypted terminal connection. Copy a fresh link from the tray.');
+        this.fail(this.incoming ? 'The encrypted terminal connection was interrupted.'
+          : 'Couldn’t verify the encrypted terminal connection. Check the relay key.');
       }).finally(() => { this.queued -= data.byteLength || data.length || 0; });
     });
     wire.addEventListener('error', () => this.onerror?.());
@@ -270,6 +271,11 @@ export class RacingSocket {
     if (this.preference === 'desktop') {
       if (socket.carrier === this.activeCarrier) return 1;
       return ['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier) ? 3 : 2;
+    }
+    if (this.preference === 'files' || this.preference === 'files-retry') {
+      if (this.preference === 'files-retry' && socket.carrier === this.activeCarrier) return 1;
+      if (['WebRTC', 'NATS', 'WebSocket relay', 'TTY Relay'].includes(socket.carrier)) return 3;
+      return socket.carrier === 'HTTPS' ? 1 : 2;
     }
     if (!this.activeCarrier) return 3;
     if (socket.carrier === 'HTTPS') return 1;
