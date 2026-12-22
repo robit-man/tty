@@ -25,6 +25,14 @@ export function createTTYDesktop(TerminalSocket) {
       return show(session);
     },
     show,
+    showShared(session, transport) {
+      if (panes.has(session)) return false;
+      panes.set(session, mountDesktop(TerminalSocket, template, session, {}, () => panes.delete(session), hooks, transport));
+      return true;
+    },
+    share(session, permissions, transport) { return panes.get(session)?.share(permissions, transport); },
+    receiveShared(session, data) { return panes.get(session)?.receiveShared(data); },
+    endShared(session, message) { panes.get(session)?.endShared(message); },
     isOpen(session) { return panes.has(session); },
     route(session) { return panes.get(session)?.route; },
     onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
@@ -307,7 +315,7 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
   };
 }
 
-function mountDesktop(TerminalSocket, template, session, selection, unmount, hooks = {}) {
+function mountDesktop(TerminalSocket, template, session, selection, unmount, hooks = {}, shared = null) {
   const fragment = template.content.cloneNode(true);
   const $ = name => fragment.querySelector('.desktop-' + name);
   const actions = $('actions'), surface = $('surface'), viewport = $('viewport');
@@ -325,6 +333,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const maxFrame = 4 * 1024 * 1024;
   const maxClipboard = 1024 * 1024, clipboardChunk = 2048;
   const view = {peer:null, candidate:null, standby:null, attempts:0, failures:0, control:false, wantsControl:true};
+  const mirrors = new Set();
+  let shareRevision = 0, latestFrame = null;
   const audio = desktopAudio($('audio'), $('microphone'), $('audio-status'), () => view.peer, send);
   const listeners = new AbortController();
   const observer = new ResizeObserver(() => {
@@ -369,6 +379,187 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function send(peer, message) {
     if (peer?.socket?.readyState === WebSocket.OPEN) peer.socket.send(JSON.stringify(message));
+  }
+
+  function sharedReady() { return Boolean(view.peer?.painted && !canvas.hidden); }
+  function desktopHidden() { return document.hidden && ![...mirrors].some(mirror => mirror.permissions.view); }
+
+  function mirrorState(mirror) {
+    const ready = sharedReady();
+    const allowed = Boolean(ready && view.peer?.canControl && mirror.permissions.write);
+    const state = `${ready}:${allowed}`;
+    if (mirror.state === state) return;
+    mirror.state = state;
+    if (!ready) {
+      mirror.revision = 0;
+      mirror.source = null;
+    }
+    if (!allowed) releaseMirror(mirror);
+    void mirror.transport.message({type:'desktop-shared-state', ready, control:allowed});
+  }
+
+  function updateMirrors() {
+    for (const mirror of mirrors) mirrorState(mirror);
+  }
+
+  async function snapshotFrame() {
+    const scale = Math.min(1, 2560 / Math.max(canvas.width, canvas.height));
+    const size = [Math.max(1, Math.round(canvas.width * scale)), Math.max(1, Math.round(canvas.height * scale))];
+    const snapshot = document.createElement('canvas');
+    snapshot.width = size[0];
+    snapshot.height = size[1];
+    snapshot.getContext('2d', {alpha:false}).drawImage(canvas, 0, 0, ...size);
+    const encode = (type, quality) => new Promise(resolve => snapshot.toBlob(resolve, type, quality));
+    let blob = await encode('image/png');
+    if (!blob || blob.size > 512 * 1024) blob = await encode('image/webp', .83);
+    if (!blob || !['image/png', 'image/webp'].includes(blob.type) || blob.size > 512 * 1024) {
+      blob = await encode('image/jpeg', .65);
+      if (blob?.size > 512 * 1024) {
+        const reduced = document.createElement('canvas');
+        const ratio = Math.min(1, 1024 / Math.max(...size));
+        reduced.width = Math.max(1, Math.round(size[0] * ratio));
+        reduced.height = Math.max(1, Math.round(size[1] * ratio));
+        reduced.getContext('2d', {alpha:false}).drawImage(snapshot, 0, 0, reduced.width, reduced.height);
+        blob = await new Promise(resolve => reduced.toBlob(resolve, 'image/jpeg', .55));
+      }
+    }
+    if (!blob || blob.size > maxFrame) throw new Error('Could not encode the shared desktop.');
+    const codec = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpeg';
+    return {reply:{type:'desktop-frame', base:0, size, codec, bytes:blob.size,
+      ...(codec === 'jpeg' ? {overview:true} : {})}, bytes:new Uint8Array(await blob.arrayBuffer())};
+  }
+
+  async function pumpMirror(mirror) {
+    if (!mirrors.has(mirror) || !mirror.permissions.view || mirror.busy || mirror.pending ||
+        !sharedReady() || mirror.revision === shareRevision) return;
+    mirror.busy = true;
+    const revision = shareRevision, peer = view.peer, selection = peer.selection;
+    try {
+      // Forward the provider's already compressed native rectangles and copy
+      // operations when the guest has their base. Slow guests rejoin using the
+      // current canvas, without holding up the owner's desktop acknowledgments.
+      const native = latestFrame && (!latestFrame.reply.base || mirror.revision === revision - 1);
+      const frame = native ? latestFrame : await snapshotFrame();
+      if (!mirrors.has(mirror) || !sharedReady() || view.peer !== peer || peer.selection !== selection) return;
+      const reply = {...frame.reply, selection:1, seq:revision, base:frame.reply.base ? revision - 1 : 0};
+      mirror.pending = {revision, peer, selection};
+      await mirror.transport.frame(reply, frame.bytes);
+      if (mirrors.has(mirror) && mirror.pending?.revision === revision) {
+        mirror.timer = setTimeout(() => mirror.transport.end('The shared desktop stopped acknowledging frames.'), 30000);
+      }
+    } catch (_) {
+      mirror.transport.end('The shared desktop frame could not be delivered.');
+    } finally {
+      mirror.busy = false;
+      if (!mirror.pending && mirror.revision !== shareRevision && mirrors.has(mirror) && sharedReady()) queueMicrotask(() => pumpMirror(mirror));
+    }
+  }
+
+  function publishSharedFrame(frame = null) {
+    if (!mirrors.size) return;
+    shareRevision++;
+    // Large or legacy frames are recovered from the rendered canvas. Retain
+    // native compressed data only for the current revision.
+    latestFrame = frame && frame.bytes.length <= 512 * 1024 ? frame : null;
+    for (const mirror of mirrors) {
+      mirrorState(mirror);
+      void pumpMirror(mirror);
+    }
+  }
+
+  function mirrorPointer(peer, message) {
+    if (peer.guacamole) {
+      const state = {x:Math.round(message.x * (canvas.width - 1)), y:Math.round(message.y * (canvas.height - 1)),
+        left:Boolean(message.buttons & 1), middle:Boolean(message.buttons & 4), right:Boolean(message.buttons & 2),
+        up:message.wheel < 0, down:message.wheel > 0};
+      peer.guacamole.sendMouseState(state);
+      if (message.wheel) peer.guacamole.sendMouseState({...state, up:false, down:false});
+    } else send(peer, message);
+  }
+
+  function mirrorKeySymbol(code, keys) {
+    const shifted = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    if (/^Key[A-Z]$/.test(code)) return (shifted ? code[3] : code[3].toLowerCase()).charCodeAt(0);
+    if (/^Digit[0-9]$/.test(code)) return (shifted ? shiftedDigits[Number(code[5])] : code[5]).charCodeAt(0);
+    const character = Object.keys(shifted ? shiftedCodes : typedCodes).find(key => (shifted ? shiftedCodes : typedCodes)[key] === code);
+    return character?.codePointAt(0) || (code === 'Space' ? 32 : keySymbol(code));
+  }
+
+  function releaseMirror(mirror) {
+    const peer = mirror.inputPeer;
+    if (peer) {
+      if (mirror.pointer?.buttons) mirrorPointer(peer, {...mirror.pointer, buttons:0, wheel:0});
+      for (const [code, symbol] of mirror.keys) emitKey(peer, code, false, symbol);
+    }
+    mirror.keys.clear();
+    mirror.pointer = mirror.inputPeer = null;
+  }
+
+  function receiveMirror(mirror, message) {
+    if (!mirrors.has(mirror) || !message || typeof message !== 'object') return;
+    if (message.type === 'desktop-stream-ack') {
+      if (message.seq !== mirror.pending?.revision) return;
+      clearTimeout(mirror.timer);
+      mirror.revision = message.resync || !sharedReady() || view.peer !== mirror.pending.peer ||
+        view.peer.selection !== mirror.pending.selection ? 0 : message.seq;
+      mirror.source = mirror.revision ? mirror.pending : null;
+      mirror.pending = null;
+      void pumpMirror(mirror);
+      return;
+    }
+    if (!mirror.permissions.write) return;
+    if (message.type === 'desktop-release' || (message.type === 'desktop-control' && message.enabled === false)) {
+      releaseMirror(mirror);
+      return;
+    }
+    const peer = view.peer;
+    if (!peer?.canControl || !sharedReady() || (mirror.permissions.view &&
+        (mirror.source?.peer !== peer || mirror.source.selection !== peer.selection))) return;
+    if (mirror.inputPeer !== peer) releaseMirror(mirror);
+    mirror.inputPeer = peer;
+    if (message.type === 'desktop-pointer' && [message.x, message.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1) &&
+        Number.isInteger(message.buttons) && message.buttons >= 0 && message.buttons <= 7 && [-2, -1, 0, 1, 2].includes(message.wheel)) {
+      mirror.pointer = {type:'desktop-pointer', x:message.x, y:message.y, buttons:message.buttons, wheel:message.wheel};
+      mirrorPointer(peer, mirror.pointer);
+    } else if (message.type === 'desktop-key' && typeof message.code === 'string' && /^[A-Za-z0-9]{1,32}$/.test(message.code) &&
+        typeof message.down === 'boolean') {
+      const code = message.code, symbol = mirror.keys.get(code) ?? mirrorKeySymbol(code, mirror.keys);
+      if (message.tap === true && message.down) tapKey(peer, code, symbol);
+      else if (message.down && mirror.keys.size < 32) {
+        mirror.keys.set(code, symbol);
+        emitKey(peer, code, true, symbol);
+      } else if (!message.down && mirror.keys.delete(code)) emitKey(peer, code, false, symbol);
+    } else if (message.type === 'desktop-text' && typeof message.text === 'string' && message.text.length <= 512) {
+      if (peer.guacamole) {
+        for (const character of message.text) {
+          const code = character.codePointAt(0);
+          tapKey(peer, undefined, code < 256 ? code : code | 0x01000000);
+        }
+      } else send(peer, {type:'desktop-text', text:message.text});
+    }
+  }
+
+  function share(permissions, transport) {
+    if (shared || closed) return;
+    const mirror = {permissions, transport, keys:new Map(), revision:0};
+    mirrors.add(mirror);
+    if (!shareRevision) shareRevision = 1;
+    allowInput();
+    if (document.hidden && view.peer?.stream && !view.peer.selecting) acknowledgeFrame(view.peer, 0);
+    mirrorState(mirror);
+    void pumpMirror(mirror);
+    return {
+      receive:message => receiveMirror(mirror, message),
+      close() {
+        clearTimeout(mirror.timer);
+        mirror.pending = null;
+        mirrors.delete(mirror);
+        releaseMirror(mirror);
+        if (!mirrors.size) latestFrame = null;
+        if (!closed) allowInput();
+        if (!closed && document.hidden && view.peer?.stream && !view.peer.selecting) acknowledgeFrame(view.peer, 0);
+      }
+    };
   }
 
   function finishClipboard(error, text) {
@@ -486,6 +677,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function dropPeer() {
+    for (const mirror of mirrors) releaseMirror(mirror);
     releaseInput();
     closeClipboard();
     audio.attach(null);
@@ -496,6 +688,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
     const peer = view.peer;
     view.peer = null;
+    updateMirrors();
     closePeer(peer);
     if (peer?.width) hooks.screenChanged?.();
   }
@@ -573,6 +766,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function close() {
     closed = true;
+    for (const mirror of [...mirrors]) mirror.transport.end('Desktop sharing ended.');
     void exitShortcuts();
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     clearTimeout(view.retryTimer);
@@ -600,10 +794,15 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   function allowInput() {
     const enabled = Boolean(view.wantsControl && view.peer?.canControl && view.peer.painted);
     if (view.control && !enabled) releaseInput();
-    if (view.control === enabled) return;
+    const peer = view.peer;
+    const remoteEnabled = enabled || Boolean(peer?.canControl && peer.painted && [...mirrors].some(mirror => mirror.permissions.write));
+    if (peer?.ready && peer.remoteControl !== remoteEnabled) {
+      peer.remoteControl = remoteEnabled;
+      send(peer, {type:'desktop-control', enabled:remoteEnabled});
+    }
+    if (view.control === enabled) { updateMirrors(); return; }
     if (enabled) guacKeyboard.reset?.();
     view.control = enabled;
-    send(view.peer, {type:'desktop-control', enabled});
     right.disabled = keyboard.disabled = !enabled;
     if (!enabled) {
       closeClipboard();
@@ -611,6 +810,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       field.value = '';
       field.blur();
     }
+    updateMirrors();
   }
 
   function selectSource(peer) {
@@ -711,10 +911,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       send(peer, request);
       clearTimeout(peer.deadline);
       peer.deadline = setTimeout(() => channelLost(peer), 8000);
-    }, document.hidden ? Math.max(wait, 750) : wait);
+    }, desktopHidden() ? Math.max(wait, 750) : wait);
   }
 
   function streamDeadline(peer, millis = 8000) {
+    if (shared) return;
     clearTimeout(peer.deadline);
     peer.deadline = setTimeout(() => channelLost(peer), millis);
   }
@@ -726,7 +927,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       Math.max(800, Math.round((viewport.clientWidth || frameWidth) * Math.min(globalThis.devicePixelRatio || 1, 1.5)))) : constrained ? 1280 : frameWidth;
     send(peer, {type:'desktop-stream', selection:peer.selection, width,
       quality:optimized ? (fastPath ? 68 : constrained ? 38 : 52) : fastPath ? qualities.at(-1) : constrained ? qualities[2] : qualities[peer.level],
-      window:peer.motion ? (constrained ? 3 : 4) : optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden,
+      window:peer.motion ? (constrained ? 3 : 4) : optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:desktopHidden(),
       ...(optimized ? {codec:'webp', maxBytes:constrained ? 48 * 1024 : fastPath ? 160 * 1024 : 96 * 1024} : {}),
       ...(peer.content ? {content:1, deflate:typeof DecompressionStream === 'function'} : {})});
     peer.lastAck = performance.now();
@@ -734,7 +935,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function acknowledgeFrame(peer, seq, resync = false) {
-    send(peer, {type:'desktop-stream-ack', selection:peer.selection, seq, resync, hidden:document.hidden});
+    send(peer, {type:'desktop-stream-ack', selection:peer.selection, seq, resync, hidden:desktopHidden()});
     peer.lastAck = performance.now();
     streamDeadline(peer);
   }
@@ -782,6 +983,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     peer.painted = false;
     clearTimeout(peer.timer);
     send(peer, {type:'desktop-control', enabled:false});
+    peer.remoteControl = false;
     if (peer.audio) send(peer, {type:'desktop-audio', direction:'playback', enabled:false});
     selectPeerSource(peer, peer.source);
   }
@@ -803,6 +1005,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         else closePeer(peer);
         return false;
       }
+      for (const mirror of mirrors) releaseMirror(mirror);
       releaseInput();
       closeClipboard();
       view.control = false;
@@ -881,7 +1084,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     const entries = (value, limit, valid) => Array.isArray(value) && value.length > 0 && value.length <= limit &&
       value.every(entry => Array.isArray(entry) && entry.length === 6 && entry.every(Number.isSafeInteger) && valid(...entry));
     const compressed = codec === 'rgb-deflate' || codec === 'rgb-sub';
-    const image = codec === 'webp' || compressed;
+    const image = codec === 'webp' || compressed || (shared && !base && codec === 'png');
     if (!base) return rects === undefined && copies === undefined && reply.tiles === undefined &&
       (overview === true ? codec === 'jpeg' && atlasSize === undefined :
         image && (compressed ? dimensions(atlasSize) && atlasSize.every((n, i) => n === size[i]) : atlasSize === undefined));
@@ -973,7 +1176,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         if (frame.bytes[0] !== 0) throw new Error('Invalid desktop copy');
       } else if (peer.content && (codec === 'rgb-deflate' || codec === 'rgb-sub')) image = await decodeRaster(frame);
       else {
-        const blob = new Blob([frame.bytes], {type:codec === 'webp' ? 'image/webp' : 'image/jpeg'});
+        const blob = new Blob([frame.bytes], {type:codec === 'webp' ? 'image/webp' : codec === 'png' ? 'image/png' : 'image/jpeg'});
         if (peer.stream && typeof createImageBitmap === 'function') image = await createImageBitmap(blob);
         else {
           url = URL.createObjectURL(blob);
@@ -997,6 +1200,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       if (peer.tileSize) peer.sequence = seq;
       if (peer.stream) acknowledgeFrame(peer, seq);
       else frameFinished(peer, true);
+      publishSharedFrame(peer.content && view.peer === peer ? frame : null);
     } catch (_) {
       if (frame.selection === peer.selection) channelLost(peer);
     } finally {
@@ -1047,7 +1251,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
               display.getWidth() < 1 || display.getHeight() < 1) return;
           clearTimeout(peer.deadline);
           const picture = display.flatten();
-          present(peer, picture, picture.width, picture.height);
+          if (present(peer, picture, picture.width, picture.height)) publishSharedFrame();
         });
       });
     };
@@ -1098,6 +1302,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function channelLost(peer, problem = '') {
     if (closed || suspended) return;
+    if (shared) {
+      shared.end(problem || 'The shared desktop sent an invalid frame.');
+      return;
+    }
     if (view.standby === peer) {
       closeStandby();
       scheduleAlternate(view.peer, 3000);
@@ -1319,7 +1527,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function fallback() {
-    if (closed || suspended || view.peer || session.state !== 'online' || !session.resume) return;
+    if (shared || closed || suspended || view.peer || session.state !== 'online' || !session.resume) return;
     try { view.peer = connectRelay(view.failedCarrier); }
     catch (_) { reconnectNotice(); scheduleReconnect(); }
   }
@@ -2148,6 +2356,44 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function focus() { viewport.focus({preventScroll:true}); }
 
+  function receiveShared(data) {
+    const peer = view.peer;
+    if (!shared || closed || suspended || !peer) return;
+    if (typeof data === 'string') {
+      const message = JSON.parse(data);
+      if (message.type === 'desktop-shared-state') {
+        peer.canControl = shared.permissions.write && message.control === true;
+        control.disabled = !peer.canControl;
+        if (message.ready !== true) {
+          canvas.hidden = true;
+          peer.painted = false;
+          peer.sequence = 0;
+          status.textContent = 'Waiting for the shared desktop…';
+          notice.hidden = false;
+          hooks.screenChanged?.();
+        } else if (!shared.permissions.view) {
+          peer.painted = true;
+          status.textContent = 'Write-only desktop. Screen sharing is disabled.';
+        }
+        allowInput();
+        return;
+      }
+      if (message.type !== 'desktop-frame') return;
+    }
+    if (!shared.permissions.view) return;
+    return receive(peer, data);
+  }
+
+  function endShared(message) {
+    if (!shared || suspended) return;
+    suspended = true;
+    dropPeer();
+    void exitShortcuts();
+    status.textContent = message || 'Desktop sharing ended.';
+    notice.hidden = false;
+    setup.hidden = true;
+  }
+
   session.paneActions.prepend(actions);
   session.body.append(surface);
   session.panel.dataset.desktop = 'true';
@@ -2160,8 +2406,16 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   status.textContent = 'Opening desktop…';
   observer.observe(viewport);
   if (session.panel.dataset.active !== 'false') focus();
-  fallback();
-  return {close, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+  if (shared) {
+    const socket = {readyState:WebSocket.OPEN, route:shared.route,
+      send:data => shared.send(JSON.parse(data)), close() { this.readyState = WebSocket.CLOSED; }};
+    view.peer = {socket, ready:true, canControl:false, tileSize:96, stream:true, webp:true, content:true,
+      keyboardTap:true, selection:1, sequence:0, backend:'shared', painted:false};
+    sources.hidden = true;
+    setControl(shared.permissions.write);
+    if (!shared.permissions.write) capture.hidden = true;
+  } else fallback();
+  return {close, share, receiveShared, endShared, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
     screenSize() {
       const peer = view.peer;
       if (peer?.painted && !canvas.hidden && peer.width > 0 && peer.height > 0) {

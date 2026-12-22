@@ -12,7 +12,7 @@ export function createTTYShare(connect, location, openCarriers) {
   const maxFrame = 262144;
   const maxQueue = 1048576;
   const kind = Object.freeze({join: 1, allow: 2, reject: 3, screen: 4, input: 5,
-    output: 6, resize: 7, ping: 8, end: 9, cursor: 10});
+    output: 6, resize: 7, ping: 8, end: 9, cursor: 10, desktopMessage: 11, desktopPixels: 12});
 
   function encodeBytes(bytes) {
     return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
@@ -180,7 +180,7 @@ export function createTTYShare(connect, location, openCarriers) {
           this.carrier ??= message.carrier;
           const type = body[0];
           if (type === kind.end) this.close('Terminal sharing ended.', false);
-          else if (type !== kind.ping) this.onPacket(type, body.subarray(1));
+          else if (type !== kind.ping) await this.onPacket(type, body.subarray(1));
         }).catch(() => {
           this.close('The peer sent an invalid sharing message.', false);
         }).finally(() => {
@@ -249,7 +249,7 @@ export function createTTYShare(connect, location, openCarriers) {
         const body = await candidate.decrypt(frame.subarray(109));
         if (closed) return;
         if (body?.[0] !== kind.join) return;
-        const {mode, proof, permissions, client} = unpack(body.subarray(1));
+        const {mode, proof, permissions, client, desktop, desktopOffer} = unpack(body.subarray(1));
         if (!['request', 'give'].includes(mode) || typeof proof !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(proof)) return;
         if (mode === 'give' ? !hasPermissions(permissions) : permissions !== null) return;
         seen.add(attempt);
@@ -263,13 +263,15 @@ export function createTTYShare(connect, location, openCarriers) {
         pair = candidate;
         subscription.unsubscribe();
         pair.listen();
+        pair.desktopShare = client === 'browser' && desktop === 1;
+        pair.desktopOffer = pair.desktopShare && mode === 'give' && desktopOffer === true;
         onRequest(mode, permissions, pair, () => {
           if (closed || Date.now() >= expires) {
             close('The invite has expired.');
             return false;
           }
           clearTimeout(timer);
-          pair.send(kind.allow);
+          pair.send(kind.allow, pack({desktop:1}));
           pair.startHeartbeat();
           return true;
         }, client === 'mcp' ? 'mcp' : 'browser');
@@ -295,7 +297,7 @@ export function createTTYShare(connect, location, openCarriers) {
     return {pin, url: url.href, close, expires};
   }
 
-  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose, client = 'browser'}) {
+  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose, client = 'browser', desktopOffer = false}) {
     const keyPair = await generateKey();
     const attempt = randomId();
     const guestKey = await publicKey(keyPair);
@@ -308,11 +310,12 @@ export function createTTYShare(connect, location, openCarriers) {
         pair.close('The PIN was rejected. Check it and try again.', false);
       } else if (!approved && type === kind.allow) {
         approved = true;
+        pair.desktopShare = bytes.length > 0 && unpack(bytes).desktop === 1;
         clearTimeout(timer);
         pair.startHeartbeat();
         onReady(pair);
       } else if (approved && type !== kind.allow && type !== kind.reject) {
-        onPacket(type, bytes);
+        return onPacket(type, bytes);
       }
     }, message => {
       clearTimeout(timer);
@@ -323,7 +326,7 @@ export function createTTYShare(connect, location, openCarriers) {
     try {
       pair.listen();
       await nc.flush();
-      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof)), client}));
+      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof)), client, desktop:1, desktopOffer}));
     } catch (_) {
       pair.close('The sharing relay disconnected.', false);
     }

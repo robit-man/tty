@@ -2134,7 +2134,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
           <option value="request">Request their terminal</option>
           <option value="give">Share my terminal</option>
         </select>
-        <select id="share-source" class="field" aria-label="Your terminal to share" hidden></select>
+        <select id="share-source" class="field" aria-label="Your session to share" hidden></select>
         <div id="share-offer-permissions" class="share-permissions" role="group" aria-label="Allow this peer to" hidden>
           <button class="modal-button" data-permission="view" type="button" aria-pressed="true">View</button>
           <button class="modal-button" data-permission="write" type="button" aria-pressed="false">Write</button>
@@ -2465,7 +2465,7 @@ function createTTYShare(connect, location, openCarriers) {
   const maxFrame = 262144;
   const maxQueue = 1048576;
   const kind = Object.freeze({join: 1, allow: 2, reject: 3, screen: 4, input: 5,
-    output: 6, resize: 7, ping: 8, end: 9, cursor: 10});
+    output: 6, resize: 7, ping: 8, end: 9, cursor: 10, desktopMessage: 11, desktopPixels: 12});
 
   function encodeBytes(bytes) {
     return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
@@ -2633,7 +2633,7 @@ function createTTYShare(connect, location, openCarriers) {
           this.carrier ??= message.carrier;
           const type = body[0];
           if (type === kind.end) this.close('Terminal sharing ended.', false);
-          else if (type !== kind.ping) this.onPacket(type, body.subarray(1));
+          else if (type !== kind.ping) await this.onPacket(type, body.subarray(1));
         }).catch(() => {
           this.close('The peer sent an invalid sharing message.', false);
         }).finally(() => {
@@ -2702,7 +2702,7 @@ function createTTYShare(connect, location, openCarriers) {
         const body = await candidate.decrypt(frame.subarray(109));
         if (closed) return;
         if (body?.[0] !== kind.join) return;
-        const {mode, proof, permissions, client} = unpack(body.subarray(1));
+        const {mode, proof, permissions, client, desktop, desktopOffer} = unpack(body.subarray(1));
         if (!['request', 'give'].includes(mode) || typeof proof !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(proof)) return;
         if (mode === 'give' ? !hasPermissions(permissions) : permissions !== null) return;
         seen.add(attempt);
@@ -2716,13 +2716,15 @@ function createTTYShare(connect, location, openCarriers) {
         pair = candidate;
         subscription.unsubscribe();
         pair.listen();
+        pair.desktopShare = client === 'browser' && desktop === 1;
+        pair.desktopOffer = pair.desktopShare && mode === 'give' && desktopOffer === true;
         onRequest(mode, permissions, pair, () => {
           if (closed || Date.now() >= expires) {
             close('The invite has expired.');
             return false;
           }
           clearTimeout(timer);
-          pair.send(kind.allow);
+          pair.send(kind.allow, pack({desktop:1}));
           pair.startHeartbeat();
           return true;
         }, client === 'mcp' ? 'mcp' : 'browser');
@@ -2748,7 +2750,7 @@ function createTTYShare(connect, location, openCarriers) {
     return {pin, url: url.href, close, expires};
   }
 
-  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose, client = 'browser'}) {
+  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose, client = 'browser', desktopOffer = false}) {
     const keyPair = await generateKey();
     const attempt = randomId();
     const guestKey = await publicKey(keyPair);
@@ -2761,11 +2763,12 @@ function createTTYShare(connect, location, openCarriers) {
         pair.close('The PIN was rejected. Check it and try again.', false);
       } else if (!approved && type === kind.allow) {
         approved = true;
+        pair.desktopShare = bytes.length > 0 && unpack(bytes).desktop === 1;
         clearTimeout(timer);
         pair.startHeartbeat();
         onReady(pair);
       } else if (approved && type !== kind.allow && type !== kind.reject) {
-        onPacket(type, bytes);
+        return onPacket(type, bytes);
       }
     }, message => {
       clearTimeout(timer);
@@ -2776,7 +2779,7 @@ function createTTYShare(connect, location, openCarriers) {
     try {
       pair.listen();
       await nc.flush();
-      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof)), client}));
+      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof)), client, desktop:1, desktopOffer}));
     } catch (_) {
       pair.close('The sharing relay disconnected.', false);
     }
@@ -22624,6 +22627,14 @@ function createTTYDesktop(TerminalSocket) {
       return show(session);
     },
     show,
+    showShared(session, transport) {
+      if (panes.has(session)) return false;
+      panes.set(session, mountDesktop(TerminalSocket, template, session, {}, () => panes.delete(session), hooks, transport));
+      return true;
+    },
+    share(session, permissions, transport) { return panes.get(session)?.share(permissions, transport); },
+    receiveShared(session, data) { return panes.get(session)?.receiveShared(data); },
+    endShared(session, message) { panes.get(session)?.endShared(message); },
     isOpen(session) { return panes.has(session); },
     route(session) { return panes.get(session)?.route; },
     onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
@@ -22906,7 +22917,7 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
   };
 }
 
-function mountDesktop(TerminalSocket, template, session, selection, unmount, hooks = {}) {
+function mountDesktop(TerminalSocket, template, session, selection, unmount, hooks = {}, shared = null) {
   const fragment = template.content.cloneNode(true);
   const $ = name => fragment.querySelector('.desktop-' + name);
   const actions = $('actions'), surface = $('surface'), viewport = $('viewport');
@@ -22924,6 +22935,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   const maxFrame = 4 * 1024 * 1024;
   const maxClipboard = 1024 * 1024, clipboardChunk = 2048;
   const view = {peer:null, candidate:null, standby:null, attempts:0, failures:0, control:false, wantsControl:true};
+  const mirrors = new Set();
+  let shareRevision = 0, latestFrame = null;
   const audio = desktopAudio($('audio'), $('microphone'), $('audio-status'), () => view.peer, send);
   const listeners = new AbortController();
   const observer = new ResizeObserver(() => {
@@ -22968,6 +22981,187 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function send(peer, message) {
     if (peer?.socket?.readyState === WebSocket.OPEN) peer.socket.send(JSON.stringify(message));
+  }
+
+  function sharedReady() { return Boolean(view.peer?.painted && !canvas.hidden); }
+  function desktopHidden() { return document.hidden && ![...mirrors].some(mirror => mirror.permissions.view); }
+
+  function mirrorState(mirror) {
+    const ready = sharedReady();
+    const allowed = Boolean(ready && view.peer?.canControl && mirror.permissions.write);
+    const state = `${ready}:${allowed}`;
+    if (mirror.state === state) return;
+    mirror.state = state;
+    if (!ready) {
+      mirror.revision = 0;
+      mirror.source = null;
+    }
+    if (!allowed) releaseMirror(mirror);
+    void mirror.transport.message({type:'desktop-shared-state', ready, control:allowed});
+  }
+
+  function updateMirrors() {
+    for (const mirror of mirrors) mirrorState(mirror);
+  }
+
+  async function snapshotFrame() {
+    const scale = Math.min(1, 2560 / Math.max(canvas.width, canvas.height));
+    const size = [Math.max(1, Math.round(canvas.width * scale)), Math.max(1, Math.round(canvas.height * scale))];
+    const snapshot = document.createElement('canvas');
+    snapshot.width = size[0];
+    snapshot.height = size[1];
+    snapshot.getContext('2d', {alpha:false}).drawImage(canvas, 0, 0, ...size);
+    const encode = (type, quality) => new Promise(resolve => snapshot.toBlob(resolve, type, quality));
+    let blob = await encode('image/png');
+    if (!blob || blob.size > 512 * 1024) blob = await encode('image/webp', .83);
+    if (!blob || !['image/png', 'image/webp'].includes(blob.type) || blob.size > 512 * 1024) {
+      blob = await encode('image/jpeg', .65);
+      if (blob?.size > 512 * 1024) {
+        const reduced = document.createElement('canvas');
+        const ratio = Math.min(1, 1024 / Math.max(...size));
+        reduced.width = Math.max(1, Math.round(size[0] * ratio));
+        reduced.height = Math.max(1, Math.round(size[1] * ratio));
+        reduced.getContext('2d', {alpha:false}).drawImage(snapshot, 0, 0, reduced.width, reduced.height);
+        blob = await new Promise(resolve => reduced.toBlob(resolve, 'image/jpeg', .55));
+      }
+    }
+    if (!blob || blob.size > maxFrame) throw new Error('Could not encode the shared desktop.');
+    const codec = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpeg';
+    return {reply:{type:'desktop-frame', base:0, size, codec, bytes:blob.size,
+      ...(codec === 'jpeg' ? {overview:true} : {})}, bytes:new Uint8Array(await blob.arrayBuffer())};
+  }
+
+  async function pumpMirror(mirror) {
+    if (!mirrors.has(mirror) || !mirror.permissions.view || mirror.busy || mirror.pending ||
+        !sharedReady() || mirror.revision === shareRevision) return;
+    mirror.busy = true;
+    const revision = shareRevision, peer = view.peer, selection = peer.selection;
+    try {
+      // Forward the provider's already compressed native rectangles and copy
+      // operations when the guest has their base. Slow guests rejoin using the
+      // current canvas, without holding up the owner's desktop acknowledgments.
+      const native = latestFrame && (!latestFrame.reply.base || mirror.revision === revision - 1);
+      const frame = native ? latestFrame : await snapshotFrame();
+      if (!mirrors.has(mirror) || !sharedReady() || view.peer !== peer || peer.selection !== selection) return;
+      const reply = {...frame.reply, selection:1, seq:revision, base:frame.reply.base ? revision - 1 : 0};
+      mirror.pending = {revision, peer, selection};
+      await mirror.transport.frame(reply, frame.bytes);
+      if (mirrors.has(mirror) && mirror.pending?.revision === revision) {
+        mirror.timer = setTimeout(() => mirror.transport.end('The shared desktop stopped acknowledging frames.'), 30000);
+      }
+    } catch (_) {
+      mirror.transport.end('The shared desktop frame could not be delivered.');
+    } finally {
+      mirror.busy = false;
+      if (!mirror.pending && mirror.revision !== shareRevision && mirrors.has(mirror) && sharedReady()) queueMicrotask(() => pumpMirror(mirror));
+    }
+  }
+
+  function publishSharedFrame(frame = null) {
+    if (!mirrors.size) return;
+    shareRevision++;
+    // Large or legacy frames are recovered from the rendered canvas. Retain
+    // native compressed data only for the current revision.
+    latestFrame = frame && frame.bytes.length <= 512 * 1024 ? frame : null;
+    for (const mirror of mirrors) {
+      mirrorState(mirror);
+      void pumpMirror(mirror);
+    }
+  }
+
+  function mirrorPointer(peer, message) {
+    if (peer.guacamole) {
+      const state = {x:Math.round(message.x * (canvas.width - 1)), y:Math.round(message.y * (canvas.height - 1)),
+        left:Boolean(message.buttons & 1), middle:Boolean(message.buttons & 4), right:Boolean(message.buttons & 2),
+        up:message.wheel < 0, down:message.wheel > 0};
+      peer.guacamole.sendMouseState(state);
+      if (message.wheel) peer.guacamole.sendMouseState({...state, up:false, down:false});
+    } else send(peer, message);
+  }
+
+  function mirrorKeySymbol(code, keys) {
+    const shifted = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    if (/^Key[A-Z]$/.test(code)) return (shifted ? code[3] : code[3].toLowerCase()).charCodeAt(0);
+    if (/^Digit[0-9]$/.test(code)) return (shifted ? shiftedDigits[Number(code[5])] : code[5]).charCodeAt(0);
+    const character = Object.keys(shifted ? shiftedCodes : typedCodes).find(key => (shifted ? shiftedCodes : typedCodes)[key] === code);
+    return character?.codePointAt(0) || (code === 'Space' ? 32 : keySymbol(code));
+  }
+
+  function releaseMirror(mirror) {
+    const peer = mirror.inputPeer;
+    if (peer) {
+      if (mirror.pointer?.buttons) mirrorPointer(peer, {...mirror.pointer, buttons:0, wheel:0});
+      for (const [code, symbol] of mirror.keys) emitKey(peer, code, false, symbol);
+    }
+    mirror.keys.clear();
+    mirror.pointer = mirror.inputPeer = null;
+  }
+
+  function receiveMirror(mirror, message) {
+    if (!mirrors.has(mirror) || !message || typeof message !== 'object') return;
+    if (message.type === 'desktop-stream-ack') {
+      if (message.seq !== mirror.pending?.revision) return;
+      clearTimeout(mirror.timer);
+      mirror.revision = message.resync || !sharedReady() || view.peer !== mirror.pending.peer ||
+        view.peer.selection !== mirror.pending.selection ? 0 : message.seq;
+      mirror.source = mirror.revision ? mirror.pending : null;
+      mirror.pending = null;
+      void pumpMirror(mirror);
+      return;
+    }
+    if (!mirror.permissions.write) return;
+    if (message.type === 'desktop-release' || (message.type === 'desktop-control' && message.enabled === false)) {
+      releaseMirror(mirror);
+      return;
+    }
+    const peer = view.peer;
+    if (!peer?.canControl || !sharedReady() || (mirror.permissions.view &&
+        (mirror.source?.peer !== peer || mirror.source.selection !== peer.selection))) return;
+    if (mirror.inputPeer !== peer) releaseMirror(mirror);
+    mirror.inputPeer = peer;
+    if (message.type === 'desktop-pointer' && [message.x, message.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1) &&
+        Number.isInteger(message.buttons) && message.buttons >= 0 && message.buttons <= 7 && [-2, -1, 0, 1, 2].includes(message.wheel)) {
+      mirror.pointer = {type:'desktop-pointer', x:message.x, y:message.y, buttons:message.buttons, wheel:message.wheel};
+      mirrorPointer(peer, mirror.pointer);
+    } else if (message.type === 'desktop-key' && typeof message.code === 'string' && /^[A-Za-z0-9]{1,32}$/.test(message.code) &&
+        typeof message.down === 'boolean') {
+      const code = message.code, symbol = mirror.keys.get(code) ?? mirrorKeySymbol(code, mirror.keys);
+      if (message.tap === true && message.down) tapKey(peer, code, symbol);
+      else if (message.down && mirror.keys.size < 32) {
+        mirror.keys.set(code, symbol);
+        emitKey(peer, code, true, symbol);
+      } else if (!message.down && mirror.keys.delete(code)) emitKey(peer, code, false, symbol);
+    } else if (message.type === 'desktop-text' && typeof message.text === 'string' && message.text.length <= 512) {
+      if (peer.guacamole) {
+        for (const character of message.text) {
+          const code = character.codePointAt(0);
+          tapKey(peer, undefined, code < 256 ? code : code | 0x01000000);
+        }
+      } else send(peer, {type:'desktop-text', text:message.text});
+    }
+  }
+
+  function share(permissions, transport) {
+    if (shared || closed) return;
+    const mirror = {permissions, transport, keys:new Map(), revision:0};
+    mirrors.add(mirror);
+    if (!shareRevision) shareRevision = 1;
+    allowInput();
+    if (document.hidden && view.peer?.stream && !view.peer.selecting) acknowledgeFrame(view.peer, 0);
+    mirrorState(mirror);
+    void pumpMirror(mirror);
+    return {
+      receive:message => receiveMirror(mirror, message),
+      close() {
+        clearTimeout(mirror.timer);
+        mirror.pending = null;
+        mirrors.delete(mirror);
+        releaseMirror(mirror);
+        if (!mirrors.size) latestFrame = null;
+        if (!closed) allowInput();
+        if (!closed && document.hidden && view.peer?.stream && !view.peer.selecting) acknowledgeFrame(view.peer, 0);
+      }
+    };
   }
 
   function finishClipboard(error, text) {
@@ -23085,6 +23279,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function dropPeer() {
+    for (const mirror of mirrors) releaseMirror(mirror);
     releaseInput();
     closeClipboard();
     audio.attach(null);
@@ -23095,6 +23290,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
     const peer = view.peer;
     view.peer = null;
+    updateMirrors();
     closePeer(peer);
     if (peer?.width) hooks.screenChanged?.();
   }
@@ -23172,6 +23368,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function close() {
     closed = true;
+    for (const mirror of [...mirrors]) mirror.transport.end('Desktop sharing ended.');
     void exitShortcuts();
     send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
     clearTimeout(view.retryTimer);
@@ -23199,10 +23396,15 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   function allowInput() {
     const enabled = Boolean(view.wantsControl && view.peer?.canControl && view.peer.painted);
     if (view.control && !enabled) releaseInput();
-    if (view.control === enabled) return;
+    const peer = view.peer;
+    const remoteEnabled = enabled || Boolean(peer?.canControl && peer.painted && [...mirrors].some(mirror => mirror.permissions.write));
+    if (peer?.ready && peer.remoteControl !== remoteEnabled) {
+      peer.remoteControl = remoteEnabled;
+      send(peer, {type:'desktop-control', enabled:remoteEnabled});
+    }
+    if (view.control === enabled) { updateMirrors(); return; }
     if (enabled) guacKeyboard.reset?.();
     view.control = enabled;
-    send(view.peer, {type:'desktop-control', enabled});
     right.disabled = keyboard.disabled = !enabled;
     if (!enabled) {
       closeClipboard();
@@ -23210,6 +23412,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       field.value = '';
       field.blur();
     }
+    updateMirrors();
   }
 
   function selectSource(peer) {
@@ -23310,10 +23513,11 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       send(peer, request);
       clearTimeout(peer.deadline);
       peer.deadline = setTimeout(() => channelLost(peer), 8000);
-    }, document.hidden ? Math.max(wait, 750) : wait);
+    }, desktopHidden() ? Math.max(wait, 750) : wait);
   }
 
   function streamDeadline(peer, millis = 8000) {
+    if (shared) return;
     clearTimeout(peer.deadline);
     peer.deadline = setTimeout(() => channelLost(peer), millis);
   }
@@ -23325,7 +23529,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       Math.max(800, Math.round((viewport.clientWidth || frameWidth) * Math.min(globalThis.devicePixelRatio || 1, 1.5)))) : constrained ? 1280 : frameWidth;
     send(peer, {type:'desktop-stream', selection:peer.selection, width,
       quality:optimized ? (fastPath ? 68 : constrained ? 38 : 52) : fastPath ? qualities.at(-1) : constrained ? qualities[2] : qualities[peer.level],
-      window:peer.motion ? (constrained ? 3 : 4) : optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:document.hidden,
+      window:peer.motion ? (constrained ? 3 : 4) : optimized ? (fastPath ? 3 : 2) : fastPath ? 4 : constrained ? 1 : 2, hidden:desktopHidden(),
       ...(optimized ? {codec:'webp', maxBytes:constrained ? 48 * 1024 : fastPath ? 160 * 1024 : 96 * 1024} : {}),
       ...(peer.content ? {content:1, deflate:typeof DecompressionStream === 'function'} : {})});
     peer.lastAck = performance.now();
@@ -23333,7 +23537,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function acknowledgeFrame(peer, seq, resync = false) {
-    send(peer, {type:'desktop-stream-ack', selection:peer.selection, seq, resync, hidden:document.hidden});
+    send(peer, {type:'desktop-stream-ack', selection:peer.selection, seq, resync, hidden:desktopHidden()});
     peer.lastAck = performance.now();
     streamDeadline(peer);
   }
@@ -23381,6 +23585,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     peer.painted = false;
     clearTimeout(peer.timer);
     send(peer, {type:'desktop-control', enabled:false});
+    peer.remoteControl = false;
     if (peer.audio) send(peer, {type:'desktop-audio', direction:'playback', enabled:false});
     selectPeerSource(peer, peer.source);
   }
@@ -23402,6 +23607,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         else closePeer(peer);
         return false;
       }
+      for (const mirror of mirrors) releaseMirror(mirror);
       releaseInput();
       closeClipboard();
       view.control = false;
@@ -23480,7 +23686,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     const entries = (value, limit, valid) => Array.isArray(value) && value.length > 0 && value.length <= limit &&
       value.every(entry => Array.isArray(entry) && entry.length === 6 && entry.every(Number.isSafeInteger) && valid(...entry));
     const compressed = codec === 'rgb-deflate' || codec === 'rgb-sub';
-    const image = codec === 'webp' || compressed;
+    const image = codec === 'webp' || compressed || (shared && !base && codec === 'png');
     if (!base) return rects === undefined && copies === undefined && reply.tiles === undefined &&
       (overview === true ? codec === 'jpeg' && atlasSize === undefined :
         image && (compressed ? dimensions(atlasSize) && atlasSize.every((n, i) => n === size[i]) : atlasSize === undefined));
@@ -23572,7 +23778,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         if (frame.bytes[0] !== 0) throw new Error('Invalid desktop copy');
       } else if (peer.content && (codec === 'rgb-deflate' || codec === 'rgb-sub')) image = await decodeRaster(frame);
       else {
-        const blob = new Blob([frame.bytes], {type:codec === 'webp' ? 'image/webp' : 'image/jpeg'});
+        const blob = new Blob([frame.bytes], {type:codec === 'webp' ? 'image/webp' : codec === 'png' ? 'image/png' : 'image/jpeg'});
         if (peer.stream && typeof createImageBitmap === 'function') image = await createImageBitmap(blob);
         else {
           url = URL.createObjectURL(blob);
@@ -23596,6 +23802,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       if (peer.tileSize) peer.sequence = seq;
       if (peer.stream) acknowledgeFrame(peer, seq);
       else frameFinished(peer, true);
+      publishSharedFrame(peer.content && view.peer === peer ? frame : null);
     } catch (_) {
       if (frame.selection === peer.selection) channelLost(peer);
     } finally {
@@ -23646,7 +23853,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
               display.getWidth() < 1 || display.getHeight() < 1) return;
           clearTimeout(peer.deadline);
           const picture = display.flatten();
-          present(peer, picture, picture.width, picture.height);
+          if (present(peer, picture, picture.width, picture.height)) publishSharedFrame();
         });
       });
     };
@@ -23697,6 +23904,10 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function channelLost(peer, problem = '') {
     if (closed || suspended) return;
+    if (shared) {
+      shared.end(problem || 'The shared desktop sent an invalid frame.');
+      return;
+    }
     if (view.standby === peer) {
       closeStandby();
       scheduleAlternate(view.peer, 3000);
@@ -23918,7 +24129,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function fallback() {
-    if (closed || suspended || view.peer || session.state !== 'online' || !session.resume) return;
+    if (shared || closed || suspended || view.peer || session.state !== 'online' || !session.resume) return;
     try { view.peer = connectRelay(view.failedCarrier); }
     catch (_) { reconnectNotice(); scheduleReconnect(); }
   }
@@ -24747,6 +24958,44 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
 
   function focus() { viewport.focus({preventScroll:true}); }
 
+  function receiveShared(data) {
+    const peer = view.peer;
+    if (!shared || closed || suspended || !peer) return;
+    if (typeof data === 'string') {
+      const message = JSON.parse(data);
+      if (message.type === 'desktop-shared-state') {
+        peer.canControl = shared.permissions.write && message.control === true;
+        control.disabled = !peer.canControl;
+        if (message.ready !== true) {
+          canvas.hidden = true;
+          peer.painted = false;
+          peer.sequence = 0;
+          status.textContent = 'Waiting for the shared desktop…';
+          notice.hidden = false;
+          hooks.screenChanged?.();
+        } else if (!shared.permissions.view) {
+          peer.painted = true;
+          status.textContent = 'Write-only desktop. Screen sharing is disabled.';
+        }
+        allowInput();
+        return;
+      }
+      if (message.type !== 'desktop-frame') return;
+    }
+    if (!shared.permissions.view) return;
+    return receive(peer, data);
+  }
+
+  function endShared(message) {
+    if (!shared || suspended) return;
+    suspended = true;
+    dropPeer();
+    void exitShortcuts();
+    status.textContent = message || 'Desktop sharing ended.';
+    notice.hidden = false;
+    setup.hidden = true;
+  }
+
   session.paneActions.prepend(actions);
   session.body.append(surface);
   session.panel.dataset.desktop = 'true';
@@ -24759,8 +25008,16 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   status.textContent = 'Opening desktop…';
   observer.observe(viewport);
   if (session.panel.dataset.active !== 'false') focus();
-  fallback();
-  return {close, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+  if (shared) {
+    const socket = {readyState:WebSocket.OPEN, route:shared.route,
+      send:data => shared.send(JSON.parse(data)), close() { this.readyState = WebSocket.CLOSED; }};
+    view.peer = {socket, ready:true, canControl:false, tileSize:96, stream:true, webp:true, content:true,
+      keyboardTap:true, selection:1, sequence:0, backend:'shared', painted:false};
+    sources.hidden = true;
+    setControl(shared.permissions.write);
+    if (!shared.permissions.write) capture.hidden = true;
+  } else fallback();
+  return {close, share, receiveShared, endShared, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
     screenSize() {
       const peer = view.peer;
       if (peer?.painted && !canvas.hidden && peer.width > 0 && peer.height > 0) {
@@ -25450,13 +25707,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const revoke = document.createElement('button');
       row.className = 'share-peer';
       label.className = 'share-hint';
-      label.textContent = (flow.client === 'mcp' ? 'MCP peer ' : 'Peer ') + flow.peerId + ' · ' + permissionLabel(flow.permissions);
+      label.textContent = (flow.client === 'mcp' ? 'MCP peer ' : 'Peer ') + flow.peerId + ' · ' +
+        (flow.desktop ? 'Desktop · ' : '') + permissionLabel(flow.permissions);
       revoke.className = 'modal-button share-revoke';
       revoke.type = 'button';
       revoke.textContent = 'End';
       revoke.setAttribute('aria-label', 'End sharing with peer ' + flow.peerId);
       revoke.addEventListener('click', () => {
-        closeShare(flow, 'Terminal sharing ended.');
+        closeShare(flow, flow.desktop ? 'Desktop sharing ended.' : 'Terminal sharing ended.');
         (list.querySelector('button') || $('share-generate')).focus({preventScroll: true});
       });
       row.append(label, revoke);
@@ -25472,6 +25730,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const inviting = pending && flow.side === 'host';
     const awaitingApproval = inviting && Boolean(flow.pair);
     const invite = inviting && !awaitingApproval ? flow.invite : null;
+    const desktopShare = Boolean(link?.desktop || flow?.desktop || flow?.offeredDesktop || desktop.isOpen(subject));
+    const subjectName = desktopShare ? 'desktop' : 'terminal';
+    const sharingTitle = desktopShare ? 'Desktop sharing' : 'Terminal sharing';
+    $('share-heading').textContent = sharingTitle;
+    $('share-close').setAttribute('aria-label', 'Close ' + sharingTitle.toLowerCase());
+    $('sharing-tabs').setAttribute('aria-label', sharingTitle);
+    $('share-generate').textContent = 'Invite to my ' + subjectName;
+    $('share-stop').textContent = 'Leave shared ' + subjectName;
     $('share-tab').setAttribute('aria-selected', String(tab === 'share'));
     $('share-connect-tab').setAttribute('aria-selected', String(tab === 'connect'));
     $('share-tab').tabIndex = tab === 'share' ? 0 : -1;
@@ -25483,7 +25749,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('share-show-actions').hidden = Boolean(awaitingApproval);
     $('share-generate').hidden = !canShare || Boolean(inviting && !flow.receiveOnly);
     $('share-receive').hidden = Boolean(inviting && flow.receiveOnly);
-    $('share-copy-agent').hidden = Boolean(flow?.receiveOnly);
+    $('share-copy-agent').hidden = Boolean(flow?.receiveOnly || desktopShare);
     $('share-invite').hidden = !invite;
     if (!invite) {
       $('share-qr').removeAttribute('src');
@@ -25498,17 +25764,19 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     renderSharePeers(subject);
     $('share-invite-hint').hidden = Boolean(inviting && !invite);
     $('share-invite-hint').textContent = inviting
-      ? flow.receiveOnly ? 'Have the person sharing a terminal scan this code.' : 'Have the person joining your terminal scan this code.'
-      : canShare ? 'Show a code to invite someone or receive their terminal.' : 'Show a code to receive a terminal.';
+      ? flow.receiveOnly ? 'Have the person sharing a session scan this code.' : 'Have the person joining your ' + subjectName + ' scan this code.'
+      : canShare ? 'Show a code to invite someone or receive their session.' : 'Show a code to receive a session.';
     const peerKey = relayKeyPattern.test(shareLink.value.trim());
     const joining = (pending && flow.side === 'guest') || Boolean(shareView.peerRequest);
     const offering = shareMode.value === 'give';
+    shareMode.options[0].textContent = 'Request their session';
+    shareMode.options[1].textContent = 'Share my ' + (desktop.isOpen(getShareSource()) ? 'desktop' : 'terminal');
     $('share-verify').disabled = Boolean(joining) || (!peerKey && (!sharing.parseInvite(shareLink.value)
       || !sharing.pinPattern.test(sharePinValue()) || (offering && (!canOffer(getShareSource())
         || !sharing.hasPermissions(shareView.offerPermissions)))));
     $('share-verify').textContent = shareView.peerRequest ? 'Waiting for invite…' : joining ? 'Waiting for approval…'
       : peerKey ? 'Request invite'
-      : shareMode.value === 'give' ? 'Verify PIN and offer terminal' : 'Verify PIN';
+      : shareMode.value === 'give' ? 'Verify PIN and offer ' + (desktop.isOpen(getShareSource()) ? 'desktop' : 'terminal') : 'Verify PIN';
     for (const control of [shareLink, shareMode, shareSource, ...sharePinFields, $('share-scan')]) {
       control.disabled = Boolean(joining);
     }
@@ -25527,7 +25795,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function updateShareSources(subject) {
     const candidates = sessions.filter(canOffer);
     const selected = getShareSource();
-    shareSource.replaceChildren(...candidates.map(session => new Option(session.qtty || session.user, session.id)));
+    shareSource.replaceChildren(...candidates.map(session => new Option((session.qtty || session.user) +
+      (desktop.isOpen(session) ? ' · Desktop' : ''), session.id)));
     shareSource.value = String((candidates.includes(selected) ? selected :
       candidates.includes(subject) ? subject : candidates[0])?.id || '');
     shareMode.options[1].disabled = !candidates.length;
@@ -25774,7 +26043,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function closeShare(flow, message = '', notify = true) {
     if (!flow || flow.ended) return;
+    if (flow.desktop && message === 'Terminal sharing ended.') message = 'Desktop sharing ended.';
     flow.ended = true;
+    flow.desktopMirror?.close();
     clearInterval(flow.countdown);
     const session = flow.session;
     if (session?.share === flow) {
@@ -25785,7 +26056,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.term.options.disableStdin = true;
       if (session.term.textarea) session.term.textarea.readOnly = true;
       for (const peer of session.cursors.keys()) setPeerCursor(session, peer, null);
-      session.term.writeln('\r\n' + (message || 'Terminal sharing ended.'));
+      if (flow.desktop) desktop.endShared(session, message || 'Desktop sharing ended.');
+      else session.term.writeln('\r\n' + (message || 'Terminal sharing ended.'));
       updateStatus();
     } else if (session?.shares.delete(flow)) {
       setPeerCursor(session, flow.peerId, null);
@@ -25804,8 +26076,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function stopSessionSharing(session) {
-    if (session.share) closeShare(session.share, 'The terminal disconnected.');
-    for (const link of session.shares) closeShare(link, 'The terminal disconnected.');
+    if (session.share) closeShare(session.share, session.share.desktop ? 'The desktop disconnected.' : 'The terminal disconnected.');
+    for (const link of session.shares) closeShare(link, link.desktop ? 'The desktop disconnected.' : 'The terminal disconnected.');
     const flow = shareView?.flow;
     if (flow?.subject === session || flow?.session === session) closeShare(flow, 'The terminal disconnected.');
   }
@@ -25832,7 +26104,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   async function startInvite(options = {}) {
     if (!shareView || shareView.flow) return;
     const subject = !options.receive && canOffer(shareView.subject) ? shareView.subject : null;
-    const flow = {side: 'host', subject, receiveOnly: !subject, peerIdPending: options.peerIdPending};
+    const flow = {side: 'host', subject, desktop:desktop.isOpen(subject), receiveOnly: !subject, peerIdPending: options.peerIdPending};
     shareView.flow = flow;
     showShareStatus('Creating a one-time invite…');
     renderShare();
@@ -25846,6 +26118,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           flow.pair = pair;
           flow.mode = mode;
           flow.client = client;
+          flow.offeredDesktop = pair.desktopOffer;
           flow.permissions = permissions || defaultPermissions();
           flow.allow = allow;
           if (mode === 'request' && !canOffer(flow.subject)) {
@@ -25854,9 +26127,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           }
           $('share-approval-detail').textContent = mode === 'request'
             ? (client === 'mcp' ? 'PIN verified for an MCP client. ' : 'PIN verified. ') +
-              'Choose what this peer can do in session ' + flow.subject.id + '.'
+              'Choose what this peer can do in ' + (flow.desktop ? 'desktop ' : '') + 'session ' + flow.subject.id + '.'
             : 'PIN verified. This peer is offering ' + permissionLabel(permissions).toLowerCase() + ' access.';
-          $('share-approve').textContent = mode === 'request' ? 'Approve and share' : 'Accept terminal';
+          $('share-approve').textContent = mode === 'request' ? 'Approve and share' : pair.desktopOffer ? 'Accept desktop' : 'Accept terminal';
           showShareStatus();
           renderShare();
           $('share-decline').focus({preventScroll: true});
@@ -25904,7 +26177,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const pin = sharePinValue();
     const offering = shareMode.value === 'give';
     const flow = {side: 'guest', mode: shareMode.value, started: performance.now(),
-      subject: offering ? getShareSource() : null, permissions: offering ? {...shareView.offerPermissions} : null};
+      subject: offering ? getShareSource() : null, desktop: offering && desktop.isOpen(getShareSource()),
+      permissions: offering ? {...shareView.offerPermissions} : null};
     if (!invite || !sharing.pinPattern.test(pin) || (flow.mode === 'give' && !canOffer(flow.subject))) return;
     shareView.flow = flow;
     stopCamera();
@@ -25913,6 +26187,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     renderShare();
     try {
       const pair = await sharing.joinInvite(invite, pin, flow.mode, flow.permissions, {
+        desktopOffer:flow.desktop,
         onReady: readyPair => {
           if (flow.ended || shareView?.flow !== flow) {
             readyPair.close('The request was cancelled.');
@@ -25942,6 +26217,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       closeShare(flow, 'The terminal is no longer available.');
       return;
     }
+    if (flow.mode === 'request' && flow.desktop && !flow.pair.desktopShare) {
+      closeShare(flow, 'This peer needs the current browser version to view a shared desktop.');
+      return;
+    }
     if (flow.allow()) activateShare(flow, flow.mode === 'request');
   }
 
@@ -25951,6 +26230,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     clearInterval(flow.countdown);
     if (owner) {
       const session = flow.subject;
+      if (desktop.isOpen(session) !== flow.desktop) {
+        closeShare(flow, 'The pane changed views. Create a new invite.');
+        return;
+      }
+      if (flow.desktop && !flow.pair.desktopShare) {
+        closeShare(flow, 'This peer needs the current browser version to view a shared desktop.');
+        return;
+      }
       flow.session = session;
       flow.peerId = session.nextPeer++;
       session.shares.add(flow);
@@ -25958,16 +26245,18 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       shareView.subject = session;
       shareView.tab = 'share';
       showShareStatus('Peer ' + flow.peerId + ' connected.');
-      queueShareScreen(flow);
+      if (flow.desktop) startDesktopShare(flow);
+      else queueShareScreen(flow);
     } else {
-      showShareStatus('Opening the shared terminal…');
+      flow.desktop = false;
+      showShareStatus('Opening the shared session…');
     }
     renderShare();
     updateStatus();
   }
 
   function queueShareScreen(flow) {
-    if (flow.ended || flow.initialOutput) return;
+    if (flow.desktop || flow.ended || flow.initialOutput) return;
     const {term, serializer, user} = flow.session;
     flow.initialOutput = [];
     flow.initialBytes = 0;
@@ -25994,6 +26283,30 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         closeShare(flow, 'Couldn’t capture the terminal screen.');
       }
     });
+  }
+
+  function startDesktopShare(flow) {
+    flow.pair.send(shareTypes.screen, sharing.pack({cols:1, rows:1, user:flow.session.user, screen:null,
+      desktop:1, permissions:flow.permissions, peerId:flow.peerId}));
+    flow.screenSent = true;
+    // Keep each guest's record stream ordered, including frames fragmented
+    // below the encrypted sharing transport's record limit.
+    let outbound = Promise.resolve();
+    const enqueue = send => {
+      outbound = outbound.then(() => !flow.ended && send()).catch(() => closeShare(flow, 'Desktop sharing ended.'));
+      return outbound;
+    };
+    flow.desktopMirror = desktop.share(flow.session, flow.permissions, {
+      message:message => enqueue(() => flow.pair.send(shareTypes.desktopMessage, sharing.pack(message))),
+      frame:(reply, bytes) => enqueue(async () => {
+        await flow.pair.send(shareTypes.desktopMessage, sharing.pack(reply));
+        for (let offset = 0; offset < bytes.length && !flow.ended; offset += 32768) {
+          await flow.pair.send(shareTypes.desktopPixels, bytes.subarray(offset, offset + 32768));
+        }
+      }),
+      end:message => closeShare(flow, message)
+    });
+    if (!flow.desktopMirror) closeShare(flow, 'The remote desktop is no longer available.');
   }
 
   function readSharedSize(bytes) {
@@ -26032,6 +26345,21 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function receiveShared(flow, type, bytes) {
     if (!flow.approved || flow.ended) return;
     const session = flow.session;
+    if (flow.desktop && session) {
+      if (type === shareTypes.desktopMessage) {
+        if (bytes.length > (flow.owner ? 8192 : 65536)) return;
+        if (flow.owner) {
+          if (session.shares.has(flow)) flow.desktopMirror?.receive(sharing.unpack(bytes));
+        } else {
+          recordTraffic(session, 'rx', bytes.length);
+          return desktop.receiveShared(session, JSON.stringify(sharing.unpack(bytes)));
+        }
+      } else if (!flow.owner && type === shareTypes.desktopPixels && flow.permissions.view) {
+        recordTraffic(session, 'rx', bytes.length);
+        return desktop.receiveShared(session, bytes.slice().buffer);
+      }
+      return;
+    }
     if (type === shareTypes.cursor) {
       if (flow.permissions?.view && flow.screenSent) receiveCursor(flow, bytes);
       return;
@@ -26047,8 +26375,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     if (type === shareTypes.screen) {
-      const {screen, user, cols, rows, permissions, peerId} = readSharedSize(bytes);
-      if (!sharing.hasPermissions(permissions) || (permissions.view ? typeof screen !== 'string' : screen !== null)
+      const {screen, user, cols, rows, permissions, peerId, desktop:desktopMode} = readSharedSize(bytes);
+      const desktopShare = desktopMode === 1;
+      if (!sharing.hasPermissions(permissions) || (desktopShare || !permissions.view ? screen !== null : typeof screen !== 'string')
+          || (desktopShare && session)
+          || (flow.side === 'host' && flow.mode === 'give' && Boolean(flow.offeredDesktop) !== desktopShare)
           || typeof user !== 'string' || !sshUser.test(user) || !validPeerId(peerId) || !peerId
           || (flow.peerId && flow.peerId !== peerId)
           || (flow.permissions && (flow.permissions.view !== permissions.view || flow.permissions.write !== permissions.write))) {
@@ -26071,13 +26402,31 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       guest.stats.started = performance.now();
       if (flow.started) guest.stats.handshake = guest.stats.started - flow.started;
       flow.session = guest;
-      guest.term.options.disableStdin = !permissions.write;
-      guest.term.textarea.readOnly = !permissions.write;
-      resizeGuest(guest, {cols, rows});
-      if (permissions.view) writeGuestScreen(guest, screen);
-      else guest.term.writeln('Write-only terminal. Input is sent without showing output.');
+      flow.desktop = desktopShare;
+      guest.sharedDesktop = desktopShare;
+      guest.term.options.disableStdin = desktopShare || !permissions.write;
+      guest.term.textarea.readOnly = desktopShare || !permissions.write;
+      if (desktopShare) {
+        changeSessionLabel(guest, user, '');
+        desktop.showShared(guest, {
+          permissions, route:flow.pair.route,
+          send:message => {
+            if (flow.ended || (!permissions.write && message.type !== 'desktop-stream-ack')) return;
+            const data = sharing.pack(message);
+            recordTraffic(guest, 'tx', data.length);
+            flow.pair.send(shareTypes.desktopMessage, data);
+          },
+          end:message => closeShare(flow, message)
+        });
+      } else {
+        resizeGuest(guest, {cols, rows});
+        if (permissions.view) writeGuestScreen(guest, screen);
+        else guest.term.writeln('Write-only terminal. Input is sent without showing output.');
+      }
       updateStatus();
-      dismissSharing(false).then(() => { if (!mobile.matches && active === guest) guest.term.focus(); });
+      dismissSharing(false).then(() => {
+        if (!mobile.matches && active === guest && !desktop.focus(guest)) guest.term.focus();
+      });
     } else if (session && type === shareTypes.output && flow.permissions.view) {
       recordTraffic(session, 'rx', bytes.length);
       writeGuestScreen(session, bytes);
@@ -26097,7 +26446,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function mirrorShareOutput(flow, bytes) {
-    if (!flow.permissions.view || flow.ended) return;
+    if (flow.desktop || !flow.permissions.view || flow.ended) return;
     if (flow.initialOutput) {
       flow.initialBytes += bytes.length;
       if (flow.initialBytes > 1048576) closeShare(flow, 'The terminal changed too quickly to share.');
@@ -26146,7 +26495,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function broadcastCursor(session, peer, position) {
     const message = sharing.pack({peer, position});
     for (const flow of session.shares) {
-      if (flow.screenSent && flow.permissions.view && flow.peerId !== peer) flow.pair.send(shareTypes.cursor, message);
+      if (!flow.desktop && flow.screenSent && flow.permissions.view && flow.peerId !== peer) flow.pair.send(shareTypes.cursor, message);
     }
   }
 
@@ -26183,7 +26532,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!position && !session.localCursor) return;
     session.localCursor = position;
     if (!session.guest) broadcastCursor(session, 0, position);
-    else if (session.share?.permissions.view) session.share.pair.send(shareTypes.cursor, sharing.pack({position}));
+    else if (!session.share?.desktop && session.share?.permissions.view) session.share.pair.send(shareTypes.cursor, sharing.pack({position}));
   }
 
   function clearLocalCursor(session) {
@@ -26319,7 +26668,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('share-decline').addEventListener('click', () => closeShare(shareView?.flow, 'Request declined.'));
     $('share-approve').addEventListener('click', approveShare);
     $('share-stop').addEventListener('click', () => {
-      closeShare(shareView?.subject?.share || shareView?.flow, 'Terminal sharing ended.');
+      const flow = shareView?.subject?.share || shareView?.flow;
+      closeShare(flow, flow?.desktop ? 'Desktop sharing ended.' : 'Terminal sharing ended.');
     });
     $('share-copy').addEventListener('click', async () => {
       const flow = shareView?.flow;
@@ -26536,7 +26886,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.lastSize = size;
       const dimensions = sharing.pack({cols: term.cols, rows: term.rows});
       for (const flow of session.shares) {
-        if (flow.screenSent && !flow.initialOutput) flow.pair.send(shareTypes.resize, dimensions);
+        if (!flow.desktop && flow.screenSent && !flow.initialOutput) flow.pair.send(shareTypes.resize, dimensions);
       }
     }
   }
@@ -27075,7 +27425,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     } else if (session.state !== 'online') {
       return;
     } else if (session.guest) {
-      if (!session.share?.permissions.write) return;
+      if (session.sharedDesktop || !session.share?.permissions.write) return;
       sendSharedBytes(session.share, shareTypes.input, bytes);
     } else if (session.socket?.readyState === WebSocket.OPEN) {
       session.socket.send(bytes);
@@ -27104,9 +27454,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.paneLabel.removeAttribute('aria-keyshortcuts');
       if (paneAddressSession === session) closePaneAddressMenu();
     }
-    session.tab.title = session.guest ? user + ' · Shared terminal' : user + (address ? '@' + address : '');
+    const sharedLabel = session.sharedDesktop ? 'shared desktop' : 'shared terminal';
+    session.tab.title = session.guest ? user + ' · ' + sharedLabel[0].toUpperCase() + sharedLabel.slice(1) : user + (address ? '@' + address : '');
     session.tab.setAttribute('aria-label', 'Session ' + session.id + ', ' + user +
-      (session.guest ? ', shared terminal' : address ? ' at ' + address : ''));
+      (session.guest ? ', ' + sharedLabel : address ? ' at ' + address : ''));
     session.close.setAttribute('aria-label', 'Close session ' + session.id + ', ' + user);
   }
 
@@ -27354,6 +27705,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       tabMode.title = label;
       tabMode.setAttribute('aria-label', label);
       tabMode.replaceChildren(controlIcon(mode === 'desktop' ? 'monitor' : 'terminal'));
+      const sharingLabel = mode === 'desktop' ? 'Desktop sharing' : 'Terminal sharing';
+      shareButton.title = sharingLabel;
+      shareButton.setAttribute('aria-label', sharingLabel + ' for pane ' + id);
     };
     session.setTabMode('terminal');
     if (guest) panel.dataset.guest = 'true';
