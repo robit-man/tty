@@ -17,8 +17,12 @@ const received = () => readFile(fixture + '/paste-bytes').catch(error => {
 });
 
 try {
-  for (const mobile of [false,true]) {
-    const context = await browser.newContext({...mobile ? devices['iPhone 15'] : {},
+  for (const [label,device] of [
+    ['desktop Chromium',{}],
+    ['touch-enabled desktop Chromium',{viewport:{width:1440,height:900},hasTouch:true}],
+    ['phone Chromium',devices['iPhone 15']]
+  ]) {
+    const context = await browser.newContext({...device,
       ignoreHTTPSErrors:true, permissions:['clipboard-read','clipboard-write']});
     try {
       const page = await context.newPage();
@@ -42,7 +46,7 @@ try {
         // A second browser input event may reach the PTY in a separate frame.
         await page.waitForTimeout(300);
         const actual = (await received()).subarray(offset);
-        assert.deepEqual(actual,bytes, (mobile ? 'Touch' : 'Desktop') + ' terminal delivered incorrect paste bytes');
+        assert.deepEqual(actual,bytes, label + ' delivered incorrect paste bytes');
         offset += bytes.length;
       }
       const paste = async (shortcut, text, expected = text.replaceAll('\n','\r')) => {
@@ -59,7 +63,7 @@ try {
       await paste('Control+Shift+V', text, bracketed);
       await paste('Control+v', text, bracketed);
       await expectInput('next', () => page.keyboard.insertText('next'));
-      console.log('PASS', mobile ? 'touch-enabled Chromium' : 'desktop Chromium', 'sent exactly one copy per paste, including repeated multiline and bracketed pastes; subsequent typing was intact');
+      console.log('PASS', label, 'sent exactly one copy per paste, including repeated multiline and bracketed pastes; subsequent typing was intact');
     } finally { await context.close(); }
   }
 } finally { await browser.close(); }
