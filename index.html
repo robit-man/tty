@@ -29834,6 +29834,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function wireTerminalInput(session) {
     const {term} = session;
     const field = term.textarea;
+    // xterm sends the clipboard contents itself. Cancel the browser's textarea
+    // insertion so the resulting input event cannot send the same paste again.
+    term.element.addEventListener('paste', event => {
+      if (event.clipboardData) event.preventDefault();
+    }, true);
     // Listen on the container in the capture phase so this runs before xterm's
     // own listeners on the field in every browser.
     const on = (type, handler) => term.element.addEventListener(type, event => {
