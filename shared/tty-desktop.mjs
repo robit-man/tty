@@ -3,8 +3,8 @@ export function createTTYDesktop(TerminalSocket) {
   const panes = new WeakMap();
   const selections = new WeakMap();
   // peek reads the toolbar state; take snapshots and clears its one-shot modifiers.
-  const hooks = {modifiers:null, screenChanged:null};
-  function show(session) {
+  const hooks = {modifiers:null, screenChanged:null, sourceDrag:null};
+  function show(session, source = null) {
     if (panes.has(session)) return true;
     if (session.state !== 'online' || !session.resume || !session.desktopAccess) return false;
     let selection = selections.get(session);
@@ -12,7 +12,8 @@ export function createTTYDesktop(TerminalSocket) {
       selection = sourcePreference(session);
       selections.set(session, selection);
     }
-    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session), hooks));
+    if (source) selection.remember(source, false);
+    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session), hooks, null, Boolean(source)));
     return true;
   }
   return {
@@ -53,6 +54,8 @@ export function createTTYDesktop(TerminalSocket) {
     sendKey(session, code, modifiers) { panes.get(session)?.sendKey(code, modifiers); },
     useModifiers(source) { hooks.modifiers = source; },
     useScreenSizing(callback) { hooks.screenChanged = callback; },
+    useSourceDragging(callback) { hooks.sourceDrag = callback; },
+    persistSource(session) { selections.get(session)?.persist(); },
     screenSize(session) { return panes.get(session)?.screenSize(); }
   };
 }
@@ -64,7 +67,8 @@ function sourcePreference(session) {
   }
   const storageKey = fingerprint(JSON.stringify([session.resume.key || session.resume.host, session.user]))
     .then(hash => 'tty-desktop-source-' + hash, () => null);
-  const paneKey = key => session.quickPane?.id ? key + '-' + session.quickPane.id : key;
+  const paneKey = key => session.quickPane?.id ? key + '-' + session.quickPane.id :
+    session.qtty ? key + '-qtty-' + session.qtty : key;
   let saved = storageKey.then(key => {
     try { return key && JSON.parse(localStorage.getItem(paneKey(key)) ?? localStorage.getItem(key)); }
     catch (_) { return null; }
@@ -72,6 +76,16 @@ function sourcePreference(session) {
   const identity = source => source.key || (source.id === 'desktop' ? 'desktop' :
     source.id.startsWith('screen.') ? 'display:' + source.title.replace(/ \(\d+ × \d+\)$/, '') : 'window:' + source.title);
   const settingsKey = storageKey.then(key => key && [paneKey(key) + '-settings', key + '-settings']);
+  function saveChoice(current, global) {
+    void Promise.all([storageKey, current]).then(([key, choice]) => {
+      if (current !== saved || !key || !choice) return;
+      try {
+        const entry = JSON.stringify(choice);
+        if (global) localStorage.setItem(key, entry);
+        if (paneKey(key) !== key) localStorage.setItem(paneKey(key), entry);
+      } catch (_) {}
+    });
+  }
   return {
     async loadSettings() {
       const keys = await settingsKey;
@@ -95,18 +109,11 @@ function sourcePreference(session) {
         return matches.find(source => source.id === choice.id) ?? (matches.length === 1 ? matches[0] : null);
       } catch (_) { return null; }
     },
-    remember(source) {
+    remember(source, global = true) {
       saved = fingerprint(identity(source)).then(hash => ({id:source.id, hash}), () => null);
-      const current = saved;
-      void Promise.all([storageKey, current]).then(([key, choice]) => {
-        if (current !== saved || !key || !choice) return;
-        try {
-          const entry = JSON.stringify(choice);
-          localStorage.setItem(key, entry);
-          if (paneKey(key) !== key) localStorage.setItem(paneKey(key), entry);
-        } catch (_) {}
-      });
-    }
+      saveChoice(saved, global);
+    },
+    persist() { saveChoice(saved, false); }
   };
 }
 
@@ -315,7 +322,7 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
   };
 }
 
-function mountDesktop(TerminalSocket, template, session, selection, unmount, hooks = {}, shared = null) {
+function mountDesktop(TerminalSocket, template, session, selection, unmount, hooks = {}, shared = null, awaitingSource = false) {
   const fragment = template.content.cloneNode(true);
   const $ = name => fragment.querySelector('.desktop-' + name);
   const actions = $('actions'), surface = $('surface'), viewport = $('viewport');
@@ -856,13 +863,13 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function updateSourceMenu(peer) {
-    const current = peer.sources.find(entry => entry.id === selectedSource) ?? peer.sources[0];
+    const current = peer.sources.find(entry => entry.id === selectedSource) ?? (awaitingSource ? null : peer.sources[0]);
     selectedSource = current?.id ?? '';
-    sourceLabel.textContent = current?.title ?? 'Desktop';
+    sourceLabel.textContent = current?.title ?? (awaitingSource ? 'Choose desktop source' : 'Desktop');
     sources.title = 'Change desktop source · ' + sourceLabel.textContent;
     sources.setAttribute('aria-label', sources.title);
     sources.disabled = !peer.ready;
-    sources.hidden = !current || (peer.sources.length < 2 && peer.backend !== 'x11');
+    sources.hidden = !awaitingSource && (!current || (peer.sources.length < 2 && peer.backend !== 'x11'));
     if (sources.hidden) closeSourceMenu();
     if (sourceMenu.hidden) return;
 
@@ -878,18 +885,27 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       if (!item) {
         item = document.createElement('button');
         item.type = 'button';
+        item.title = 'Select this source, or drag it into the workspace to open a new pane';
+        item.addEventListener('pointerdown', event => {
+          const choice = view.peer?.sources.find(entry => entry.id === source.id);
+          if (choice) hooks.sourceDrag?.(event, session, choice, sourceMenu, closeSourceMenu);
+        });
         item.addEventListener('click', () => {
           const active = view.peer;
           if (!active?.ready) return;
           const choice = active.sources.find(entry => entry.id === source.id);
           if (!choice) return;
           selection.remember(choice);
+          awaitingSource = false;
+          control.disabled = !active.canControl;
           closeSourceMenu();
           if (selectedSource !== source.id) {
             selectedSource = source.id;
             updateSourceMenu(active);
             selectSource(active);
           }
+          requestUpgrade(active);
+          scheduleAlternate(active);
           focus();
         });
         sourceItems.set(source.id, item);
@@ -1406,12 +1422,23 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
           const saved = await selection.restore(peer.sources);
           if (closed || view.peer !== peer) return;
           selectedSource = saved?.id ?? '';
+          if (saved) awaitingSource = false;
         }
         audio.attach(peer);
         setup.hidden = true;
         updateSourceMenu(peer);
         control.disabled = !peer.canControl;
         control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
+        if (awaitingSource) {
+          status.textContent = 'The dropped desktop source is unavailable. Choose a source.';
+          notice.hidden = false;
+          control.disabled = true;
+          return;
+        }
+        if (peer.sources.length && selectedSource) {
+          const current = peer.sources.find(source => source.id === selectedSource);
+          if (current) selection.remember(current, false);
+        }
         if (status.textContent === 'Opening desktop…') status.textContent = 'Loading desktop…';
       }
       if (peer.backend === 'rdp' || peer.backend === 'vnc') openGuacamole(peer);
@@ -1437,6 +1464,20 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     } else if (reply.type === 'desktop-sources' && view.peer === peer) {
       const previous = selectedSource;
       peer.sources = sourceList(reply.sources);
+      if (awaitingSource) {
+        const saved = await selection.restore(peer.sources);
+        if (closed || view.peer !== peer) return;
+        if (saved) {
+          selectedSource = saved.id;
+          awaitingSource = false;
+          control.disabled = !peer.canControl;
+          updateSourceMenu(peer);
+          selectSource(peer);
+          requestUpgrade(peer);
+          scheduleAlternate(peer);
+        } else updateSourceMenu(peer);
+        return;
+      }
       updateSourceMenu(peer);
       if (peer.refreshSelection) {
         peer.refreshSelection = false;
