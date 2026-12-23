@@ -10,6 +10,31 @@ const quiet = () => {};
 const join = createNetwork(window.TTYShareVendor.connect);
 const active = new Map();
 const peerHealth = new Map();
+const privacyKey = 'tty-privacy-mode';
+let privacy = false;
+try { privacy = localStorage.getItem(privacyKey) === 'true'; } catch (_) {}
+const privacyListeners = new Set();
+function watchPrivacy(listener) {
+  privacyListeners.add(listener);
+  return () => privacyListeners.delete(listener);
+}
+function setPrivacy(enabled, persist = true) {
+  enabled = Boolean(enabled);
+  if (persist) try { localStorage.setItem(privacyKey, String(enabled)); } catch (_) {}
+  if (privacy === enabled) return;
+  privacy = enabled;
+  if (enabled) {
+    for (const key of active.values()) {
+      clearTimeout(key.idle);
+      void key.ready.then(({room}) => room.leave()).catch(quiet);
+    }
+    active.clear();
+  }
+  for (const listener of [...privacyListeners]) listener(enabled);
+}
+addEventListener('storage', event => {
+  if (event.key === privacyKey) setPrivacy(event.newValue === 'true', false);
+});
 let config;
 try {
   config = networkConfig(JSON.parse(document.getElementById('tty-network-config').textContent));
@@ -19,10 +44,12 @@ try {
 }
 
 export function browserRoutes(token) {
+  if (privacy) return [];
   return config.providers.flatMap(provider => {
     if (provider.type === 'nkn') return provider.urls.map(url => Object.assign(async signal => {
       const address = await nknAddress(token);
       signal.throwIfAborted();
+      if (privacy) throw new Error('Privacy mode uses broker relays only.');
       const wire = new WebSocket(url.replace(/\/$/, '') + '/v1/nkn/' + address);
       wire.route = 'NKN';
       return wire;
@@ -33,6 +60,7 @@ export function browserRoutes(token) {
     return [Object.assign(async signal => {
       if (typeof RTCPeerConnection !== 'function') throw new Error('WebRTC is unavailable.');
       signal.throwIfAborted();
+      if (privacy) throw new Error('Privacy mode uses broker relays only.');
       let key = active.get(address);
       if (!key) {
         key = {references:0, authenticated:false, lastWarning:0};
@@ -54,7 +82,10 @@ export function browserRoutes(token) {
           const {room} = await roomCredentials(token);
           const pin = config.hostKeys.get(room);
           const publicKey = pin ? await crypto.subtle.importKey('raw', decodeHex(pin), 'Ed25519', false, ['verify']) : null;
-          const [spec] = await join({...config, providers:[provider]}, token);
+          signal.throwIfAborted();
+          if (privacy) throw new Error('Privacy mode uses broker relays only.');
+          const [spec] = await join({...config, providers:[provider]}, token, {allow:() => !privacy && !signal.aborted});
+          if (privacy) { await spec.room.leave(); throw new Error('Privacy mode uses broker relays only.'); }
           return {room:spec.room, open:peerWires(spec, publicKey, failed)};
         })();
         Object.assign(key, {ready, failed});
@@ -66,13 +97,14 @@ export function browserRoutes(token) {
         if (--key.references !== 0) return;
         // Keep rendezvous warm briefly for a replacement socket on the same machine.
         key.idle = setTimeout(() => {
-          active.delete(address);
+          if (active.get(address) === key) active.delete(address);
           key.ready.then(({room}) => room.leave()).catch(quiet);
         }, key.authenticated ? 12000 : peerHealth.get(address)?.until > Date.now() ? 0 : 3000);
       }
       try {
         const session = await key.ready;
         signal.throwIfAborted();
+        if (privacy) throw new Error('Privacy mode uses broker relays only.');
         const wire = session.open(release);
         wire.authenticated = () => { key.authenticated = true; peerHealth.delete(address); };
         wire.failed = () => key.failed();
@@ -87,8 +119,20 @@ export function browserRoutes(token) {
 }
 
 const connect = window.TTYShareVendor.connect;
-const openBrowserPeer = (invite, host, signal) =>
-  shareRelay({...config, relay:false}, connect, invite, host, undefined, {browserPeer:true, signal});
+async function openShare(invite, host, legacy, options = {}) {
+  const privateShare = privacy || invite.private === true;
+  if (privateShare && options.browserPeer) throw new Error('Privacy mode uses one-time sharing invites.');
+  const controller = new AbortController();
+  const stop = watchPrivacy(enabled => { if (enabled && !privateShare) controller.abort(); });
+  const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  try {
+    const transport = await shareRelay(options.browserPeer ? {...config, relay:false} : config,
+      connect, invite, host, legacy, {...options, privacy:privateShare, signal});
+    void transport.closed().then(stop, stop);
+    return transport;
+  } catch (error) { stop(); throw error; }
+}
+const openBrowserPeer = (invite, host, signal) => openShare(invite, host, undefined, {browserPeer:true, signal});
 const browserPeer = config.routes.some(({type, espOnly}) => type === 'nats' && !espOnly) || config.providers.some(({type}) => type !== 'nkn') ? {
   serve:(key, signal, onMessage) => serveBrowserPeer(openBrowserPeer, key, signal, onMessage),
   request:(key, signal) => requestBrowserInvite(openBrowserPeer, key, signal)
@@ -96,7 +140,8 @@ const browserPeer = config.routes.some(({type, espOnly}) => type === 'nats' && !
 
 window.TTYNetwork = Object.freeze({
   relay:config.relay, browserPeer, capabilityToken, rendezvous, openRelay,
-  shareRelay:(invite, host, legacy) => shareRelay(config, connect, invite, host, legacy),
+  get privacy() { return privacy; }, setPrivacy, watchPrivacy,
+  shareRelay:(invite, host, legacy) => openShare(invite, host, legacy),
   browserRoutes: (token, hostOnly) => {
     const brokers = brokerCandidates(config.routes, token, window.TTYShareVendor.connect, hostOnly);
     return [...brokers.filter(open => !open.cooldown && open.profile !== 'esp'), ...browserRoutes(token),

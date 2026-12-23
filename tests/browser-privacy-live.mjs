@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+
+const {chromium} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
+const fixture = process.env.TTY_DESKTOP_SHARE_FIXTURE;
+const key = (await readFile(fixture + '/relay-key','utf8')).trim();
+const user = (await readFile(fixture + '/ssh-user','utf8')).trim();
+const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM,args:['--no-sandbox']});
+async function page() {
+  const context = await browser.newContext({ignoreHTTPSErrors:true,permissions:['clipboard-read','clipboard-write']});
+  await context.addInitScript(() => {
+    window.privacyAudit = {rtc:0,direct:0};
+    const Native = RTCPeerConnection;
+    window.RTCPeerConnection = new Proxy(Native,{construct(target,args){window.privacyAudit.rtc++;return Reflect.construct(target,args)}});
+    const Socket = WebSocket;
+    window.WebSocket = new Proxy(Socket,{construct(target,args){if(/\.trycloudflare\.com\/(?:ws\/|v1\/)/.test(String(args[0])))window.privacyAudit.direct++;return Reflect.construct(target,args)}});
+  });
+  const page = await context.newPage();
+  if (process.env.TTY_BLOCK_NATS) await page.routeWebSocket(process.env.TTY_BLOCK_NATS,socket=>socket.close());
+  if (process.env.TTY_STAGE) await page.route(site,route=>route.fulfill({path:process.env.TTY_STAGE,contentType:'text/html'}));
+  await page.goto(site);
+  return page;
+}
+try {
+  const owner = await page();
+  await owner.locator('#connect-privacy').click();
+  assert.equal(await owner.locator('#privacy-mode').getAttribute('aria-pressed'),'true');
+  await owner.reload();
+  assert.equal(await owner.locator('#privacy-mode').getAttribute('aria-pressed'),'true');
+  await owner.locator('#endpoint').fill('https://privacy-fixture.trycloudflare.com/#tty=v2.'+'A'.repeat(43));
+  await owner.locator('#username').fill(user);
+  await owner.locator('#connect').click();
+  await owner.getByText('Privacy mode requires a TTY Relay key.',{exact:true}).waitFor();
+  await owner.locator('#endpoint').fill(key);
+  await owner.locator('#connect').click();
+  await owner.getByText('NATIVE_BROKER_SSH_READY',{exact:true}).waitFor({timeout:30000});
+  await owner.getByRole('button',{name:/Open desktop for terminal pane/}).click();
+  await owner.locator('.desktop-screen').waitFor({timeout:30000});
+  await owner.getByRole('button',{name:/Desktop sharing for pane/}).click();
+  await owner.locator('#share-qr[src]').waitFor({timeout:30000});
+  assert.equal(await owner.locator('#browser-peer-settings').isVisible(),false);
+  await owner.locator('#share-copy').click();
+  await owner.waitForFunction(()=>document.querySelector('#share-status').textContent==='Invite link copied.');
+  const invite=await owner.evaluate(()=>navigator.clipboard.readText()),pin=await owner.locator('#share-pin').textContent();
+  assert.equal(new URLSearchParams(new URL(invite).hash.slice(1)).get('ttyprivacy'),'1');
+  const guest=await page();
+  await guest.evaluate(()=>{const join=window.TTYShare.joinInvite;window.TTYShare.joinInvite=async(...args)=>window.auditPair=await join(...args)});
+  await guest.getByRole('button',{name:'Join share',exact:true}).click();
+  await guest.locator('#share-link').fill(invite);
+  for(const [i,letter] of [...pin].entries())await guest.locator('.share-pin-cell').nth(i).fill(letter);
+  await guest.locator('#share-verify').click();
+  await owner.locator('#share-approval').waitFor({timeout:30000});
+  await owner.locator('#share-approve').click();
+  await guest.locator('.desktop-screen').waitFor({timeout:30000});
+  assert.match(await guest.locator('.tab-user').last().textContent(),/^shared$/);
+  const pair=await guest.evaluate(()=>({privacy:window.auditPair.privateShare,padding:window.auditPair.padding,route:window.auditPair.route}));
+  assert.equal(pair.privacy,true);assert.equal(pair.padding,true);assert.match(pair.route,/^(NATS|MQTT)$/);
+  if(process.env.TTY_BLOCK_NATS)assert.equal(pair.route,'MQTT');
+  assert.deepEqual(await owner.evaluate(()=>window.privacyAudit),{rtc:0,direct:0});
+  assert.deepEqual(await guest.evaluate(()=>window.privacyAudit),{rtc:0,direct:0});
+  console.log('PASS persistent privacy, direct-link rejection, private desktop sharing, pseudonymous labels, padded records and zero direct connections over',pair.route);
+  await owner.locator('#share-close').click();
+  await owner.locator('#privacy-mode').click();
+  assert.equal(await owner.locator('#privacy-mode').getAttribute('aria-pressed'),'false');
+  await owner.locator('#privacy-mode').click();
+  assert.equal(await owner.locator('#privacy-mode').getAttribute('aria-pressed'),'true');
+  await guest.locator('.desktop-screen').waitFor();
+  assert.equal(await guest.evaluate(()=>window.auditPair.closed||false),false);
+  console.log('PASS top privacy control switches modes without closing an already-private share');
+} finally { await browser.close(); }

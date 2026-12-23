@@ -136,6 +136,14 @@ Drop files or folders onto a terminal or desktop pane to stage them. Open a fold
 
 Use **New folder** in the explorer or the drop destination picker to create a directory at the current path. The staged contents show nested files, empty folders, and total size. While uploading or downloading, click outside the progress dialog or select **Continue in background**. Select the ring at the right edge of the session tab to reopen progress.
 
+## Privacy mode
+
+Use the shield in the top controls or the Privacy button in the connection dialog. Its setting is saved in the browser and shared by tabs on the same origin. Privacy mode uses encrypted broker routes for terminal, desktop, serial and file connections. It stops direct WebRTC, NKN and Cloudflare Quick Tunnel connections, including upgrades. Connect to machines using their existing Relay keys.
+
+Browser-to-browser private invites use fresh randomly generated keys and encrypted NATS or MQTT publications. They use a generic shared-session label and, when both browsers support it, pad encrypted application records into size buckets. Persistent browser peer discovery is paused in this mode. Existing non-private browser shares end when the mode is enabled; create a fresh invite to continue sharing. The machine's persistent Relay identity is preserved.
+
+Peers can still learn identifying details that appear in shared terminal output or desktop pixels. Broker and site operators may observe network addresses, times, sizes and routing identifiers. A browser page cannot configure an anonymity network for its own connections. For additional network anonymity, use [Tor Browser](https://support.torproject.org/tor-browser/getting-started/about-tor-browser/) with relay-only privacy enabled; availability and transfer rates depend on the relays reachable through that network.
+
 ## Share with an agent over MCP
 
 Give an agent the URL for the standalone TTY page. The agent reads the `tty-mcp-manifest` JSON in that HTML and discovers the Streamable HTTP endpoint at `https://tty.pointblankllc.com/mcp`. The same HTML works on GitHub Pages and other HTTPS hosts. WebMCP-capable browsers register the tools when opening the share dialog, and agents that control the browser can call them through `window.TTYMCP`.

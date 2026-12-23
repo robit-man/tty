@@ -44,7 +44,7 @@ export function createTTYShare(connect, location, openCarriers) {
       const match = roomPattern.exec(room.slice(version.length + 1));
       if (!match || decodeBytes(match[2])[0] !== 4 || encodeBytes(decodeBytes(match[1])) !== match[1]
           || encodeBytes(decodeBytes(match[2])) !== match[2]) return null;
-      return {room: match[1], hostKey: match[2]};
+      return {room: match[1], hostKey: match[2], ...(hash.get('ttyprivacy') === '1' ? {private:true} : {})};
     } catch (_) {
       return null;
     }
@@ -112,17 +112,23 @@ export function createTTYShare(connect, location, openCarriers) {
 
     send(type, bytes = new Uint8Array()) {
       if (this.closed && type !== kind.end) return this.outbox;
-      if (bytes.length > maxFrame || this.queuedOut + bytes.length + 64 > maxQueue) {
+      // Only negotiated private shares pad application records. The encrypted
+      // length field preserves exact bytes and keeps legacy peers compatible.
+      const paddedLength = this.padding && type >= kind.screen ? Math.ceil((bytes.length + 5) / 1024) * 1024 : 0;
+      const padded = paddedLength > 0 && paddedLength <= maxFrame + 1;
+      const cost = (padded ? paddedLength : bytes.length + 1) + 64;
+      if (bytes.length > maxFrame || this.queuedOut + cost > maxQueue) {
         this.close('Terminal sharing traffic exceeded its buffer.', false);
         return this.outbox;
       }
-      this.queuedOut += bytes.length + 64;
+      this.queuedOut += cost;
       this.outbox = this.outbox.then(async () => {
         if (this.closed && type !== kind.end) return;
         if (this.outSeq === 0xffffffff) throw new Error('Share sequence exhausted');
-        const body = new Uint8Array(bytes.length + 1);
-        body[0] = type;
-        body.set(bytes, 1);
+        const body = new Uint8Array(padded ? paddedLength : bytes.length + 1);
+        body[0] = padded ? type | 128 : type;
+        if (padded) new DataView(body.buffer).setUint32(1, bytes.length);
+        body.set(bytes, padded ? 5 : 1);
         const encrypted = await crypto.subtle.encrypt(this.cipher(this.outSeq, this.host), this.keys.outgoing, body);
         if (this.closed && type !== kind.end) return;
         const first = type === kind.join;
@@ -136,7 +142,7 @@ export function createTTYShare(connect, location, openCarriers) {
       }).catch(() => {
         this.close('The sharing relay disconnected.', false);
       }).finally(() => {
-        this.queuedOut -= bytes.length + 64;
+        this.queuedOut -= cost;
       });
       return this.outbox;
     }
@@ -178,9 +184,16 @@ export function createTTYShare(connect, location, openCarriers) {
           const body = await this.decrypt(frame);
           if (!body || this.closed) return;
           this.carrier ??= message.carrier;
-          const type = body[0];
+          let type = body[0], payload = body.subarray(1);
+          if (type & 128) {
+            if (!this.padding || body.length < 5 || body.length % 1024) throw new Error('Invalid padded share frame.');
+            const size = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(1);
+            if (size > body.length - 5 || body.length - 5 - size >= 1024) throw new Error('Invalid padded share length.');
+            type &= 127;
+            payload = body.subarray(5, 5 + size);
+          }
           if (type === kind.end) this.close('Terminal sharing ended.', false);
-          else if (type !== kind.ping) await this.onPacket(type, body.subarray(1));
+          else if (type !== kind.ping) await this.onPacket(type, payload);
         }).catch(() => {
           this.close('The peer sent an invalid sharing message.', false);
         }).finally(() => {
@@ -209,13 +222,13 @@ export function createTTYShare(connect, location, openCarriers) {
     }
   }
 
-  async function createInvite({onRequest, onPacket, onClose}) {
+  async function createInvite({onRequest, onPacket, onClose, privacy = false}) {
     const keyPair = await generateKey();
-    const invite = {room: randomId(), hostKey: await publicKey(keyPair)};
+    const invite = {room: randomId(), hostKey: await publicKey(keyPair), ...(privacy ? {private:true} : {})};
     const pin = newPIN();
     const nc = await openRelay(invite, true);
     const url = new URL(location.pathname, location.origin);
-    url.hash = 'ttyshare=' + version + '.' + invite.room + '.' + invite.hostKey;
+    url.hash = 'ttyshare=' + version + '.' + invite.room + '.' + invite.hostKey + (privacy ? '&ttyprivacy=1' : '');
     const seen = new Set();
     const expires = Date.now() + lifetime;
     let pending = false;
@@ -249,7 +262,7 @@ export function createTTYShare(connect, location, openCarriers) {
         const body = await candidate.decrypt(frame.subarray(109));
         if (closed) return;
         if (body?.[0] !== kind.join) return;
-        const {mode, proof, permissions, client, desktop, desktopOffer} = unpack(body.subarray(1));
+        const {mode, proof, permissions, client, desktop, desktopOffer, privacy:guestPrivacy, padding} = unpack(body.subarray(1));
         if (!['request', 'give'].includes(mode) || typeof proof !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(proof)) return;
         if (mode === 'give' ? !hasPermissions(permissions) : permissions !== null) return;
         seen.add(attempt);
@@ -265,13 +278,15 @@ export function createTTYShare(connect, location, openCarriers) {
         pair.listen();
         pair.desktopShare = client === 'browser' && desktop === 1;
         pair.desktopOffer = pair.desktopShare && mode === 'give' && desktopOffer === true;
+        pair.privateShare = privacy || guestPrivacy === true;
+        pair.padding = pair.privateShare && padding === 1;
         onRequest(mode, permissions, pair, () => {
           if (closed || Date.now() >= expires) {
             close('The invite has expired.');
             return false;
           }
           clearTimeout(timer);
-          pair.send(kind.allow, pack({desktop:1}));
+          pair.send(kind.allow, pack({desktop:1, privacy:pair.privateShare, padding:pair.padding ? 1 : 0}));
           pair.startHeartbeat();
           return true;
         }, client === 'mcp' ? 'mcp' : 'browser');
@@ -297,7 +312,7 @@ export function createTTYShare(connect, location, openCarriers) {
     return {pin, url: url.href, close, expires};
   }
 
-  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose, client = 'browser', desktopOffer = false}) {
+  async function joinInvite(invite, pin, mode, permissions, {onReady, onPacket, onClose, client = 'browser', desktopOffer = false, privacy = false}) {
     const keyPair = await generateKey();
     const attempt = randomId();
     const guestKey = await publicKey(keyPair);
@@ -310,7 +325,10 @@ export function createTTYShare(connect, location, openCarriers) {
         pair.close('The PIN was rejected. Check it and try again.', false);
       } else if (!approved && type === kind.allow) {
         approved = true;
-        pair.desktopShare = bytes.length > 0 && unpack(bytes).desktop === 1;
+        const approval = bytes.length ? unpack(bytes) : {};
+        pair.desktopShare = approval.desktop === 1;
+        pair.privateShare = privacy || invite.private === true || approval.privacy === true;
+        pair.padding = pair.privateShare && approval.padding === 1;
         clearTimeout(timer);
         pair.startHeartbeat();
         onReady(pair);
@@ -326,7 +344,8 @@ export function createTTYShare(connect, location, openCarriers) {
     try {
       pair.listen();
       await nc.flush();
-      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof)), client, desktop:1, desktopOffer}));
+      pair.send(kind.join, pack({mode, permissions, proof: encodeBytes(new Uint8Array(proof)), client, desktop:1, desktopOffer,
+        privacy:privacy || invite.private === true, padding:1}));
     } catch (_) {
       pair.close('The sharing relay disconnected.', false);
     }

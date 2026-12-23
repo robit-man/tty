@@ -1,4 +1,5 @@
 import {createNetwork} from './tty-network.mjs';
+import {connect as connectMQTT} from 'mqtt';
 
 const quiet = () => {};
 const maxShareRecord = 262288;
@@ -19,6 +20,42 @@ async function openNats(connect, url) {
     flush:() => socket.flush(),
     publish:(topic, data) => socket.publish(topic, data),
     subscribe:(topic, callback) => socket.subscribe(topic, {callback})
+  };
+}
+
+async function openMqtt(url) {
+  const socket = connectMQTT(url, {clean:true, reconnectPeriod:0, connectTimeout:8000, queueQoSZero:false});
+  const disconnected = Promise.withResolvers();
+  const handlers = new Map(), pending = new Set();
+  socket.once('close', disconnected.resolve);
+  socket.on('error', quiet);
+  try {
+    await Promise.race([new Promise((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('error', reject);
+    }), disconnected.promise.then(() => { throw new Error('MQTT disconnected.'); })]);
+  } catch (error) { socket.end(true); throw error; }
+  socket.on('message', (topic, data, packet) => {
+    if (!packet.retain && data.length <= maxShareRecord) handlers.get(topic)?.(null, {data:new Uint8Array(data)});
+  });
+  const flush = () => Promise.all([...pending]);
+  return {
+    label:'MQTT', closed:disconnected.promise, flush,
+    close:async () => { handlers.clear(); socket.end(true); },
+    async publish(topic, data) {
+      await flush();
+      if (!socket.connected) throw new Error('MQTT disconnected.');
+      await socket.publishAsync(topic, data, {qos:1, retain:false});
+    },
+    subscribe(topic, callback) {
+      handlers.set(topic, callback);
+      const subscription = socket.subscribeAsync(topic, {qos:1}).then(granted => {
+        if (granted.some(item => item.qos > 2)) throw new Error('MQTT subscription refused.');
+      });
+      pending.add(subscription);
+      void subscription.catch(() => socket.end(true)).finally(() => pending.delete(subscription));
+      return {unsubscribe() { handlers.delete(topic); void socket.unsubscribeAsync(topic).catch(quiet); }};
+    }
   };
 }
 
@@ -75,7 +112,7 @@ function openPeer({type, room}) {
   };
 }
 
-export async function shareRelay(config, connect, invite, host, legacy, {browserPeer, signal} = {}) {
+export async function shareRelay(config, connect, invite, host, legacy, {browserPeer, signal, privacy = false} = {}) {
   signal?.throwIfAborted();
   const slots = new Set();
   const listeners = new Map();
@@ -87,11 +124,18 @@ export async function shareRelay(config, connect, invite, host, legacy, {browser
   const names = config.routes.filter(route => route.type === 'nats' && !route.espOnly).map(route => route.url);
   if (config.relay) names.push(legacy);
   const starts = [...new Set(names)].map(url => () => openNats(connect, url));
-  if (typeof RTCPeerConnection === 'function') {
+  if (privacy) {
+    for (const route of config.routes.filter(route => route.type === 'mqtt' && !route.espOnly)) starts.push(() => openMqtt(route.url));
+  }
+  if (!privacy && typeof RTCPeerConnection === 'function') {
     const providers = config.providers.filter(provider => provider.type !== 'nkn');
     if (providers.length) {
       const rooms = await createNetwork(connect)({...config, providers}, await shareToken(invite),
-        {passive:host, maxReceiveBytes:maxShareRecord});
+        {passive:host, maxReceiveBytes:maxShareRecord, allow:() => !signal?.aborted});
+      if (signal?.aborted) {
+        await Promise.allSettled(rooms.map(spec => spec.room.leave()));
+        signal.throwIfAborted();
+      }
       starts.push(...rooms.map(spec => () => openPeer(spec)));
     }
   }
@@ -110,6 +154,7 @@ export async function shareRelay(config, connect, invite, host, legacy, {browser
   async function close() {
     if (closing) return;
     closing = true;
+    signal?.removeEventListener('abort', cancel);
     joinFrame = null;
     const active = [...slots];
     slots.clear();
@@ -141,7 +186,7 @@ export async function shareRelay(config, connect, invite, host, legacy, {browser
     }
   });
   const aborted = Promise.withResolvers();
-  const cancel = () => aborted.reject(signal.reason);
+  const cancel = () => { aborted.reject(signal.reason); void close(); };
   if (signal?.aborted) cancel();
   else signal?.addEventListener('abort', cancel, {once:true});
   try {
@@ -150,8 +195,6 @@ export async function shareRelay(config, connect, invite, host, legacy, {browser
     void close();
     signal?.throwIfAborted();
     throw new Error('No terminal sharing carrier is available.', {cause:error});
-  } finally {
-    signal?.removeEventListener('abort', cancel);
   }
   return {
     isClosed:() => closing || (!slots.size && !opening),

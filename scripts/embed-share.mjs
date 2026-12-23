@@ -51,7 +51,7 @@ for (const [name, install] of [
   ['tty-noise', `window.TTYTerminalSocket = function (host, secret, desktop, activeCarrier, hostOnly, independent, preference) {
   const network = window.TTYNetwork;
   return network && host.startsWith('relay.')
-    ? new RacingSocket(host, secret, desktop, network, activeCarrier, hostOnly, independent, preference) : new NoiseSocket(host, secret, desktop);
+    ? new RacingSocket(host, secret, desktop, network, activeCarrier, hostOnly, independent, preference) : new NoiseSocket(host, secret, desktop, null, network);
 };`],
   ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
   ['tty-file-browser', 'window.TTYFileBrowser = {fileBreadcrumbs, fileEntry, fileMatches, compareFiles};'],

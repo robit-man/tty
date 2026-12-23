@@ -147,8 +147,9 @@ export function createNetwork(connect) {
     }
   });
   const strategies = {nats, nostr, mqtt, torrent, websocket, supabase, firebase};
-  return async (config, token, options = {}) => {
+  return async (config, token, {allow = () => true, ...options} = {}) => {
     const {room, password} = await roomCredentials(token);
+    if (!allow()) throw new Error('Peer transport was cancelled.');
     return config.providers.filter(provider => provider.type !== 'nkn').map(provider => {
       const {type, urls, url, key} = provider;
       // warnOnRelayFailure:false keeps individual relay failures (rate limits, IP

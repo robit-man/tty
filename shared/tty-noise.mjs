@@ -69,7 +69,8 @@ async function initiate(secret) {
 }
 
 export class NoiseSocket {
-  constructor(host, secret, desktop = false, wire = null) {
+  constructor(host, secret, desktop = false, wire = null, network = null) {
+    if (!wire && network?.privacy) throw new Error('Privacy mode requires a TTY Relay key.');
     if (!crypto.subtle) throw new Error('Open TTY on HTTPS to use encrypted terminals.');
     this.receiving = Promise.resolve();
     this.sending = Promise.resolve();
@@ -83,6 +84,9 @@ export class NoiseSocket {
       this.bind(wire, secret);
     } else {
       this.bind(new WebSocket('wss://' + host + (desktop ? '/ws/desktop' : '/ws/v2')), secret);
+      this.stopPrivacy = network?.watchPrivacy(enabled => {
+        if (enabled) this.fail('Privacy mode closed the direct tunnel. Connect using a Relay key.');
+      });
     }
   }
 
@@ -127,6 +131,7 @@ export class NoiseSocket {
     });
     wire.addEventListener('error', () => this.onerror?.());
     wire.addEventListener('close', async () => {
+      this.stopPrivacy?.();
       await this.receiving;
       this.onclose?.({secureError: this.secureError});
     }, {once:true});
@@ -168,12 +173,14 @@ export class NoiseSocket {
 
   close(code = 1000) {
     if (this.closing) return;
+    this.stopPrivacy?.();
     this.closing = true;
     if (!this.outgoing) this.wire?.close(code);
     else this.sending.finally(() => this.wire.close(code));
   }
 
   fail(message) {
+    this.stopPrivacy?.();
     this.secureError = message;
     this.closing = true;
     this.wire.close(4002);
@@ -189,6 +196,15 @@ export class RacingSocket {
     this.concurrency = bulk ? 2 : independent || preference === 'desktop' ? 3 : 8;
     this.activeCarrier = independent ? undefined : activeCarrier;
     this.preference = preference;
+    this.stopPrivacy = network.watchPrivacy?.(enabled => {
+      if (!enabled || this.closed || (this.winner && !['WebRTC','NKN','Cloudflare Tunnel'].includes(this.winner.carrier))) return;
+      const winner = this.winner;
+      this.closed = true;
+      this.stopPrivacy?.();
+      this.cancelOthers();
+      if (winner) winner.fail('Privacy mode switched to broker relays.');
+      else this.onclose?.({secureError:'Privacy mode switched to broker relays.'});
+    });
     const excluded = independent ? activeCarrier : undefined;
     const eligible = open => !excluded || open.carrier !== excluded;
     const opens = network.browserRoutes(secret, hostOnly).filter(eligible);
@@ -246,6 +262,7 @@ export class RacingSocket {
       }
       if (this.winner === socket) {
         this.closed = true;
+        this.stopPrivacy?.();
         this.onclose?.(event);
       } else {
         if (!this.closed && !this.winner && !socket.incoming) socket.wire?.failed?.();
@@ -342,6 +359,7 @@ export class RacingSocket {
 
   close(code) {
     if (this.closed) return;
+    this.stopPrivacy?.();
     this.closed = true;
     this.cancelOthers();
     this.winner?.close(code);

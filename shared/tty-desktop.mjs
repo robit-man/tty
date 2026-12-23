@@ -37,6 +37,7 @@ export function createTTYDesktop(TerminalSocket) {
     isOpen(session) { return panes.has(session); },
     route(session) { return panes.get(session)?.route; },
     onSignal(session, reply) { panes.get(session)?.onSignal(reply); },
+    privacyChanged(session, enabled) { panes.get(session)?.privacyChanged(enabled); },
     suspend(session) { panes.get(session)?.suspend(); },
     restore(session) {
       const pane = panes.get(session);
@@ -742,7 +743,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function requestUpgrade(peer) {
-    if (closed || suspended || view.peer !== peer || !peer?.ready || desktopRank(peer) >= 3 ||
+    if (window.TTYNetwork?.privacy || closed || suspended || view.peer !== peer || !peer?.ready || desktopRank(peer) >= 3 ||
         view.requestedUpgrade || !session.resume.host.startsWith('relay.')) return;
     const wait = (view.upgradeNotBefore || 0) - performance.now();
     if (wait > 0) {
@@ -1574,7 +1575,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function direct(offer) {
-    if (closed || suspended || !offer || !view.peer?.ready || view.peer.direct || view.candidate?.direct) return;
+    if (window.TTYNetwork?.privacy || closed || suspended || !offer || !view.peer?.ready || view.peer.direct || view.candidate?.direct) return;
     if (desktopRank(view.peer) >= 3) {
       cancelUpgrade();
       view.requestedUpgrade = false;
@@ -1590,6 +1591,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   }
 
   function onSignal(reply) {
+    if (window.TTYNetwork?.privacy) return;
     if (reply?.type === 'desktop-upgrade-unavailable' && view.requestedUpgrade && !view.peer?.direct) {
       const delay = Number.isSafeInteger(reply.retryAfter) && reply.retryAfter > 0 ? Math.min(300, reply.retryAfter) * 1000 : 0;
       retryUpgrade(delay);
@@ -1602,6 +1604,15 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     clearTimeout(view.upgradeTimer);
     clearTimeout(view.upgradeDeadline);
     direct(reply);
+  }
+
+  function privacyChanged(enabled) {
+    if (shared || closed) return;
+    if (enabled) {
+      cancelUpgrade();
+      view.requestedUpgrade = false;
+      send({socket:session.socket}, {type:'desktop-upgrade-cancel'});
+    } else requestUpgrade(view.peer);
   }
 
   function pointer(event, nextButtons = buttons, wheel = 0, requireHit = false, takeFocus = false) {
@@ -2456,7 +2467,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     setControl(shared.permissions.write);
     if (!shared.permissions.write) capture.hidden = true;
   } else fallback();
-  return {close, share, receiveShared, endShared, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, sendKey, suspend, resume,
+  return {close, share, receiveShared, endShared, focus, exitShortcuts, isTyping:() => view.control && document.activeElement === field, onSignal, privacyChanged, sendKey, suspend, resume,
     screenSize() {
       const peer = view.peer;
       if (peer?.painted && !canvas.hidden && peer.width > 0 && peer.height > 0) {
