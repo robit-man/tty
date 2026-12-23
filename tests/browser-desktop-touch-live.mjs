@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+// Real touch events through Chromium drive the desktop pointer pipeline so the
+// double tap and hold gesture is checked the way a phone delivers it.
+const {chromium, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
+const browser = await chromium.launch({
+  executablePath: process.env.TTY_CHROMIUM,
+  args:['--no-sandbox', '--disable-quic']
+});
+
+try {
+  const page = await browser.newPage(devices['iPhone 15']);
+  if (!process.env.TTY_LIVE) {
+    await page.route(site, route => route.fulfill({path:resolve('index.html'), contentType:'text/html'}));
+  }
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const encoder = new TextEncoder(), decoder = new TextDecoder();
+    window.input = {desktop:[]};
+    window.showMobileToolbar = () => {
+      const height = visualViewport.height - 300;
+      Object.defineProperty(visualViewport, 'height', {get:() => height});
+      visualViewport.dispatchEvent(new Event('resize'));
+    };
+    function picture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 48;
+      return Uint8Array.from(atob(canvas.toDataURL('image/jpeg').split(',')[1]), c => c.charCodeAt(0)).buffer;
+    }
+    class FixtureSocket {
+      readyState = WebSocket.CONNECTING;
+      route = 'TTY Relay';
+      tail = Promise.resolve();
+      painted = false;
+      constructor() {
+        queueMicrotask(() => {
+          this.readyState = WebSocket.OPEN;
+          this.onopen?.();
+        });
+      }
+      reply(value) {
+        this.tail = this.tail.then(() => this.onmessage?.({data:value instanceof ArrayBuffer ? value : JSON.stringify(value)}));
+      }
+      close() { this.readyState = WebSocket.CLOSED; }
+      send(data) {
+        if (typeof data !== 'string') {
+          return;
+        }
+        const message = JSON.parse(data);
+        if (message.type === 'hello') {
+          this.reply({type:'ready', v:1, session:'a'.repeat(32), resume:'A'.repeat(43), desktop:true});
+          this.reply(encoder.encode('Desktop touch fixture\r\n').buffer);
+        } else if (message.type === 'desktop') {
+          this.reply({type:'desktop-ready', backend:'x11', control:true, keyboardTap:true,
+            sources:[{id:'desktop', title:'Full desktop'}]});
+        } else if (message.type === 'desktop-select') {
+          this.reply({type:'desktop-selected', source:'desktop'});
+        } else if (message.type === 'desktop-frame' && !this.painted) {
+          this.painted = true;
+          const image = picture();
+          this.reply({type:'desktop-frame', bytes:image.byteLength});
+          this.reply(image);
+        } else if (message.type === 'desktop-frame') {
+          this.reply({type:'desktop-unchanged'});
+        } else if (message.type === 'desktop-pointer') {
+          window.input.desktop.push(message);
+        } else if (message.type === 'desktop-key' || message.type === 'desktop-text') {
+          window.input.desktop.push(message);
+        }
+      }
+    }
+    Object.defineProperty(window, 'TTYTerminalSocket', {get:() => FixtureSocket, set(){}});
+  });
+
+  await page.goto(site, {waitUntil:'domcontentloaded'});
+  const link = new URL(site);
+  link.hash = 'tty=v3.' + 'a'.repeat(64) + '.' + 'A'.repeat(43);
+  await page.locator('#endpoint').fill(link.href);
+  await page.locator('#username').fill('fixture');
+  await page.locator('#connect').evaluate(button => button.form.requestSubmit(button));
+  await page.getByText('Desktop touch fixture', {exact:true}).waitFor();
+  await page.locator('#connect-dialog').waitFor({state:'hidden'});
+  await page.getByRole('button', {name:/Open desktop for terminal pane/}).tap();
+  await page.locator('.desktop-screen').waitFor();
+  await page.evaluate(() => window.showMobileToolbar());
+  const viewport = page.locator('.desktop-viewport');
+  const box = await viewport.boundingBox();
+  assert.ok(box, 'the desktop viewport is laid out');
+  const cdp = await page.context().newCDPSession(page);
+  const at = (fx, fy) => ({x:Math.round(box.x + box.width * fx), y:Math.round(box.y + box.height * fy)});
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints:points});
+  const tap = async (point, hold = 0) => {
+    await touch('touchStart', [point]);
+    if (hold) await page.waitForTimeout(hold);
+    await touch('touchEnd', []);
+  };
+  const dragFrom = async (point, to, hold) => {
+    await touch('touchStart', [point]);
+    if (hold) await page.waitForTimeout(hold);
+    for (let step = 1; step <= 4; step++) {
+      await touch('touchMove', [{
+        x:Math.round(point.x + (to.x - point.x) * step / 4),
+        y:Math.round(point.y + (to.y - point.y) * step / 4)
+      }]);
+      await page.waitForTimeout(16);
+    }
+    await touch('touchEnd', []);
+  };
+  const pointers = async () => {
+    await page.evaluate(() => { window.input.desktop.length = 0; });
+    return async () => page.evaluate(() => window.input.desktop
+      .filter(entry => entry.type === 'desktop-pointer').map(entry => [entry.buttons, entry.x, entry.y]));
+  };
+
+  // The press for a held second tap must land under the finger rather than back
+  // at the first tap, so a double tap and hold drags from where it pressed.
+  const first = at(.4, .5), second = at(.44, .53);
+  const singleTap = async (point) => {
+    await page.waitForTimeout(400);            // let any double-tap window expire
+    const collect = await pointers();
+    await tap(point, 40);
+    const got = await collect();
+    assert.deepEqual(got.map(entry => entry[0]), [1, 0], 'a lone tap is a single click');
+    return [got[0][1], got[0][2]];
+  };
+  const run = async (gap, hold, to) => {
+    const collect = await pointers();
+    await tap(first, 40);
+    await page.waitForTimeout(gap);
+    if (to) await dragFrom(second, at(...to), hold);
+    else await tap(second, hold);
+    return collect();
+  };
+  const assertHeldUnderFinger = (got, pressAt) => {
+    assert.ok(got.some(entry => entry[0] === 1), 'the left button is pressed');
+    assert.equal(got.at(-1)[0], 0, 'the left button is released when the finger lifts');
+    assert.equal(got[2][0], 1, 'the held second tap presses the left button');
+    assert.ok(Math.abs(got[2][1] - pressAt[0]) < .02 && Math.abs(got[2][2] - pressAt[1]) < .02,
+      'the press lands under the finger, not back at the first tap');
+  };
+
+  const pressAt = await singleTap(second);
+  await page.waitForTimeout(400);
+
+  // A quick double tap is a double-click: two presses and no held button.
+  assert.deepEqual((await run(60, 40, null)).map(entry => entry[0]), [1, 0, 1, 0]);
+  // Holding the second tap and dragging keeps the button down until it lifts.
+  assertHeldUnderFinger(await run(60, 260, [.62, .5]), pressAt);
+  // Slower human double taps and longer holds still press under the finger.
+  for (const gap of [200, 340, 420, 600]) {
+    assertHeldUnderFinger(await run(gap, 260, [.62, .5]), pressAt);
+  }
+  for (const hold of [700, 1200]) {
+    assertHeldUnderFinger(await run(60, hold, [.62, .5]), pressAt);
+  }
+
+  assert.deepEqual(errors, []);
+  console.log('PASS double tap and hold becomes click and drag with real touch events');
+} finally {
+  await browser.close();
+}

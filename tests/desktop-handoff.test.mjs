@@ -168,6 +168,16 @@ test('Desktop keeps its dimensions and input mode through compression and transp
     touch('pointermove', 150, 60, 10300);
     touch('pointerup', 150, 60, 10400);
     assert.deepEqual(pointerButtons(mark), [1, 0, 1, 1, 0]);
+    // Holding the second tap presses under the finger, not back at the first tap.
+    mark = relay.sent.length;
+    touch('pointerdown', 120, 60, 50000);
+    touch('pointerup', 120, 60, 50080);
+    touch('pointerdown', 124, 62, 50250);
+    await new Promise(resolve => setTimeout(resolve, 240));
+    touch('pointerup', 124, 62, 50600);
+    const held = relay.sent.slice(mark).filter(message => message.type === 'desktop-pointer');
+    assert.deepEqual(held.map(message => message.buttons), [1, 0, 1, 0]);
+    assert.deepEqual([held.at(-2).x, held.at(-2).y], [64 / 120, 62 / 120]);
     // A quick double tap is a double-click on the first tap's spot, with no drag.
     mark = relay.sent.length;
     touch('pointerdown', 120, 60, 30000);
