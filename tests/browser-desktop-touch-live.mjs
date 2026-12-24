@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-// Real touch events through Chromium drive the desktop pointer pipeline so the
-// double tap and hold gesture is checked the way a phone delivers it.
-const {chromium, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+// Real touch events drive the desktop pointer pipeline so the double tap and hold
+// gesture is checked the way a phone delivers it. Set TTY_FIREFOX or TTY_WEBKIT to
+// run the same assertions in those engines.
+const {chromium, firefox, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
+const engine = process.env.TTY_FIREFOX ? firefox : process.env.TTY_WEBKIT ? webkit : chromium;
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
-const browser = await chromium.launch({
-  executablePath: process.env.TTY_CHROMIUM,
-  args:['--no-sandbox', '--disable-quic']
+const browser = await engine.launch({
+  executablePath:process.env.TTY_FIREFOX || process.env.TTY_WEBKIT || process.env.TTY_CHROMIUM,
+  ...(engine === chromium ? {args:['--no-sandbox', '--disable-quic']} : {})
 });
 
 try {
@@ -92,15 +94,28 @@ try {
   const viewport = page.locator('.desktop-viewport');
   const box = await viewport.boundingBox();
   assert.ok(box, 'the desktop viewport is laid out');
-  const cdp = await page.context().newCDPSession(page);
   const at = (fx, fy) => ({x:Math.round(box.x + box.width * fx), y:Math.round(box.y + box.height * fy)});
-  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints:points});
+  // Synthetic touch pointers reach every engine's pointer pipeline. The desktop
+  // captures the pointer for the gesture, which a synthetic id never owns.
+  await page.evaluate(() => {
+    document.querySelector('.desktop-viewport').setPointerCapture = () => {};
+  });
+  let finger = {x:0, y:0};
+  const touch = (type, points) => page.evaluate(({type, points, finger}) => {
+    const name = {touchStart:'pointerdown', touchMove:'pointermove', touchEnd:'pointerup'}[type];
+    const target = points.length ? points[points.length - 1] : finger;
+    document.querySelector('.desktop-viewport').dispatchEvent(new PointerEvent(name, {
+      pointerType:'touch', pointerId:1, clientX:target.x, clientY:target.y, bubbles:true, cancelable:true
+    }));
+  }, {type, points, finger});
   const tap = async (point, hold = 0) => {
+    finger = point;
     await touch('touchStart', [point]);
     if (hold) await page.waitForTimeout(hold);
     await touch('touchEnd', []);
   };
   const dragFrom = async (point, to, hold) => {
+    finger = point;
     await touch('touchStart', [point]);
     if (hold) await page.waitForTimeout(hold);
     for (let step = 1; step <= 4; step++) {
@@ -122,6 +137,7 @@ try {
   // at the first tap, so a double tap and hold drags from where it pressed.
   const first = at(.4, .5), second = at(.44, .53);
   const singleTap = async (point) => {
+    finger = point;
     await page.waitForTimeout(400);            // let any double-tap window expire
     const collect = await pointers();
     await tap(point, 40);
