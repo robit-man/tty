@@ -9,17 +9,15 @@ export const agentRuntimeNames = Object.freeze({
   codex: 'Codex',
   'claude-code': 'Claude Code',
   hermes: 'Hermes',
-  opencode: 'OpenCode'
+  opencode: 'OpenCode',
+  omnius: 'Omnius',
+  pi: 'Pi',
+  gemini: 'Gemini',
+  aider: 'Aider',
+  goose: 'Goose'
 });
 
-export const agentErrors = Object.freeze({
-  INVALID_ARGUMENT: 'The host rejected the inventory request.',
-  UNSUPPORTED: 'Agent inventory is unavailable on this host.',
-  AUTH_REQUIRED: 'Finish signing in to the terminal, then refresh.',
-  BUSY: 'The host is still scanning. Try again shortly.',
-  UNAVAILABLE: 'The host inventory could not be retrieved.',
-  DISABLED: 'Agent inventory is disabled for this account.'
-});
+const agentErrors = new Set(['INVALID_ARGUMENT', 'UNSUPPORTED', 'AUTH_REQUIRED', 'BUSY', 'UNAVAILABLE', 'DISABLED']);
 
 function record(value, required, optional = []) {
   return value && typeof value === 'object' && !Array.isArray(value) &&
@@ -47,7 +45,7 @@ export function decodeAgentInventory(data, requestId) {
       !matches(agentId, requestId) || reply.requestId !== requestId) return null;
   if (reply.ok === false && record(reply, [...fields, 'error']) &&
       record(reply.error, ['code', 'message']) && typeof reply.error.code === 'string' &&
-      Object.hasOwn(agentErrors, reply.error.code) && typeof reply.error.message === 'string' &&
+      agentErrors.has(reply.error.code) && typeof reply.error.message === 'string' &&
       reply.error.message.length > 0 && reply.error.message.length <= 120) {
     return {error:reply.error.code};
   }
@@ -55,16 +53,17 @@ export function decodeAgentInventory(data, requestId) {
   const inventory = reply.result;
   if (!record(inventory, ['runtimes', 'sessions', 'partial', 'observedAt']) ||
       !Number.isSafeInteger(inventory.observedAt) || inventory.observedAt < 1 || typeof inventory.partial !== 'boolean' ||
-      !Array.isArray(inventory.runtimes) || inventory.runtimes.length > 5 ||
+      !Array.isArray(inventory.runtimes) || inventory.runtimes.length > Object.keys(agentRuntimeNames).length ||
       !Array.isArray(inventory.sessions) || inventory.sessions.length > 16) return null;
   const known = runtime => typeof runtime === 'string' && Object.hasOwn(agentRuntimeNames, runtime);
   if (!inventory.runtimes.every(runtime => record(runtime, ['runtimeId', 'state']) &&
       known(runtime.runtimeId) && runtime.state === 'unverified')) return null;
-  if (!inventory.sessions.every(session => record(session, ['id', 'runtimeId', 'status', 'confidence'], ['cwd', 'qtty', 'tmux']) &&
+  const validPath = path => path === undefined ||
+    (matches(/^\/[^\p{Cc}\p{Cf}\p{Cs}]*$/u, path) && encoder.encode(path).length <= 256);
+  if (!inventory.sessions.every(session => record(session, ['id', 'runtimeId', 'status', 'confidence'], ['cwd', 'worktree', 'qtty', 'tmux']) &&
       matches(agentId, session.id) && known(session.runtimeId) &&
       session.status === 'live' && session.confidence === 'unverified' &&
-      (session.cwd === undefined || (matches(/^\/[^\p{Cc}\p{Cf}\p{Cs}]*$/u, session.cwd) &&
-        encoder.encode(session.cwd).length <= 256)) &&
+      validPath(session.cwd) && validPath(session.worktree) &&
       (session.qtty === undefined || matches(qttySession, session.qtty)) &&
       (session.tmux === undefined || (record(session.tmux, ['serverRef', 'paneId', 'sessionId']) &&
         matches(agentId, session.tmux.serverRef) && matches(/^%[0-9]{1,16}$/, session.tmux.paneId) &&

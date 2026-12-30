@@ -12,6 +12,13 @@ const [pageHTML, fixtureText] = await Promise.all([
   readFile(new URL('../protocols/agent-control-v1/fixtures.json', import.meta.url), 'utf8')
 ]);
 const fixture = JSON.parse(fixtureText).success;
+const [codex, tmux] = fixture.result.sessions;
+codex.cwd = '/home/fixture/work/projects/tty-agent-fixture/src';
+codex.worktree = '/home/fixture/work/projects/tty-agent-fixture';
+fixture.result.sessions.push(
+  {...tmux, id:'e'.repeat(32), runtimeId:'pi', cwd:'/home/fixture/projects/pi-project'},
+  {...tmux, id:'f'.repeat(32), runtimeId:'omnius', cwd:'/home/fixture/projects/omnius-project'}
+);
 try {
   for (const supported of [false, true]) {
     const page = await browser.newPage({viewport:{width:390, height:844}});
@@ -73,39 +80,30 @@ try {
     if (await sidebarToggle.getAttribute('aria-expanded') === 'false') await sidebarToggle.click();
     assert.equal(await sidebarToggle.getAttribute('aria-expanded'), 'true');
 
-    const agents = page.getByRole('button', {name:'Agents', exact:true});
+    const list = page.locator('.sidebar-content > #sidebar-agents');
     if (supported) {
-      await page.waitForFunction(() => window.agentFixture.requests.length === 1);
-      await agents.waitFor();
-      await agents.focus();
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'open-agents');
-      await page.keyboard.press('Enter');
-      const panel = page.getByRole('dialog', {name:'Agents'});
-      await panel.waitFor({timeout:8000}).catch(error => {
-        if (errors.length) throw new Error(errors.join('\n'));
-        throw error;
-      });
-      await panel.getByText('Codex · QTTY fixture · /tmp/tty-agent-fixture').waitFor();
-      await panel.getByText('Codex · tmux pane %1 · /tmp/tty-agent-tmux').waitFor();
-      assert.equal(await panel.getByRole('listitem').count(), 2);
+      await list.waitFor();
+      assert.equal(await list.getByRole('listitem').count(), 4);
+      assert.equal(await list.locator('.agent-folder').first().textContent(), 'tty-agent-fixture');
+      assert.equal(await list.locator('.agent-prefix').first().textContent(), '…/projects/');
+      assert.equal(await list.locator('use[href="#agent-mark-pi"]').count(), 1);
+      assert.equal(await list.locator('use[href="#agent-mark-omnius"]').count(), 1);
+      assert.equal(await page.getByRole('button', {name:'Agents', exact:true}).count(), 0);
+      const codexRow = list.getByRole('button', {name:/Codex in .*tty-agent-fixture, show terminal/});
+      const icon = codexRow.locator('.agent-mark');
+      const [textBox, iconBox] = await Promise.all([codexRow.locator('.agent-path').boundingBox(), icon.boundingBox()]);
+      assert(textBox.x + textBox.width <= iconBox.x);
+      assert(await icon.locator('use').evaluate(use => use.getBBox().width > 0));
       const requests = await page.evaluate(() => window.agentFixture.requests);
-      assert(requests.every(request => request.method === 'agent.inventory.get'));
+      assert(requests.length > 0 && requests.every(request => request.method === 'agent.inventory.get'));
       assert(requests.every(request => request.session === 'a'.repeat(32) && request.resume === 'A'.repeat(43)));
-      await panel.getByRole('button', {name:'Show terminal 1'}).click();
-      await panel.waitFor({state:'hidden'});
+      await codexRow.press('Enter');
       await page.keyboard.type('fixture-input');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')), 'fixture-input');
-      await agents.click();
-      await panel.getByText('Codex · QTTY fixture · /tmp/tty-agent-fixture').waitFor();
       await page.evaluate(() => window.agentFixture.terminal.close());
-      await panel.getByText('Host disconnected. Showing the last scan.', {exact:true}).waitFor();
-      assert.equal(await panel.getByRole('button', {name:'Refresh'}).isDisabled(), true);
-      assert.equal(await panel.getByRole('button', {name:'Show terminal 1'}).count(), 0);
+      await list.waitFor({state:'hidden'});
     } else {
-      await agents.click();
-      const panel = page.getByRole('dialog', {name:'Agents'});
-      await panel.getByText('Agent inventory requires a compatible Quick Tunnel host.', {exact:true}).waitFor();
-      assert.equal(await panel.getByRole('button', {name:'Refresh'}).count(), 0);
+      await list.waitFor({state:'hidden'});
       assert.deepEqual(await page.evaluate(() => window.agentFixture.requests), []);
     }
     assert.deepEqual(errors, []);
