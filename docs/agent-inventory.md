@@ -14,4 +14,4 @@ Run `npm run build` after editing the agent wire module to refresh the standalon
 TTY_PLAYWRIGHT=/path/to/playwright/index.mjs node tests/browser-agents-live.mjs
 ```
 
-Use `TTY_BROWSER=firefox` or `TTY_BROWSER=webkit` to select an engine. Set `TTY_BROWSER_EXECUTABLE` if that engine is installed outside Playwright's default path. The fixture exercises the Agents panel and terminal focus on a narrow viewport and a legacy-host connection.
+Use `TTY_BROWSER=firefox` or `TTY_BROWSER=webkit` to select an engine. Set `TTY_BROWSER_EXECUTABLE` if that engine is installed outside Playwright's default path. The fixture exercises the Agents panel, terminal focus, disconnect state, and a legacy-host connection on a narrow viewport.

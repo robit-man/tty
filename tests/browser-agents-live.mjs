@@ -43,6 +43,7 @@ try {
           }
           const request = JSON.parse(raw);
           if (request.type === 'hello') {
+            state.terminal = this;
             if (supported && request.agent_control_v1 !== true) throw new Error('Agent capability was not offered.');
             this.reply({type:'ready', v:1, session:'a'.repeat(32), resume:'A'.repeat(43),
               ...(supported ? {agent_control_v1:true} : {})});
@@ -94,6 +95,12 @@ try {
       await panel.waitFor({state:'hidden'});
       await page.keyboard.type('fixture-input');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')), 'fixture-input');
+      await agents.click();
+      await panel.getByText('Codex · QTTY fixture · /tmp/tty-agent-fixture').waitFor();
+      await page.evaluate(() => window.agentFixture.terminal.close());
+      await panel.getByText('Host disconnected. Showing the last scan.', {exact:true}).waitFor();
+      assert.equal(await panel.getByRole('button', {name:'Refresh'}).isDisabled(), true);
+      assert.equal(await panel.getByRole('button', {name:'Show terminal 1'}).count(), 0);
     } else {
       assert.equal(await agents.count(), 0);
       assert.deepEqual(await page.evaluate(() => window.agentFixture.requests), []);
