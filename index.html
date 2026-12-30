@@ -230,7 +230,7 @@ button:not(:disabled):active { transform: scale(.96); }
   border-color: var(--edge);
   background: var(--raised);
 }
-#app[data-dragging="true"] .tab-row[data-dragged="true"] { opacity: .45; }
+#app[data-dragging="true"] :is(.tab-row, .agent-row)[data-dragged="true"] { opacity: .45; }
 #sidebar-agents {
   margin: 6px 0 0;
   padding-block: 5px 10px;
@@ -254,7 +254,7 @@ button:not(:disabled):active { transform: scale(.96); }
   user-select: none;
   -webkit-touch-callout: none;
 }
-button.agent-row { touch-action: none; }
+button.agent-row { cursor: grab; touch-action: none; }
 button.agent-row:hover { background: var(--hover); }
 button.agent-row:focus-visible { outline-offset: -2px; }
 .agent-path {
@@ -428,6 +428,9 @@ button.agent-row:focus-visible { outline-offset: -2px; }
   padding: 3px 6px 4px 8px;
 }
 .terminal-content, .terminal-content > .xterm { inline-size: 100%; block-size: 100%; }
+.agent-status-view { padding: 12px; overflow: auto; color: var(--text); font-size: .875rem; }
+.agent-status-view p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.agent-status-view p:last-child { color: var(--muted); }
 .terminal-panel[data-agent-chat] .terminal-with-padding { visibility: hidden; }
 .terminal-panel[data-desktop] .pane-agent-mode { display: none; }
 .agent-chat-view {
@@ -622,7 +625,7 @@ button.agent-row:focus-visible { outline-offset: -2px; }
   background: var(--selected);
 }
 #app[data-dragging="true"] { cursor: grabbing; user-select: none; }
-#app[data-dragging="true"] :is(.pane-bar, .pane-label, .tab-select, #add-session, .desktop-source-menu button) { cursor: grabbing; }
+#app[data-dragging="true"] :is(.pane-bar, .pane-label, .tab-select, .agent-row, #add-session, .desktop-source-menu button) { cursor: grabbing; }
 .terminal-content .xterm-helpers .xterm-helper-textarea {
   font-size: 16px !important;
 }
@@ -27387,7 +27390,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function fitTerminal(session = active) {
-    if (!visiblePanes.has(session)) return;
+    if (!visiblePanes.has(session) || session.agentStatus) return;
     const {term, fit, socket} = session;
     if (session.guest) {
       sizeGuestFrame(session);
@@ -27658,7 +27661,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       item.panel.dataset.active = String(selected);
     }
     if (session && focus && !desktop.focus(session) && (!mobile.matches || keyboardOpen)) {
-      if (session.agentView && !session.agentView.view.hidden) session.agentView.focus();
+      if (session.agentStatus) session.agentStatus.view?.focus({preventScroll:true});
+      else if (session.agentView && !session.agentView.view.hidden) session.agentView.focus();
       else session.term.focus();
     }
     updateStatus();
@@ -27808,9 +27812,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     scheduleFit();
   }
 
-  function dockPosition(session, x, y) {
+  function dockPosition(session, x, y, allowEmpty = false) {
     const layout = visiblePanes.has(session) ? replacePane(paneLayout, session, null) : paneLayout;
-    if (!layout && session) return null;
+    if (!layout && session && !allowEmpty) return null;
     for (const rect of paneRegions(layout)) {
       if (!rect.width || !rect.height || x < rect.left || x > rect.left + rect.width
           || y < rect.top || y > rect.top + rect.height) continue;
@@ -27857,7 +27861,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       handle: session && !agentDrop ? event.target : event.currentTarget, moved: false, position: null,
       fromSidebar, desktopDrop, agentDrop,
       lastY:event.clientY};
-    if (desktopDrop) event.currentTarget.setPointerCapture(event.pointerId);
+    if (desktopDrop || agentDrop) event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function overDesktopMenu(event, drop) {
@@ -27889,6 +27893,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         sidebarTrash.hidden = false;
         drag.session.row.dataset.dragged = 'true';
       }
+      if (drag.agentDrop) drag.handle.dataset.dragged = 'true';
     }
     drag.moved = true;
     app.dataset.dragging = 'true';
@@ -27900,7 +27905,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!insideMenu) revealDesktopWorkspace(drag.desktopDrop);
     if (!drag || drag.pointer !== event.pointerId) return;
     drag.lastY = event.clientY;
-    const position = trash || insideMenu ? null : dockPosition(drag.session, event.clientX, event.clientY);
+    const position = trash || insideMenu ? null : dockPosition(drag.session, event.clientX, event.clientY, Boolean(drag.agentDrop));
     if (position?.target !== drag.position?.target || position?.axis !== drag.position?.axis
         || position?.first !== drag.position?.first) {
       drag.position = position;
@@ -27915,6 +27920,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     drag = null;
     delete app.dataset.dragging;
     if (session) delete session.row.dataset.dragged;
+    if (agentDrop) {
+      delete handle.dataset.dragged;
+      setTimeout(renderAgents, 0);
+    }
     sidebarTrash.hidden = true;
     sidebarTrash.dataset.over = 'false';
     dockTargets.hidden = true;
@@ -27927,7 +27936,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
     const outsideMenu = !overDesktopMenu(event, desktopDrop);
     if (event.type === 'pointerup' && outsideMenu) revealDesktopWorkspace(desktopDrop);
-    const position = event.type === 'pointerup' && outsideMenu && dockPosition(session, event.clientX, event.clientY);
+    const position = event.type === 'pointerup' && outsideMenu &&
+      dockPosition(session, event.clientX, event.clientY, Boolean(agentDrop));
     if (!position) return;
     if (desktopDrop) {
       desktopDrop.dismiss();
@@ -28113,7 +28123,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
   }
 
-  function addSession(user, host, placement, guest = false) {
+  function addSession(user, host, placement, guest = false, agentStatus = null) {
     const id = nextSession;
     const row = document.createElement('div');
     const tab = document.createElement('button');
@@ -28252,7 +28262,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const serializer = guest ? null : new window.TTYShareVendor.SerializeAddon();
     const session = {
       id, row, tab, tabUser, tabAddress, close, panel, paneBar, paneLabel, paneActions, body, frame, term, fit, user, content, shareButton, fileButton, serialButton, desktopButton, forkButton, serializer, guest,
-      state: 'offline', socket: null, timer: 0, lastSize: '', share: null, shares: new Set(), nextPeer: 1,
+      state: 'offline', socket: null, timer: 0, lastSize: '', share: null, shares: new Set(), nextPeer: 1, agentStatus,
       cursorLayer, cursors: new Map(), cursorTimer: 0, localCursor: null, guestWrite: 0, stats: {rx: 0, tx: 0}
     };
     session.setTabMode = mode => {
@@ -28396,6 +28406,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
     paneClose.addEventListener('click', requestClose);
     term.onData(data => {
+      if (session.agentStatus) return;
       if (session.state === 'offline' && !session.guest) {
         if (data === '\r' && !connectDialog.open) {
           openConnect(session);
@@ -30765,22 +30776,70 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
+  function agentSnapshot(host) {
+    return host && host.agentInventory?.resume === host.resume ? host.agentInventory.inventory : null;
+  }
+
+  function agentTerminal(host, item) {
+    return host && item?.qtty && sessions.find(session => canScanAgents(session)
+      && session.qtty === item.qtty && sameAgentAccount(host, session));
+  }
+
+  function agentStatusPane(target) {
+    return sessions.find(({agentStatus:status}) => status && status.id === target.id && sameAgentAccount(status, target));
+  }
+
+  function showAgentStatus(target, placement) {
+    const existing = agentStatusPane(target);
+    if (existing) {
+      if (placement) dockSession(existing, placement.target, placement.axis, placement.first);
+      else setActive(existing, true);
+      return;
+    }
+    const view = document.createElement('section');
+    view.className = 'agent-status-view';
+    view.tabIndex = -1;
+    const state = document.createElement('p');
+    state.setAttribute('role', 'status');
+    const folder = document.createElement('p');
+    const availability = document.createElement('p');
+    view.append(state, folder, availability);
+    const status = {...target, view, state, folder, availability};
+    const session = addSession(agentWire.agentRuntimeNames[target.runtimeId], '', placement, false, status);
+    nextSession++;
+    session.frame.hidden = true;
+    session.body.append(view);
+    session.row.querySelector('.tab-mode').replaceChildren(controlIcon(target.runtimeId, 'agent-mark'));
+    view.focus({preventScroll:true});
+  }
+
   function renderAgents(hosts = agentHosts()) {
-    const rows = hosts.flatMap(host => (host.agentInventory?.resume === host.resume
-      ? host.agentInventory.inventory?.sessions || [] : []).map(item => {
-      const pane = item.qtty && sessions.find(session => canScanAgents(session)
-        && session.qtty === item.qtty && sameAgentAccount(host, session));
-      return {item, pane, host, id:host.id + ':' + item.id, canAttach:Boolean(item.qtty && host.agentWorkspace)};
-    }));
-    const signature = JSON.stringify(rows.map(({item, pane, id, canAttach}) =>
-      [id, item.runtimeId, item.worktree, item.cwd, pane?.id, canAttach]));
+    for (const {agentStatus:status} of sessions) {
+      if (!status) continue;
+      const host = hosts.find(candidate => sameAgentAccount(candidate, status));
+      const snapshot = agentSnapshot(host);
+      const item = snapshot?.sessions.find(agent => agent.id === status.id);
+      const state = item ? 'Running' : !host ? 'Host disconnected'
+        : snapshot && !snapshot.partial ? 'Agent no longer reported' : 'Waiting for agent inventory';
+      if (status.state.textContent !== state) status.state.textContent = state;
+      status.folder.textContent = item?.worktree || item?.cwd || status.directory;
+      status.availability.textContent = item && (agentTerminal(host, item) || item.qtty && host.agentWorkspace)
+        ? 'Open the sidebar row to attach to its terminal.'
+        : 'TTY has no terminal attachment for this process.';
+    }
+    // Keep the row that owns pointer capture in the document until the drop.
+    if (drag?.agentDrop) return;
+    const rows = hosts.flatMap(host => (agentSnapshot(host)?.sessions || []).map(item => ({
+      item, host, id:host.id + ':' + item.id
+    })));
+    const signature = JSON.stringify(rows.map(({item, id}) => [id, item.runtimeId, item.worktree, item.cwd]));
     if (renderedAgents === signature) return;
     renderedAgents = signature;
     const focused = sidebarAgents.contains(document.activeElement) ? document.activeElement.dataset.agentRow : null;
     let restoreFocus;
-    sidebarAgents.replaceChildren(...rows.map(({item, pane, host, id, canAttach}) => {
+    sidebarAgents.replaceChildren(...rows.map(({item, host, id}) => {
       const row = document.createElement('li');
-      const content = document.createElement(pane || canAttach ? 'button' : 'span');
+      const content = document.createElement('button');
       content.className = 'agent-row';
       const directory = item.worktree || item.cwd || '';
       const segments = directory.split('/').filter(Boolean);
@@ -30791,32 +30850,39 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       const runtime = agentWire.agentRuntimeNames[item.runtimeId];
       content.title = directory ? runtime + ' · ' + directory : runtime;
-      if (pane || canAttach) {
-        content.type = 'button';
-        content.dataset.agentRow = id;
-        content.setAttribute('aria-label', runtime + ' in ' + (directory || folder) + ', open terminal');
-        const place = position => {
-          if (pane) {
-            enableAgentChat(pane, item.runtimeId);
-            dockSession(pane, position.target, position.axis, position.first);
-          } else forkTerminal(host, position, null, {id:item.id}, item.runtimeId);
-        };
-        content.addEventListener('click', () => {
-          if (!pane || (!visiblePanes.has(pane) && active)) {
-            place({target:active || host, axis:mobile.matches ? 'column' : 'row', first:false});
-          } else {
-            enableAgentChat(pane, item.runtimeId);
-            setActive(pane, true);
-          }
-        });
-        content.addEventListener('pointerdown', event => beginDrag(event, pane, false, null, place));
-        content.addEventListener('contextmenu', event => {
-          if (event.pointerType === 'touch' || (!event.pointerType && mobile.matches)) event.preventDefault();
-        });
-        if (focused === id) restoreFocus = content;
-      } else {
-        content.setAttribute('aria-label', runtime + ' in ' + (directory || folder));
-      }
+      content.type = 'button';
+      content.dataset.agentRow = id;
+      content.setAttribute('aria-label', runtime + ' in ' + (directory || folder) + ', open agent');
+      const target = {id:item.id, runtimeId:item.runtimeId, directory, user:host.user,
+        resume:{host:host.resume.host, key:host.resume.key}};
+      const current = () => {
+        const owner = agentHosts().find(candidate => sameAgentAccount(candidate, target));
+        const observation = agentSnapshot(owner)?.sessions.find(agent => agent.id === target.id);
+        return {owner, observation, pane:agentTerminal(owner, observation)};
+      };
+      const place = position => {
+        const {owner, observation, pane} = current();
+        if (pane) {
+          enableAgentChat(pane, target.runtimeId);
+          if (position) dockSession(pane, position.target, position.axis, position.first);
+          else setActive(pane, true);
+          return;
+        }
+        if (observation?.qtty && owner.agentWorkspace) {
+          forkTerminal(owner, position, null, {id:target.id}, target.runtimeId);
+        } else showAgentStatus(target, position);
+      };
+      content.addEventListener('click', () => {
+        const existing = current().pane || agentStatusPane(target);
+        place(visiblePanes.has(existing) ? undefined
+          : {target:active, axis:mobile.matches ? 'column' : 'row', first:false});
+      });
+      content.addEventListener('pointerdown', event =>
+        beginDrag(event, current().pane || agentStatusPane(target), false, null, place));
+      content.addEventListener('contextmenu', event => {
+        if (event.pointerType === 'touch' || (!event.pointerType && mobile.matches)) event.preventDefault();
+      });
+      if (focused === id) restoreFocus = content;
       const path = document.createElement('span');
       path.className = 'agent-path';
       const parent = document.createElement('span');
@@ -34142,7 +34208,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   addEventListener('pointerup', finishDrag);
   addEventListener('pointercancel', finishDrag);
   addEventListener('lostpointercapture', event => {
-    if (drag?.desktopDrop && event.target === drag.handle) finishDrag({type:'pointercancel', pointerId:event.pointerId});
+    if ((drag?.desktopDrop || drag?.agentDrop) && event.target === drag.handle) {
+      finishDrag({type:'pointercancel', pointerId:event.pointerId});
+    }
   });
   document.addEventListener('pointerdown', event => {
     if (fontSession && !fontMenu.contains(event.target) && !fontSession.paneLabel.contains(event.target)) {

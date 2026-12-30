@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 const playwright = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const browserName = process.env.TTY_BROWSER || 'chromium';
 const browser = await playwright[browserName].launch({executablePath:process.env.TTY_BROWSER_EXECUTABLE});
-const site = 'https://tty-fixture.test/';
+const site = process.env.TTY_SITE_URL || 'https://tty-fixture.test/';
 const [pageHTML, fixtureText] = await Promise.all([
   readFile(resolve('index.html'), 'utf8'),
   readFile(new URL('../protocols/agent-control-v1/fixtures.json', import.meta.url), 'utf8')
@@ -16,15 +16,16 @@ const [codex, tmux] = fixture.result.sessions;
 codex.cwd = '/home/fixture/work/projects/tty-agent-fixture/src';
 codex.worktree = '/home/fixture/work/projects/tty-agent-fixture';
 fixture.result.sessions.push(
-  {...tmux, id:'e'.repeat(32), runtimeId:'pi', cwd:'/home/fixture/projects/pi-project'},
+  {id:'e'.repeat(32), runtimeId:'pi', cwd:'/home/fixture/projects/pi-project', status:'live', confidence:'unverified'},
   {...tmux, id:'f'.repeat(32), runtimeId:'omnius', cwd:'/home/fixture/projects/omnius-project'}
 );
 try {
   for (const supported of [false, true]) {
     const page = await browser.newPage({viewport:{width:390, height:844}});
+    page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.route(site, route => route.fulfill({body:pageHTML, contentType:'text/html'}));
+    if (!process.env.TTY_LIVE) await page.route(site, route => route.fulfill({body:pageHTML, contentType:'text/html'}));
     await page.addInitScript(({supported, fixture}) => {
       const state = window.agentFixture = {requests:[], terminalKeys:[]};
       class Socket {
@@ -105,7 +106,7 @@ try {
       assert.equal(await list.locator('use[href="#agent-mark-pi"]').count(), 1);
       assert.equal(await list.locator('use[href="#agent-mark-omnius"]').count(), 1);
       assert.equal(await page.getByRole('button', {name:'Agents', exact:true}).count(), 0);
-      const codexRow = list.getByRole('button', {name:/Codex in .*tty-agent-fixture, open terminal/});
+      const codexRow = list.getByTitle('Codex · ' + codex.worktree, {exact:true});
       const icon = codexRow.locator('.agent-mark');
       const [textBox, iconBox] = await Promise.all([codexRow.locator('.agent-path').boundingBox(), icon.boundingBox()]);
       assert(textBox.x + textBox.width <= iconBox.x);
@@ -116,8 +117,48 @@ try {
       await codexRow.press('Enter');
       await page.keyboard.type('fixture-input');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')), 'fixture-input');
+
+      const main = page.locator('#terminal-1');
+      const source = await icon.boundingBox();
+      const bounds = await main.boundingBox();
+      const dragToWorkspace = async (box, target) => {
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(target.x + target.width * .9, target.y + target.height / 2, {steps:10});
+        await page.locator('.dock-target[data-highlight="true"]').waitFor();
+        await page.mouse.up();
+      };
+      await dragToWorkspace(source, bounds);
+      assert.equal(await page.locator('#panes .terminal-panel').count(), 1);
+      const pi = list.getByRole('button', {name:/Pi in .*pi-project, open agent/});
+      await dragToWorkspace(await pi.locator('.agent-folder').boundingBox(), await main.boundingBox());
+      const status = page.locator('#terminal-2');
+      await status.getByRole('status').getByText('Running', {exact:true}).waitFor();
+      assert.equal(await page.locator('#panes > .pane-split[data-axis="row"]').count(), 1);
+      assert.equal(await status.locator('.agent-status-view').getByText(/pi-project/).count(), 1);
+      assert.equal(await status.locator('.terminal-with-padding').isVisible(), false);
+      assert.equal(await page.locator('#panes .terminal-panel').count(), 2);
+
+      await dragToWorkspace(await icon.boundingBox(), await status.boundingBox());
+      assert((await main.boundingBox()).x > (await status.boundingBox()).x);
+      await page.keyboard.type('-after-dock');
+      assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')), 'fixture-input-after-dock');
+
+      if (browserName === 'chromium') {
+        const cdp = await page.context().newCDPSession(page);
+        const omnius = await list.getByRole('button', {name:/Omnius in .*omnius-project, open agent/}).boundingBox();
+        const destination = await main.boundingBox();
+        const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
+        await touch('touchStart', [{x:omnius.x + omnius.width / 2, y:omnius.y + omnius.height / 2}]);
+        await touch('touchMove', [{x:destination.x + destination.width / 2, y:destination.y + destination.height * .1}]);
+        await page.locator('.dock-target[data-highlight="true"]').waitFor();
+        await touch('touchEnd', []);
+        await page.locator('#terminal-3 .agent-status-view').getByText(/omnius-project/).waitFor();
+      }
+
       await page.evaluate(() => window.agentFixture.terminal.close());
       await list.waitFor({state:'hidden'});
+      await status.getByRole('status').getByText('Host disconnected', {exact:true}).waitFor();
     } else {
       await list.waitFor({state:'hidden'});
       assert.deepEqual(await page.evaluate(() => window.agentFixture.requests), []);
