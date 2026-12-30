@@ -71,7 +71,7 @@ export function decodeAgentInventory(data, requestId) {
       matches(agentId, session.id) && known(session.runtimeId) &&
       session.status === 'live' && session.confidence === 'unverified' &&
       validPath(session.cwd) && validPath(session.worktree) &&
-      (session.terminalSource === undefined || session.terminalSource === 'screen') &&
+      (session.terminalSource === undefined || ['screen', 'gnome-x11'].includes(session.terminalSource)) &&
       (session.qtty === undefined || matches(qttySession, session.qtty)) &&
       (session.tmux === undefined || (record(session.tmux, ['serverRef', 'paneId', 'sessionId']) &&
         matches(agentId, session.tmux.serverRef) && matches(/^%[0-9]{1,16}$/, session.tmux.paneId) &&
@@ -109,10 +109,10 @@ function fetchAgentResponse(TerminalSocket, resume, carrier, signal, requestFiel
   });
 }
 
-export function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false, capture = false) {
-  return fetchAgentResponse(TerminalSocket, resume, carrier, signal,
-    capture ? {method:'agent.capture.inventory'} : workspace ? {method:'agent.workspace.inventory'} : {},
-    decodeAgentInventory);
+export function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false, capture = false, gnome = false) {
+  const method = gnome ? 'agent.capture.inventory.v2' : capture ? 'agent.capture.inventory'
+    : workspace ? 'agent.workspace.inventory' : 'agent.inventory.get';
+  return fetchAgentResponse(TerminalSocket, resume, carrier, signal, {method}, decodeAgentInventory);
 }
 
 export function fetchAgentOptions(TerminalSocket, resume, carrier, signal, runtimeId) {
