@@ -123,10 +123,16 @@ try {
       assert(requests.length > 0 && requests.every(request => request.method === 'agent.inventory.get'));
       assert(requests.every(request => request.session === 'a'.repeat(32) && request.resume === 'A'.repeat(43)));
       await codexRow.press('Enter');
+      const main = page.locator('#terminal-1');
+      const mode = main.getByRole('button', {name:'Agent chat view'});
+      const composer = main.locator('.agent-compose-box');
+      const prompt = main.getByLabel('Agent message');
+      await composer.waitFor();
+      assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+      await mode.click();
       await page.keyboard.type('fixture-input');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')), 'fixture-input');
 
-      const main = page.locator('#terminal-1');
       const source = await icon.boundingBox();
       const bounds = await main.boundingBox();
       const dragToWorkspace = async (box, target) => {
@@ -152,9 +158,13 @@ try {
       assert.equal(await page.locator('#panes .terminal-panel').count(), 2);
 
       await dragToWorkspace(await icon.boundingBox(), await status.boundingBox());
+      await composer.waitFor();
+      await mode.click();
       assert((await main.boundingBox()).x > (await status.boundingBox()).x);
       await page.keyboard.type('-after-dock');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')), 'fixture-input-after-dock');
+      await codexRow.press('Enter');
+      await composer.waitFor();
 
       if (browserName === 'chromium') {
         const cdp = await page.context().newCDPSession(page);
@@ -162,7 +172,7 @@ try {
         const destination = await main.boundingBox();
         const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
         await touch('touchStart', [{x:omnius.x + omnius.width / 2, y:omnius.y + omnius.height / 2}]);
-        await touch('touchMove', [{x:destination.x + destination.width / 2, y:destination.y + destination.height * .1}]);
+        await touch('touchMove', [{x:destination.x + destination.width * .7, y:destination.y + destination.height * .1}]);
         await page.locator('.dock-target[data-highlight="true"]').waitFor();
         await touch('touchEnd', []);
         await page.locator('#terminal-3 .agent-status-view').getByText(/omnius-project/).waitFor();
@@ -176,10 +186,7 @@ try {
         await page.locator('#terminal-1[data-desktop]').waitFor({state:'detached'});
       }
 
-      await main.getByRole('button', {name:'Agent chat view'}).click();
-      const prompt = main.getByLabel('Agent message');
       const send = main.getByRole('button', {name:'Send', exact:true});
-      const composer = main.locator('.agent-compose-box');
       await prompt.fill('first line\nsecond line');
       assert.equal(await composer.getAttribute('data-multiline'), 'true');
       await main.getByRole('button', {name:'Expand message box'}).click();
@@ -221,12 +228,46 @@ try {
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
         'fixture-input-after-dockqueued for the attached qtty\rvoice message\rReplying to: "fixture answer" follow-up\r');
 
-      await main.getByRole('button', {name:'Model', exact:true}).click();
-      await composer.waitFor({state:'hidden'});
-      assert((await page.evaluate(() => window.agentFixture.terminalKeys.join(''))).endsWith('follow-up\r/model'));
-      await main.getByRole('button', {name:'Agent chat view'}).click();
+      const agentOutput = output => page.evaluate(text => {
+        window.agentFixture.terminal.reply(new TextEncoder().encode(text).buffer);
+      }, output);
+      const sent = suffix => page.waitForFunction(value => window.agentFixture.terminalKeys.join('').endsWith(value), suffix);
+      const model = main.getByRole('button', {name:'Model', exact:true});
+      const dialog = main.getByRole('dialog', {name:'Model picker'});
+      await prompt.fill('Unsent browser draft');
+      await model.click();
+      await dialog.waitFor();
+      assert(await composer.isVisible());
+      await sent('follow-up\r/model');
+      await page.keyboard.press('Enter');
+      await sent('follow-up\r/model');
+      await agentOutput('\x1b[2J\x1b[H› /model');
+      await sent('follow-up\r/model\r');
+      await agentOutput('\x1b[2J\x1b[HSelect Model and Effort\r\n\r\n› 1. Installed model A (current)  Fast model\r\n  2. Installed model B\r\n  enter select · esc back');
+      await dialog.getByRole('button', {name:/Installed model A/}).waitFor();
+      assert.equal(await dialog.getByRole('button', {name:/Installed model A/}).getAttribute('aria-current'), 'true');
+      await dialog.getByRole('button', {name:/Installed model B/}).click();
+      await sent('/model\r\x1b[B');
+      await agentOutput('\x1b[2J\x1b[HSelect Model and Effort\r\n\r\n  1. Installed model A (current)\r\n› 2. Installed model B\r\n  enter select · esc back');
+      await dialog.getByRole('button', {name:/Installed model B/}).and(dialog.locator('[aria-current]')).waitFor();
+      await dialog.getByRole('button', {name:'Select', exact:true}).click();
+      await sent('/model\r\x1b[B\r');
+      await agentOutput('\x1b[2J\x1b[HSelect Reasoning Level for Installed model B\r\n\r\n› 1. Low\r\n  2. High\r\n  enter default · s session · esc back');
+      await dialog.getByRole('heading', {name:/Select Reasoning Level/}).waitFor();
+      await dialog.getByRole('button', {name:'Apply to this session'}).click();
+      await sent('/model\r\x1b[B\rs');
+      await agentOutput('\x1b[2J\x1b[H› Ask Codex to do anything\x1b[1;3H');
+      await dialog.waitFor({state:'hidden'});
+      assert.equal(await prompt.inputValue(), 'Unsent browser draft');
+      assert(await prompt.evaluate(input => document.activeElement === input));
+      assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+      assert.equal(await main.locator('.agent-chat-log').getByText(/Installed model [AB]/).count(), 0);
+
       await prompt.fill('Draft preserved after disconnect');
+      await model.click();
+      await dialog.waitFor();
       await page.evaluate(() => window.agentFixture.terminal.reply(new TextEncoder().encode('\x1b]5379;qtty;\x07').buffer));
+      await dialog.waitFor({state:'hidden'});
       await main.getByText('The attached agent terminal is unavailable.').waitFor();
       assert(await prompt.isDisabled());
       assert(await send.isDisabled());

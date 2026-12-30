@@ -82,7 +82,8 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
   suggestions.hidden = true;
   send.type = 'submit';
   modelButton.hidden = !model;
-  modelButton.title = 'Open the live agent’s model command';
+  modelButton.title = 'Choose the live agent’s model';
+  if (model) modelButton.setAttribute('aria-haspopup', 'dialog');
   mic.hidden = voice.hidden = !Recognition;
   mic.setAttribute('aria-pressed', 'false');
   voice.setAttribute('aria-pressed', 'false');
@@ -338,7 +339,10 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
   modelButton.addEventListener('click', () => model?.(), {signal});
   mic.addEventListener('click', () => listen(false), {signal});
   voice.addEventListener('click', () => listen(true), {signal});
-  const observer = new ResizeObserver(resize);
+  let layoutFrame;
+  const observer = new ResizeObserver(() => {
+    if (!layoutFrame) layoutFrame = requestAnimationFrame(() => { layoutFrame = null; resize(); });
+  });
   observer.observe(form);
 
   controls();
@@ -362,6 +366,235 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
     },
     replyTo(message) { reply = message; showDetails(); prompt.focus(); },
     hide() { setMenu(false); dismissed = true; endVoice(); },
-    dispose() { endVoice(); events.abort(); observer.disconnect(); }
+    dispose() { endVoice(); events.abort(); observer.disconnect(); cancelAnimationFrame(layoutFrame); }
+  };
+}
+
+const modelHeading = /^(?:Select (?:a |the )?model(?: and (?:effort|reasoning))?|(?:Choose|Change) (?:a |the )?model|Select (?:a |the )?(?:reasoning|effort)(?: level)?(?: for .+)?|More reasoning(?: for .+)?)\s*[:…]?$/i;
+const modelOption = /^\s*([›❯>])?\s*\d+[.)]\s+(.+)$/;
+const effortArrows = /←\s*\/\s*→/;
+
+export function agentModelScreen(buffer, rows) {
+  const lines = [];
+  let command = false;
+  let draft = false;
+  for (let index = buffer.baseY; index < buffer.baseY + rows; index++) {
+    const line = buffer.getLine(index);
+    if (!line) continue;
+    const text = line.translateToString(!buffer.getLine(index + 1)?.isWrapped)
+      .replace(/^\s*[│┃║] ?|\s*[│┃║]\s*$/g, '');
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+    if (index === buffer.baseY + buffer.cursorY) {
+      command = /^\s*[›❯>]\s*\/model\s*$/.test(text);
+      const prefix = /^\s*[›❯>][ \u00a0]/.exec(text);
+      draft = !command && Boolean(prefix && buffer.cursorX > prefix[0].length);
+    }
+  }
+  let start = -1;
+  let heading;
+  for (let index = 0; index < lines.length; index++) {
+    const text = lines[index].trim();
+    if (modelHeading.test(text)) {
+      start = index;
+      heading = text;
+    } else if (/^(?:Select|Choose|Change)\b/i.test(text)) {
+      const wrapped = text + ' ' + (lines[index + 1]?.trim() || '');
+      if (modelHeading.test(wrapped)) {
+        start = ++index;
+        heading = wrapped;
+      }
+    }
+  }
+  if (start < 0 || lines.slice(start + 1).some(line => /^\s*[›❯>]\s+(?!\d+[.)]\s)/.test(line))) return {command, draft};
+  const options = [];
+  const details = [];
+  let canChoose = false;
+  let sessionOnly = false;
+  let effort = '';
+  for (let index = start + 1; index < lines.length; index++) {
+    const line = lines[index];
+    const text = line.trim();
+    if (!text || /^[─━═╭╮╯╰┌┐└┘]+$/.test(text)) continue;
+    const option = modelOption.exec(line);
+    const footer = text + ' ' + (lines[index + 1]?.trim() || '');
+    if (option) {
+      options.push({selected:Boolean(option[1]), text:option[2].trim().replace(/\s{2,}/g, ' · ')});
+    } else if (/\beffort\b/i.test(text) && effortArrows.test(footer)) {
+      effort = footer.split(effortArrows)[0].replace(/^[^\p{L}]+/u, '').trimEnd();
+      if (!effortArrows.test(text)) index++;
+    } else if (/\b(?:enter|return)\s+(?:to )?(?:select|save|default|confirm)\b.*\b(?:esc|escape)\b/i.test(footer)) {
+      canChoose = true;
+      sessionOnly = /(?:^|[·•,]\s*)s\s+(?:to use this |for (?:this |the )?)?session\b/i.test(footer);
+      break;
+    } else if (options.length && /^\s{4,}\S/.test(line)) {
+      options.at(-1).text += ' ' + text;
+    } else details.push(text);
+  }
+  return {command, draft, menu:options.length && (canChoose || options.some(option => option.selected))
+    ? {heading, options, details, sessionOnly, effort} : null};
+}
+
+export function createAgentModelPicker({screen, writable, input, cursorMode, onClose}) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'agent-model-picker';
+  dialog.setAttribute('aria-label', 'Model picker');
+  const heading = document.createElement('h2');
+  heading.tabIndex = -1;
+  const body = document.createElement('div');
+  body.className = 'agent-model-body';
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  const options = document.createElement('ul');
+  const controls = document.createElement('div');
+  controls.className = 'agent-model-controls';
+  body.append(status, options);
+  dialog.append(heading, body, controls);
+  let timer;
+  let attempts;
+  let started;
+  let submitted;
+  let cancelPending;
+  let menu;
+  let lastMenuAt;
+  let signature;
+  let waitingFor;
+
+  const finish = () => {
+    clearTimeout(timer);
+    if (!dialog.open) return;
+    dialog.close();
+    onClose();
+  };
+  const key = (value, moves = 1) => {
+    if (!dialog.open || !writable() || !menu || performance.now() < waitingFor) return;
+    const arrow = {up:'A', down:'B', right:'C', left:'D'}[value];
+    const sequence = arrow ? (cursorMode() ? '\x1bO' : '\x1b[') + arrow : value;
+    if (!arrow) waitingFor = performance.now() + 700;
+    input(sequence.repeat(moves));
+  };
+  const button = (label, activate) => {
+    const element = document.createElement('button');
+    element.className = 'agent-compose-button';
+    element.type = 'button';
+    element.textContent = label;
+    element.addEventListener('click', activate);
+    controls.append(element);
+    return element;
+  };
+  const previous = button('Previous option', () => key('up'));
+  const next = button('Next option', () => key('down'));
+  const lessEffort = button('Lower effort', () => key('left'));
+  const moreEffort = button('Higher effort', () => key('right'));
+  const select = button('Select', () => key('\r'));
+  const only = button('Apply to this session', () => key('s'));
+  const cancel = button('Cancel', () => {
+    if (menu) key('\x1b');
+    else if (attempts && !cancelPending) {
+      cancelPending = true;
+      status.textContent = 'Closing the agent’s model menu…';
+    } else if (!cancelPending) {
+      if (writable() && screen().command) input('\x15');
+      finish();
+    }
+  });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); cancel.click(); });
+  dialog.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const navigation = {ArrowUp:'up', ArrowDown:'down', ...(menu?.effort ? {ArrowLeft:'left', ArrowRight:'right'} : {})}[event.key];
+    if (navigation || event.key === 's' && menu?.sessionOnly) {
+      event.preventDefault();
+      key(navigation || 's');
+    } else if (event.key === 'Enter' && event.target === heading) {
+      event.preventDefault();
+      key('\r');
+    }
+  });
+
+  function update() {
+    clearTimeout(timer);
+    if (!dialog.open) return;
+    if (!writable()) return finish();
+    if (started === null) return;
+    const current = screen();
+    const now = performance.now();
+    if (current.menu) {
+      menu = current.menu;
+      lastMenuAt = now;
+      const updated = JSON.stringify(menu);
+      if (updated !== signature) {
+        signature = updated;
+        waitingFor = null;
+        heading.textContent = menu.heading;
+        status.textContent = [...menu.details, menu.effort].filter(Boolean).join(' ');
+        const selected = menu.options.findIndex(option => option.selected);
+        if (options.contains(document.activeElement)) heading.focus({preventScroll:true});
+        options.replaceChildren(...menu.options.map((option, index) => {
+          const item = document.createElement('li');
+          const choice = document.createElement('button');
+          choice.type = 'button';
+          choice.textContent = option.text;
+          choice.disabled = selected < 0;
+          if (option.selected) choice.setAttribute('aria-current', 'true');
+          choice.addEventListener('click', () => {
+            if (index === selected) key('\r');
+            else key(index < selected ? 'up' : 'down', Math.abs(index - selected));
+          });
+          item.append(choice);
+          return item;
+        }));
+        options.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+        previous.hidden = next.hidden = select.hidden = false;
+        only.hidden = !menu.sessionOnly;
+        lessEffort.hidden = moreEffort.hidden = !menu.effort;
+        if (cancelPending) key('\x1b');
+      }
+      return;
+    }
+    if (menu) {
+      if (now - lastMenuAt >= 200) return finish();
+      waitingFor = now + 200;
+      timer = setTimeout(update, 200);
+      return;
+    }
+    if (now - started >= 5000) {
+      if (cancelPending) return finish();
+      status.textContent = 'The agent did not open its model menu. Check that the agent is at an empty prompt.';
+      attempts = 0;
+      return;
+    }
+    // Codex may use the first Enter to complete the slash command. Submit only
+    // while the live prompt shows exactly /model, including after completion.
+    if (current.command && !cancelPending && attempts < 2 && now - submitted >= 400) {
+      attempts++;
+      submitted = now;
+      input('\r');
+    }
+    timer = setTimeout(update, 160);
+  }
+
+  return {
+    dialog, update, close:finish,
+    open() {
+      if (dialog.open || !writable()) return;
+      menu = signature = waitingFor = null;
+      cancelPending = false;
+      attempts = submitted = 0;
+      started = performance.now();
+      previous.hidden = next.hidden = select.hidden = only.hidden = lessEffort.hidden = moreEffort.hidden = true;
+      heading.textContent = 'Model';
+      status.textContent = 'Waiting for the live agent’s model menu…';
+      options.replaceChildren();
+      dialog.showModal();
+      heading.focus({preventScroll:true});
+      const current = screen();
+      if (current.draft) {
+        started = null;
+        status.textContent = 'The agent already has text in its terminal input. Clear it there before choosing a model.';
+        return;
+      }
+      if (!current.command && !current.menu) input('/model');
+      update();
+    }
   };
 }
