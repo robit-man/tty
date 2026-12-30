@@ -36,8 +36,8 @@ export function agentInventoryRequest(resume, requestId) {
   return {type:'agent-control', v:1, requestId, session:resume.id, resume:resume.secret, method:'agent.inventory.get'};
 }
 
-export function decodeAgentInventory(data, requestId) {
-  if (typeof data !== 'string' || data.length > maxReplyBytes || encoder.encode(data).length > maxReplyBytes) return null;
+function decodeAgentResponse(data, requestId, limit) {
+  if (typeof data !== 'string' || data.length > limit || encoder.encode(data).length > limit) return null;
   let reply;
   try { reply = JSON.parse(data); } catch (_) { return null; }
   const fields = ['type', 'v', 'requestId', 'ok'];
@@ -50,6 +50,12 @@ export function decodeAgentInventory(data, requestId) {
     return {error:reply.error.code};
   }
   if (reply.ok !== true || !record(reply, [...fields, 'result'])) return null;
+  return {result:reply.result};
+}
+
+export function decodeAgentInventory(data, requestId) {
+  const reply = decodeAgentResponse(data, requestId, maxReplyBytes);
+  if (!reply || reply.error) return reply;
   const inventory = reply.result;
   if (!record(inventory, ['runtimes', 'sessions', 'partial', 'observedAt']) ||
       !Number.isSafeInteger(inventory.observedAt) || inventory.observedAt < 1 || typeof inventory.partial !== 'boolean' ||
@@ -73,12 +79,12 @@ export function decodeAgentInventory(data, requestId) {
   return {inventory};
 }
 
-export function fetchAgentInventory(TerminalSocket, resume, carrier, signal) {
+function fetchAgentResponse(TerminalSocket, resume, carrier, signal, requestFields, decode) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
       byte.toString(16).padStart(2, '0')).join('');
-    const request = agentInventoryRequest(resume, requestId);
+    const request = {...agentInventoryRequest(resume, requestId), ...requestFields};
     const socket = new TerminalSocket(resume.host, resume.key, false, carrier, true);
     const abort = () => finish(signal.reason);
     const timer = setTimeout(() => finish(new Error('Inventory request timed out.')), 22000);
@@ -94,9 +100,88 @@ export function fetchAgentInventory(TerminalSocket, resume, carrier, signal) {
     socket.onopen = () => socket.send(JSON.stringify(request));
     socket.onclose = () => finish(new Error('Inventory connection closed.'));
     socket.onmessage = ({data}) => {
-      const reply = decodeAgentInventory(data, requestId);
+      const reply = decode(data, requestId);
       if (!reply) finish(new Error('Invalid agent inventory response.'));
       else finish(null, reply);
     };
   });
+}
+
+export function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false) {
+  return fetchAgentResponse(TerminalSocket, resume, carrier, signal,
+    workspace ? {method:'agent.workspace.inventory'} : {}, decodeAgentInventory);
+}
+
+export function fetchAgentOptions(TerminalSocket, resume, carrier, signal, runtimeId) {
+  return fetchAgentResponse(TerminalSocket, resume, carrier, signal, {method:'agent.launch.options', runtimeId},
+    (data, id) => {
+      const reply = decodeAgentResponse(data, id, 65536);
+      if (!reply || reply.error) return reply;
+      if (!record(reply.result, ['help']) || typeof reply.result.help !== 'string') return null;
+      return {help:reply.result.help.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')};
+    });
+}
+
+export function agentHelpOptions(help) {
+  const options = new Map();
+  let current;
+  for (const line of help.split('\n')) {
+    const indent = line.length - line.trimStart().length;
+    const [usage, description = ''] = line.trim().split(/(?: {2,}|\t+)/, 2);
+    const aliases = usage.split(/(?:,\s*|\s+\|\s+)(?=--?[\w?])/)
+      .map(part => part.match(/^(--[A-Za-z0-9][\w-]*|-[A-Za-z0-9?]+)(?=[ =\[<]|$)(.*)$/))
+      .filter(Boolean);
+    if (aliases.length === 0) {
+      if (usage && current && indent > current.indent) current.description += ' ' + line.trim();
+      else if (usage) current = null;
+      continue;
+    }
+    const [, name, suffix] = aliases.findLast(match => match[1].startsWith('--')) || aliases.at(-1);
+    if (options.has(name)) {
+      current = null;
+      continue;
+    }
+    current = {name, usage, description, value:suffix.trim(), indent};
+    options.set(name, current);
+  }
+  return [...options.values()].map(({indent, ...option}) => ({
+    ...option, repeatable:/\brepeatable\b|multiple times|can be repeated/i.test(option.description)
+  }));
+}
+
+export function agentTerminalMessages(buffer, runtimeId) {
+  const messages = [];
+  const lines = [];
+  const end = buffer.length;
+  for (let index = Math.max(0, end - 500); index < end; index++) {
+    const line = buffer.getLine(index);
+    if (!line) continue;
+    const text = line.translateToString(!buffer.getLine(index + 1)?.isWrapped);
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  for (const original of lines) {
+    if (/^\s*[─━═┌┐└┘╭╮╰╯╔╗╚╝┏┓┗┛]{3,}\s*$/.test(original)) continue;
+    const line = original.replace(/^\s*[│┃║] ?|\s*[│┃║]\s*$/g, '');
+    const role = line.match(/^\s*(User|You|Assistant|Agent|Tool):\s*(.*)$/i);
+    const userPrompt = runtimeId === 'claude-code' || runtimeId === 'codex' ? line.match(/^\s*[❯›]\s+(.*)$/) : null;
+    const assistant = runtimeId === 'codex' ? line.match(/^\s*•\s+(.*)$/)
+      : runtimeId === 'claude-code' ? line.match(/^\s*⏺\s+(.*)$/) : null;
+    if (role) {
+      const kind = role[1].toLowerCase();
+      messages.push({role:kind === 'you' ? 'user' : kind === 'agent' ? 'assistant' : kind, text:role[2]});
+    } else if (userPrompt) {
+      if (userPrompt[1].trim()) messages.push({role:'user', text:userPrompt[1]});
+    } else if (assistant) {
+      const action = /^(?:(?:Ran|Running|Explored|Called|Edited)\b|\w+\()/.test(assistant[1]);
+      messages.push({role:action ? 'tool' : 'assistant', text:assistant[1]});
+    } else if (!line.trim() && !messages.length) {
+      continue;
+    } else if (messages.length) {
+      messages.at(-1).text += '\n' + line;
+    } else {
+      messages.push({role:'output', text:line});
+    }
+  }
+  return messages.map(message => ({...message, text:message.text.trimEnd()})).filter(message => message.text);
 }

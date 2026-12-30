@@ -1,6 +1,10 @@
 # Agent inventory
 
-Sign in to a Linux Quick Tunnel host with agent inventory support and open the session sidebar. Running candidates appear below the terminal panes, separated by a divider. Each row shows the reported project or working folder, a shortened parent path, and the framework mark. Select a row tied to an open QTTY pane to focus that terminal.
+Sign in to a Linux Quick Tunnel host with agent inventory support and open the session sidebar. Running candidates appear below the terminal panes, separated by a divider. Each row shows the reported project or working folder, a shortened parent path, and the framework mark. Click an attachable row to open its terminal. Drag the row onto the workspace to choose its docking position. A host with agent workspace support can open an exact detached QTTY session.
+
+The bottom plus button opens the launcher. Choose a signed-in machine and an installed framework. TTY reads the framework's current CLI help on that machine and renders its advertised options. The Files browser chooses the remote folder, and **Launch here** opens the new agent in a QTTY terminal.
+
+The pane's chat button groups visible terminal output into conversation rows. A newly launched pane can send messages to the same terminal. For an already running session, switch back to the terminal to type. Frameworks that present a screen instead of a transcript show the current rendered output.
 
 TTY reads inventory for connected accounts over the existing encrypted routes after negotiating `agent_control_v1`. The browser keeps results in memory and clears disconnected hosts from the running list. The host reports observed process candidates.
 

@@ -214,7 +214,7 @@ button:not(:disabled):active { transform: scale(.96); }
 }
 #app[data-sidebar-open="true"] #session-sidebar { inline-size: var(--rail-width); }
 #app[data-sidebar-open="true"] .sidebar-content { transform: translateX(0); }
-.sidebar-sessions, #sidebar-agents { padding-inline: var(--rail-inset); }
+.sidebar-sessions, #sidebar-agents, .sidebar-agent-actions { padding-inline: var(--rail-inset); }
 .sidebar-sessions { padding-block-start: 3px; }
 .tab-row {
   display: flex;
@@ -251,7 +251,10 @@ button:not(:disabled):active { transform: scale(.96); }
   font: inherit;
   font-size: .75rem;
   text-align: start;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
+button.agent-row { touch-action: none; }
 button.agent-row:hover { background: var(--hover); }
 button.agent-row:focus-visible { outline-offset: -2px; }
 .agent-path {
@@ -269,6 +272,20 @@ button.agent-row:focus-visible { outline-offset: -2px; }
 .agent-prefix { flex-shrink: 5; color: var(--muted); }
 .agent-folder { font-weight: 550; }
 .agent-mark { flex: none; inline-size: 16px; block-size: 16px; fill: currentColor; }
+#agent-launch-form { max-inline-size: min(92vw, 32rem); }
+#agent-launch-form label { display: grid; gap: 4px; }
+#agent-launch-options { max-block-size: 40vh; overflow: auto; display: grid; gap: 5px; }
+#agent-launch-options .agent-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 7px;
+  align-items: start;
+  padding: 4px 0;
+}
+.agent-option .field { grid-column: 2; }
+.agent-option button[aria-pressed="true"] { background: var(--selected); border-color: var(--edge-strong); }
+.agent-option small { display: block; color: var(--muted); }
+#agent-launch-help { white-space: pre-wrap; overflow-wrap: anywhere; }
 #sidebar-trash {
   display: grid;
   place-items: center;
@@ -411,6 +428,44 @@ button.agent-row:focus-visible { outline-offset: -2px; }
   padding: 3px 6px 4px 8px;
 }
 .terminal-content, .terminal-content > .xterm { inline-size: 100%; block-size: 100%; }
+.terminal-panel[data-agent-chat] .terminal-with-padding { visibility: hidden; }
+.terminal-panel[data-desktop] .pane-agent-mode { display: none; }
+.agent-chat-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  background: var(--panel);
+}
+.agent-chat-view[hidden] { display: none; }
+.agent-chat-log {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+}
+.agent-chat-message {
+  max-inline-size: min(100%, 72ch);
+  margin: 0 0 8px;
+  padding: 7px 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  border-radius: 8px;
+}
+.agent-chat-message[data-role="user"] { margin-inline-start: auto; background: var(--selected); }
+.agent-chat-message[data-role="tool"] { color: var(--muted); background: var(--raised); }
+.agent-chat-compose {
+  display: flex;
+  align-items: end;
+  gap: 6px;
+  padding: 7px;
+  border-block-start: 1px solid var(--edge);
+}
+.agent-chat-compose[hidden] { display: none; }
+.agent-chat-compose textarea { flex: 1; min-inline-size: 0; resize: vertical; }
 .xterm .xterm-viewport { overflow-y: auto; }
 .pane-bar {
   justify-content: space-between;
@@ -1655,6 +1710,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   <symbol id="icon-folder" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2 4h4l1.5 2H14v6.5H2z" /></symbol>
   <symbol id="icon-monitor" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M1.5 2.5h13v9h-13zM8 11.5V14m-3 0h6" /></symbol>
   <symbol id="icon-terminal" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path stroke-linejoin="round" d="m4 5.5 3 2.5-3 2.5m5 0h3"/></symbol>
+  <symbol id="icon-agent-chat" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2 2.5h12v8H7l-3.5 3v-3H2zM5 6h6m-6 2h4"/></symbol>
   <symbol id="icon-file" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M4 2.5h5L12 6v7.5H4zM9 2.5V6h3" /></symbol>
   <symbol id="icon-serial" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M8 12V2m-2 2 2-2 2 2M8 10H5L3 8V6m5 2h3l2-2V5M12 3h2v2h-2z" /><circle cx="3" cy="5" r="1" /><circle cx="8" cy="13.5" r="1.5" /></symbol>
   <symbol id="icon-flash" viewBox="0 0 16 16"><path stroke-linejoin="round" d="m9 1-6 8h4l-1 6 7-9H9l1-5z" /></symbol>
@@ -1763,6 +1819,12 @@ SOFTWARE.
           </button>
         </div>
         <ul id="sidebar-agents" aria-label="Running agent sessions" hidden></ul>
+        <div class="sidebar-agent-actions" hidden>
+          <button id="add-sidebar-agent" class="tab-row sidebar-add" type="button" aria-label="Launch agent"
+              aria-haspopup="dialog" aria-controls="agent-launch-dialog" title="Launch agent">
+            <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
+          </button>
+        </div>
         <div id="sidebar-trash" aria-hidden="true" title="Drop here to close the session" hidden>
           <svg class="control-icon" viewBox="0 0 16 16"><use href="#icon-trash" /></svg>
         </div>
@@ -1953,6 +2015,26 @@ SOFTWARE.
     </div>
   </div>
 </template>
+<dialog id="agent-launch-dialog" aria-labelledby="agent-launch-title">
+  <form id="agent-launch-form" class="modal-panel">
+    <h2 id="agent-launch-title">Launch agent</h2>
+    <label>Machine <select id="agent-launch-machine" class="field" required></select></label>
+    <label>Framework <select id="agent-launch-runtime" class="field" required></select></label>
+    <details id="agent-launch-flags" hidden>
+      <summary>Flags</summary>
+      <div id="agent-launch-options"></div>
+      <label>Additional arguments, one per line
+        <textarea id="agent-launch-arguments" class="field" rows="2" spellcheck="false"></textarea>
+      </label>
+      <details><summary>Framework help</summary><pre id="agent-launch-help"></pre></details>
+    </details>
+    <p id="agent-launch-status" role="status" hidden></p>
+    <div class="confirm-actions">
+      <button id="agent-launch-cancel" class="modal-button" type="button">Cancel</button>
+      <button id="agent-launch-folder" class="modal-button primary" type="submit" disabled>Choose folder</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="serial-dialog" aria-labelledby="serial-title">
   <form id="serial-form" class="modal-panel">
     <h2 id="serial-title">Serial device</h2>
@@ -2033,6 +2115,7 @@ SOFTWARE.
           <button id="files-download" class="modal-button" type="button" title="Download this folder as ZIP" disabled>Download</button>
           <button id="files-new-folder" class="modal-button" type="button" disabled>New folder</button>
           <button id="files-refresh" class="modal-button" type="button" disabled>Refresh</button>
+          <button id="files-launch-here" class="modal-button primary" type="button" hidden disabled>Launch here</button>
           <input id="files-picker" type="file" multiple hidden>
         </div>
         <div id="files-drop-controls" class="files-controls" hidden>
@@ -22668,8 +22751,8 @@ function agentInventoryRequest(resume, requestId) {
   return {type:'agent-control', v:1, requestId, session:resume.id, resume:resume.secret, method:'agent.inventory.get'};
 }
 
-function decodeAgentInventory(data, requestId) {
-  if (typeof data !== 'string' || data.length > maxReplyBytes || encoder.encode(data).length > maxReplyBytes) return null;
+function decodeAgentResponse(data, requestId, limit) {
+  if (typeof data !== 'string' || data.length > limit || encoder.encode(data).length > limit) return null;
   let reply;
   try { reply = JSON.parse(data); } catch (_) { return null; }
   const fields = ['type', 'v', 'requestId', 'ok'];
@@ -22682,6 +22765,12 @@ function decodeAgentInventory(data, requestId) {
     return {error:reply.error.code};
   }
   if (reply.ok !== true || !record(reply, [...fields, 'result'])) return null;
+  return {result:reply.result};
+}
+
+function decodeAgentInventory(data, requestId) {
+  const reply = decodeAgentResponse(data, requestId, maxReplyBytes);
+  if (!reply || reply.error) return reply;
   const inventory = reply.result;
   if (!record(inventory, ['runtimes', 'sessions', 'partial', 'observedAt']) ||
       !Number.isSafeInteger(inventory.observedAt) || inventory.observedAt < 1 || typeof inventory.partial !== 'boolean' ||
@@ -22705,12 +22794,12 @@ function decodeAgentInventory(data, requestId) {
   return {inventory};
 }
 
-function fetchAgentInventory(TerminalSocket, resume, carrier, signal) {
+function fetchAgentResponse(TerminalSocket, resume, carrier, signal, requestFields, decode) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
       byte.toString(16).padStart(2, '0')).join('');
-    const request = agentInventoryRequest(resume, requestId);
+    const request = {...agentInventoryRequest(resume, requestId), ...requestFields};
     const socket = new TerminalSocket(resume.host, resume.key, false, carrier, true);
     const abort = () => finish(signal.reason);
     const timer = setTimeout(() => finish(new Error('Inventory request timed out.')), 22000);
@@ -22726,13 +22815,92 @@ function fetchAgentInventory(TerminalSocket, resume, carrier, signal) {
     socket.onopen = () => socket.send(JSON.stringify(request));
     socket.onclose = () => finish(new Error('Inventory connection closed.'));
     socket.onmessage = ({data}) => {
-      const reply = decodeAgentInventory(data, requestId);
+      const reply = decode(data, requestId);
       if (!reply) finish(new Error('Invalid agent inventory response.'));
       else finish(null, reply);
     };
   });
 }
-window.TTYAgentWire = {agentRuntimeNames, fetchAgentInventory};
+
+function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false) {
+  return fetchAgentResponse(TerminalSocket, resume, carrier, signal,
+    workspace ? {method:'agent.workspace.inventory'} : {}, decodeAgentInventory);
+}
+
+function fetchAgentOptions(TerminalSocket, resume, carrier, signal, runtimeId) {
+  return fetchAgentResponse(TerminalSocket, resume, carrier, signal, {method:'agent.launch.options', runtimeId},
+    (data, id) => {
+      const reply = decodeAgentResponse(data, id, 65536);
+      if (!reply || reply.error) return reply;
+      if (!record(reply.result, ['help']) || typeof reply.result.help !== 'string') return null;
+      return {help:reply.result.help.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')};
+    });
+}
+
+function agentHelpOptions(help) {
+  const options = new Map();
+  let current;
+  for (const line of help.split('\n')) {
+    const indent = line.length - line.trimStart().length;
+    const [usage, description = ''] = line.trim().split(/(?: {2,}|\t+)/, 2);
+    const aliases = usage.split(/(?:,\s*|\s+\|\s+)(?=--?[\w?])/)
+      .map(part => part.match(/^(--[A-Za-z0-9][\w-]*|-[A-Za-z0-9?]+)(?=[ =\[<]|$)(.*)$/))
+      .filter(Boolean);
+    if (aliases.length === 0) {
+      if (usage && current && indent > current.indent) current.description += ' ' + line.trim();
+      else if (usage) current = null;
+      continue;
+    }
+    const [, name, suffix] = aliases.findLast(match => match[1].startsWith('--')) || aliases.at(-1);
+    if (options.has(name)) {
+      current = null;
+      continue;
+    }
+    current = {name, usage, description, value:suffix.trim(), indent};
+    options.set(name, current);
+  }
+  return [...options.values()].map(({indent, ...option}) => ({
+    ...option, repeatable:/\brepeatable\b|multiple times|can be repeated/i.test(option.description)
+  }));
+}
+
+function agentTerminalMessages(buffer, runtimeId) {
+  const messages = [];
+  const lines = [];
+  const end = buffer.length;
+  for (let index = Math.max(0, end - 500); index < end; index++) {
+    const line = buffer.getLine(index);
+    if (!line) continue;
+    const text = line.translateToString(!buffer.getLine(index + 1)?.isWrapped);
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  for (const original of lines) {
+    if (/^\s*[─━═┌┐└┘╭╮╰╯╔╗╚╝┏┓┗┛]{3,}\s*$/.test(original)) continue;
+    const line = original.replace(/^\s*[│┃║] ?|\s*[│┃║]\s*$/g, '');
+    const role = line.match(/^\s*(User|You|Assistant|Agent|Tool):\s*(.*)$/i);
+    const userPrompt = runtimeId === 'claude-code' || runtimeId === 'codex' ? line.match(/^\s*[❯›]\s+(.*)$/) : null;
+    const assistant = runtimeId === 'codex' ? line.match(/^\s*•\s+(.*)$/)
+      : runtimeId === 'claude-code' ? line.match(/^\s*⏺\s+(.*)$/) : null;
+    if (role) {
+      const kind = role[1].toLowerCase();
+      messages.push({role:kind === 'you' ? 'user' : kind === 'agent' ? 'assistant' : kind, text:role[2]});
+    } else if (userPrompt) {
+      if (userPrompt[1].trim()) messages.push({role:'user', text:userPrompt[1]});
+    } else if (assistant) {
+      const action = /^(?:(?:Ran|Running|Explored|Called|Edited)\b|\w+\()/.test(assistant[1]);
+      messages.push({role:action ? 'tool' : 'assistant', text:assistant[1]});
+    } else if (!line.trim() && !messages.length) {
+      continue;
+    } else if (messages.length) {
+      messages.at(-1).text += '\n' + line;
+    } else {
+      messages.push({role:'output', text:line});
+    }
+  }
+  return messages.map(message => ({...message, text:message.text.trimEnd()})).filter(message => message.text);
+}
+window.TTYAgentWire = {agentRuntimeNames, fetchAgentInventory, fetchAgentOptions, agentHelpOptions, agentTerminalMessages};
 })();
 </script>
 <script id="tty-file-browser-transport">
@@ -25328,6 +25496,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const app = $('app');
   const sidebar = $('session-sidebar');
   const sidebarAgents = $('sidebar-agents');
+  const sidebarAgentAdd = $('add-sidebar-agent');
   const agentWire = window.TTYAgentWire;
   let agentPoll;
   let renderedAgents = '';
@@ -27179,6 +27348,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       session.desktopButton.hidden = session.guest ||
         (!desktop.isOpen(session) && (session.state !== 'online' || !session.desktopAccess));
       session.shareButton.dataset.shared = String(Boolean(session.share || session.shares.size));
+      session.agentView?.refresh();
     }
     if (!connectionMenu.hidden) renderStats();
     if (serialPane) renderSerial(serialPane);
@@ -27475,7 +27645,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       item.close.tabIndex = selected ? 0 : -1;
       item.panel.dataset.active = String(selected);
     }
-    if (session && focus && !desktop.focus(session) && (!mobile.matches || keyboardOpen)) session.term.focus();
+    if (session && focus && !desktop.focus(session) && (!mobile.matches || keyboardOpen)) {
+      if (session.agentView && !session.agentView.view.hidden) session.agentView.focus();
+      else session.term.focus();
+    }
     updateStatus();
     updateViewport();
     scheduleFit();
@@ -27666,10 +27839,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       && event.clientY >= box.top - 8 && event.clientY <= box.bottom + 8;
   }
 
-  function beginDrag(event, session, fromSidebar = false, desktopDrop = null) {
+  function beginDrag(event, session, fromSidebar = false, desktopDrop = null, agentDrop = null) {
     if (drag || event.button !== 0 || !event.isPrimary) return;
     drag = {session, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      handle: session ? event.target : event.currentTarget, moved: false, position: null, fromSidebar, desktopDrop,
+      handle: session && !agentDrop ? event.target : event.currentTarget, moved: false, position: null,
+      fromSidebar, desktopDrop, agentDrop,
       lastY:event.clientY};
     if (desktopDrop) event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -27724,7 +27898,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function finishDrag(event) {
     if (!drag || drag.pointer !== event.pointerId) return;
-    const {session, moved, handle, fromSidebar, desktopDrop} = drag;
+    const {session, moved, handle, fromSidebar, desktopDrop, agentDrop} = drag;
     const trash = fromSidebar && moved && event.type === 'pointerup' && overTrash(event);
     drag = null;
     delete app.dataset.dragging;
@@ -27746,7 +27920,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (desktopDrop) {
       desktopDrop.dismiss();
       forkTerminal(desktopDrop.parent, position, desktopDrop.source);
-    } else if (session) dockSession(session, position.target, position.axis, position.first);
+    } else if (agentDrop) agentDrop(position);
+    else if (session) dockSession(session, position.target, position.axis, position.first);
     else openConnect(null, true, position);
   }
 
@@ -28183,6 +28358,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     serialButton.addEventListener('click', () => openSerial(session));
     desktopButton.addEventListener('click', () => {
       setActive(session);
+      if (session.agentView && !session.agentView.view.hidden) session.agentView.switchView(false);
       const showingDesktop = desktop.open(session);
       session.desktopView = showingDesktop;
       rememberPanePreference(session, 'desktop', showingDesktop);
@@ -28731,8 +28907,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (visiblePanes.has(session)) session.fit.fit();
         const {cols, rows} = session.term;
         const request = savedResume
-          ? {type:'resume', v:1, session:savedResume.id, resume:savedResume.secret, offset:0, cols, rows, agent_control_v1:true}
-          : {type:'hello', v:1, user:profile.user, cols, rows, resume:true, agent_control_v1:true, auth:'password', hostKey:profile.hostKey,
+          ? {type:'resume', v:1, session:savedResume.id, resume:savedResume.secret, offset:0, cols, rows,
+              agent_control_v1:true, agent_workspace_v1:true}
+          : {type:'hello', v:1, user:profile.user, cols, rows, resume:true, agent_control_v1:true,
+              agent_workspace_v1:true, auth:'password', hostKey:profile.hostKey,
             ...(session.qtty ? {attach:session.qtty} : {})};
         socket.send(JSON.stringify(request));
       };
@@ -28895,7 +29073,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // Fork opens a new pane beside SESSION with a new qtty session in the same
   // directory. It borrows the parent's SSH login when the gateway still has
   // it; otherwise the new pane shows the usual password prompt.
-  function forkTerminal(parent, placement = {target:parent, axis:mobile.matches ? 'column' : 'row', first:false}, source = null) {
+  function forkTerminal(parent, placement = {target:parent, axis:mobile.matches ? 'column' : 'row', first:false},
+      source = null, agent = null, runtimeId = agent?.runtimeId) {
+    if (agent && (!canScanAgents(parent) || !parent.agentWorkspace)) {
+      live('The agent’s machine disconnected. Reconnect to open the agent.');
+      return;
+    }
     if (parent.guest || !parent.host) return;
     const target = visiblePanes.has(placement.target) ? placement : null;
     const from = parent.qtty || undefined;
@@ -28927,7 +29110,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       updateStatus();
     };
     try {
-      socket = new window.TTYTerminalSocket(host, key);
+      socket = agent ? new window.TTYTerminalSocket(host, key, false, parent.socket?.carrier, true)
+        : new window.TTYTerminalSocket(host, key);
     } catch (_) {
       session.socket = null;
       session.state = 'offline';
@@ -28943,7 +29127,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       fitTerminal(session);
       const {cols, rows} = session.term;
       socket.send(JSON.stringify({type: 'fork', v: 1, session: id, resume: secret, cols, rows, agent_control_v1:true,
-        ...(from ? {fork: from} : {})}));
+        agent_workspace_v1:true, ...(agent ? {agent} : from ? {fork:from} : {})}));
     };
     socket.onmessage = ({data}) => {
       if (session.socket !== socket) return;
@@ -28955,9 +29139,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       let message;
       try { message = JSON.parse(data); } catch (_) { return; }
       if (message?.type === 'ready' && session.state === 'connecting') {
+        if (agent && message.agent_workspace_v1 !== true) {
+          fail('This host does not support opening agent terminals.');
+          return;
+        }
         clearTimeout(session.timer);
         session.state = 'online';
         startResume(session, host, key, message);
+        if (agent) enableAgentChat(session, runtimeId, Boolean(agent.runtimeId));
         session.liveLogin = parent.liveLogin;
         session.restartProfile = parent.quickPane?.profile || parent.restartProfile;
         if (quickWorkspace?.data.profiles.some(profile => profile.id === session.restartProfile)) {
@@ -28972,7 +29161,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (source) rememberPanePreference(session, 'desktop', true);
         updateStatus();
         fitTerminal(session);
-        live('Session ' + session.id + ' forked from session ' + parent.id + '.');
+        live(agent ? 'Agent terminal opened.' : 'Session ' + session.id + ' forked from session ' + parent.id + '.');
       } else if (message?.type === 'error' && session.state === 'connecting') {
         fail(typeof message.message === 'string' ? message.message.slice(0, 200) : 'The gateway refused the fork.');
       } else {
@@ -29004,6 +29193,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.serialAccess = message.serial === true;
     session.serialRemoteAccess = message.serialRemote === true;
     session.agentAccess = message.agent_control_v1 === true;
+    session.agentWorkspace = message.agent_workspace_v1 === true;
     session.desktopAccess = message.desktop === true;
     session.cwd = null;
     session.sudoPromptOffset = session.dismissedSudoPrompt = null;
@@ -29343,10 +29533,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const {cols, rows} = session.term;
       session.lastSize = cols + 'x' + rows;
       socket.send(JSON.stringify(login
-        ? {type:'hello', v:1, user:login.user, cols, rows, resume:true, agent_control_v1:true, auth:'password', hostKey:login.hostKey,
+        ? {type:'hello', v:1, user:login.user, cols, rows, resume:true, agent_control_v1:true,
+          agent_workspace_v1:true, auth:'password', hostKey:login.hostKey,
           ...(session.qtty ? {attach:session.qtty} : {})}
         : {
-        type: 'resume', v: 1, session: resume.id, resume: resume.secret, offset: resume.offset, cols, rows, agent_control_v1:true
+        type: 'resume', v: 1, session: resume.id, resume: resume.secret, offset: resume.offset, cols, rows,
+        agent_control_v1:true, agent_workspace_v1:true
       }));
     };
     socket.onmessage = ({data}) => {
@@ -29384,6 +29576,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         session.serialAccess = message.serial === true;
         session.serialRemoteAccess = message.serialRemote === true;
         session.agentAccess = message.agent_control_v1 === true;
+        session.agentWorkspace = message.agent_workspace_v1 === true;
         if (Number.isSafeInteger(message.offset) && message.offset > resume.offset) {
           session.term.write('\r\n\x1b[2m[Some output was lost while offline]\x1b[0m\r\n');
           resume.offset = message.offset;
@@ -30553,6 +30746,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (!canScanAgents(pane)) pane.agentInventory?.pending?.abort();
     }
     const hosts = agentHosts();
+    sidebarAgentAdd.parentElement.hidden = !hosts.some(host => host.agentWorkspace && host.fileAccess);
     renderAgents(hosts);
     for (const pane of hosts) {
       if (pane.agentInventory?.resume !== pane.resume) void scanAgents(pane);
@@ -30564,16 +30758,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       ? host.agentInventory.inventory?.sessions || [] : []).map(item => {
       const pane = item.qtty && sessions.find(session => canScanAgents(session)
         && session.qtty === item.qtty && sameAgentAccount(host, session));
-      return {item, pane, id:host.id + ':' + item.id};
+      return {item, pane, host, id:host.id + ':' + item.id, canAttach:Boolean(item.qtty && host.agentWorkspace)};
     }));
-    const signature = JSON.stringify(rows.map(({item, pane, id}) => [id, item.runtimeId, item.worktree, item.cwd, pane?.id]));
+    const signature = JSON.stringify(rows.map(({item, pane, id, canAttach}) =>
+      [id, item.runtimeId, item.worktree, item.cwd, pane?.id, canAttach]));
     if (renderedAgents === signature) return;
     renderedAgents = signature;
     const focused = sidebarAgents.contains(document.activeElement) ? document.activeElement.dataset.agentRow : null;
     let restoreFocus;
-    sidebarAgents.replaceChildren(...rows.map(({item, pane, id}) => {
+    sidebarAgents.replaceChildren(...rows.map(({item, pane, host, id, canAttach}) => {
       const row = document.createElement('li');
-      const content = document.createElement(pane ? 'button' : 'span');
+      const content = document.createElement(pane || canAttach ? 'button' : 'span');
       content.className = 'agent-row';
       const directory = item.worktree || item.cwd || '';
       const segments = directory.split('/').filter(Boolean);
@@ -30584,11 +30779,28 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
       const runtime = agentWire.agentRuntimeNames[item.runtimeId];
       content.title = directory ? runtime + ' · ' + directory : runtime;
-      if (pane) {
+      if (pane || canAttach) {
         content.type = 'button';
         content.dataset.agentRow = id;
-        content.setAttribute('aria-label', runtime + ' in ' + (directory || folder) + ', show terminal');
-        content.addEventListener('click', () => setActive(pane, true));
+        content.setAttribute('aria-label', runtime + ' in ' + (directory || folder) + ', open terminal');
+        const place = position => {
+          if (pane) {
+            enableAgentChat(pane, item.runtimeId);
+            dockSession(pane, position.target, position.axis, position.first);
+          } else forkTerminal(host, position, null, {id:item.id}, item.runtimeId);
+        };
+        content.addEventListener('click', () => {
+          if (!pane || (!visiblePanes.has(pane) && active)) {
+            place({target:active || host, axis:mobile.matches ? 'column' : 'row', first:false});
+          } else {
+            enableAgentChat(pane, item.runtimeId);
+            setActive(pane, true);
+          }
+        });
+        content.addEventListener('pointerdown', event => beginDrag(event, pane, false, null, place));
+        content.addEventListener('contextmenu', event => {
+          if (event.pointerType === 'touch' || (!event.pointerType && mobile.matches)) event.preventDefault();
+        });
         if (focused === id) restoreFocus = content;
       } else {
         content.setAttribute('aria-label', runtime + ' in ' + (directory || folder));
@@ -30622,7 +30834,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const controller = state.pending = new AbortController();
     try {
       const result = await agentWire.fetchAgentInventory(window.TTYTerminalSocket, resume, session.socket?.carrier,
-        controller.signal);
+        controller.signal, session.agentWorkspace);
       if (controller.signal.aborted || session.resume !== resume) return;
       state.error = result.error;
       state.inventory = result.inventory;
@@ -30639,6 +30851,240 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       renderAgents();
     }
   }
+
+  function enableAgentChat(session, runtimeId, launched = false) {
+    if (!runtimeId || session.agentView) return;
+    const {panel, term} = session;
+    const toggle = document.createElement('button');
+    const view = document.createElement('section');
+    const log = document.createElement('div');
+    const form = document.createElement('form');
+    const prompt = document.createElement('textarea');
+    const send = document.createElement('button');
+    const status = document.createElement('small');
+    const resumeId = launched ? session.resume?.id : null;
+    let qttyName;
+    let timer;
+    let rendered;
+    toggle.type = 'button';
+    toggle.className = 'pane-share pane-agent-mode';
+    toggle.setAttribute('aria-label', 'Agent chat view');
+    toggle.setAttribute('aria-pressed', 'false');
+    toggle.title = 'Switch to chat';
+    toggle.append(controlIcon('agent-chat'));
+    panel.querySelector('.pane-actions').prepend(toggle);
+    view.className = 'agent-chat-view';
+    view.hidden = true;
+    log.className = 'agent-chat-log';
+    log.setAttribute('aria-label', 'Live agent conversation');
+    log.tabIndex = 0;
+    form.className = 'agent-chat-compose';
+    form.hidden = !launched;
+    prompt.className = 'field';
+    prompt.rows = 2;
+    prompt.maxLength = 12000;
+    prompt.placeholder = 'Send a message';
+    prompt.setAttribute('aria-label', 'Agent message');
+    send.className = 'modal-button primary';
+    send.textContent = 'Send';
+    send.type = 'submit';
+    status.setAttribute('role', 'status');
+    if (!launched) status.textContent = 'Switch to terminal to type into this session.';
+    form.append(prompt, send);
+    view.append(log, status, form);
+    panel.querySelector('.pane-body').append(view);
+
+    const writable = () => {
+      if (!qttyName && session.resume?.id === resumeId) qttyName = session.qtty;
+      return Boolean(resumeId && session.resume?.id === resumeId && qttyName && session.qtty === qttyName
+        && session.state === 'online' && session.socket?.readyState === WebSocket.OPEN);
+    };
+    const render = () => {
+      if (view.hidden || !panel.isConnected) return;
+      send.disabled = prompt.disabled = !writable();
+      const messages = agentWire.agentTerminalMessages(term.buffer.active, runtimeId);
+      const signature = JSON.stringify(messages);
+      if (signature === rendered) return;
+      rendered = signature;
+      const pinned = log.scrollHeight - log.clientHeight - log.scrollTop < 32;
+      log.replaceChildren(...messages.map(({role, text}) => {
+        const message = document.createElement('pre');
+        message.className = 'agent-chat-message';
+        message.dataset.role = role;
+        message.textContent = text;
+        return message;
+      }));
+      if (pinned) log.scrollTop = log.scrollHeight;
+    };
+    const refresh = () => {
+      if (timer || view.hidden) return;
+      timer = setTimeout(() => {
+        timer = null;
+        render();
+      }, 80);
+    };
+    const switchView = open => {
+      view.hidden = !open;
+      panel.toggleAttribute('data-agent-chat', open);
+      toggle.setAttribute('aria-pressed', String(open));
+      toggle.title = open ? 'Switch to terminal' : 'Switch to chat';
+      toggle.replaceChildren(controlIcon(open ? 'terminal' : 'agent-chat'));
+      render();
+      if (open) (writable() ? prompt : log).focus({preventScroll:true});
+      else term.focus();
+    };
+    session.agentView = {refresh, switchView, view, focus:() => (writable() ? prompt : log).focus({preventScroll:true})};
+    term.onWriteParsed(refresh);
+    toggle.addEventListener('click', () => switchView(view.hidden));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!writable()) return;
+      const message = prompt.value.replace(/\r\n?/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
+      if (!message.trim()) return;
+      if (message.includes('\n') && !term.modes.bracketedPasteMode) {
+        status.textContent = 'The remote terminal currently accepts one line at a time.';
+        return;
+      }
+      clearModifiers();
+      term.paste(message);
+      writeBytes(session, encoder.encode('\r'));
+      prompt.value = '';
+      status.textContent = '';
+    });
+  }
+
+  const agentLaunchDialog = $('agent-launch-dialog');
+  const agentMachine = $('agent-launch-machine');
+  const agentRuntime = $('agent-launch-runtime');
+  const agentLaunchOptions = $('agent-launch-options');
+  const agentLaunchFolder = $('agent-launch-folder');
+  const agentFlagPanel = $('agent-launch-flags');
+  let agentOptionsRequest;
+
+  function agentLaunchStatus(text) {
+    const status = $('agent-launch-status');
+    status.textContent = text;
+    status.hidden = !text;
+  }
+
+  function agentLaunchHost() {
+    return agentHosts().find(host => String(host.id) === agentMachine.value && host.agentWorkspace && host.fileAccess);
+  }
+
+  async function loadAgentOptions() {
+    agentOptionsRequest?.abort();
+    const host = agentLaunchHost();
+    const runtimeId = agentRuntime.value;
+    agentFlagPanel.hidden = agentLaunchFolder.disabled = true;
+    agentLaunchOptions.replaceChildren();
+    $('agent-launch-arguments').value = '';
+    if (!host || !runtimeId) {
+      agentLaunchStatus('Choose an installed framework.');
+      return;
+    }
+    agentLaunchStatus('Reading the installed framework’s help…');
+    const controller = agentOptionsRequest = new AbortController();
+    const {signal} = controller;
+    try {
+      const result = await agentWire.fetchAgentOptions(window.TTYTerminalSocket, host.resume, host.socket?.carrier,
+        signal, runtimeId);
+      if (signal.aborted) return;
+      if (result.error) throw new Error(result.error);
+      const values = agentWire.agentHelpOptions(result.help);
+      for (const {name, usage, description, value, repeatable} of values) {
+        const field = document.createElement('div');
+        field.className = 'agent-option';
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'modal-button';
+        toggle.dataset.flag = name;
+        toggle.textContent = name;
+        toggle.setAttribute('aria-pressed', 'false');
+        const title = document.createElement('span');
+        title.textContent = usage;
+        if (description) {
+          const detail = document.createElement('small');
+          detail.textContent = description;
+          title.append(detail);
+        }
+        field.append(toggle, title);
+        let input;
+        if (value) {
+          input = document.createElement(repeatable || value.includes('...') ? 'textarea' : 'input');
+          input.className = 'field';
+          input.placeholder = value;
+          input.disabled = true;
+          input.setAttribute('aria-label', name + ' value');
+          input.dataset.format = value;
+          if (repeatable) input.dataset.repeatable = '';
+          if (input.tagName === 'INPUT' && /(?:api-?key|token|password|secret)/i.test(name)) input.type = 'password';
+          field.append(input);
+        }
+        toggle.addEventListener('click', () => {
+          const enabled = toggle.getAttribute('aria-pressed') !== 'true';
+          toggle.setAttribute('aria-pressed', String(enabled));
+          if (input) {
+            input.disabled = !enabled;
+            input.required = enabled && !value.startsWith('[');
+          }
+        });
+        agentLaunchOptions.append(field);
+      }
+      $('agent-launch-help').textContent = result.help;
+      agentFlagPanel.hidden = false;
+      agentLaunchFolder.disabled = false;
+      agentLaunchStatus('');
+    } catch (_) {
+      if (!signal.aborted) agentLaunchStatus('Could not read this framework’s launch options on the selected machine.');
+    }
+  }
+
+  function refreshAgentFrameworks() {
+    const host = agentLaunchHost();
+    const observed = host?.agentInventory?.inventory;
+    const values = observed ? observed.runtimes.map(item => item.runtimeId)
+      : Object.keys(agentWire.agentRuntimeNames);
+    agentRuntime.replaceChildren(new Option('Select framework', ''), ...values.map(runtime =>
+      new Option(agentWire.agentRuntimeNames[runtime], runtime)));
+    void loadAgentOptions();
+  }
+
+  sidebarAgentAdd.addEventListener('click', () => {
+    const hosts = agentHosts().filter(host => host.agentWorkspace && host.fileAccess);
+    if (!hosts.length) return;
+    agentMachine.replaceChildren(...hosts.map(host => new Option(host.tab.title, String(host.id))));
+    if (canScanAgents(active)) {
+      const preferred = hosts.find(host => sameAgentAccount(host, active));
+      if (preferred) agentMachine.value = preferred.id;
+    }
+    showDialog(agentLaunchDialog);
+    refreshAgentFrameworks();
+  });
+  agentMachine.addEventListener('change', refreshAgentFrameworks);
+  agentRuntime.addEventListener('change', loadAgentOptions);
+  agentLaunchDialog.addEventListener('close', () => agentOptionsRequest?.abort());
+  const dismissAgentLaunch = () => hideDialog(agentLaunchDialog);
+  dismissOnOutside(agentLaunchDialog, dismissAgentLaunch);
+  $('agent-launch-cancel').addEventListener('click', dismissAgentLaunch);
+  $('agent-launch-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const host = agentLaunchHost();
+    const runtimeId = agentRuntime.value;
+    if (!host || !runtimeId || agentLaunchFolder.disabled) return;
+    const argv = [...agentLaunchOptions.querySelectorAll('[data-flag][aria-pressed="true"]')].flatMap(toggle => {
+      const {flag} = toggle.dataset;
+      const field = toggle.parentElement.querySelector('[data-format]');
+      if (!field?.value) return [flag];
+      const values = field.tagName === 'TEXTAREA' ? field.value.split(/\r?\n/).filter(Boolean) : [field.value];
+      if (field.dataset.format.startsWith('=') || field.dataset.format.startsWith('[=')) {
+        return values.map(value => flag + '=' + value);
+      }
+      return Object.hasOwn(field.dataset, 'repeatable') ? values.flatMap(value => [flag, value]) : [flag, ...values];
+    });
+    argv.push(...$('agent-launch-arguments').value.split(/\r?\n/).filter(Boolean));
+    await hideDialog(agentLaunchDialog);
+    openFiles(host, sidebarAgentAdd, null, {runtimeId, argv});
+  });
 
   const serialWindow = 128 * 1024;
   const serialFrame = 16384;
@@ -31086,6 +31532,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     for (const button of $('files-recent').querySelectorAll('button')) button.disabled = !available;
     $('files-upload').disabled = $('files-download').disabled = $('files-refresh').disabled = !available;
     $('files-new-folder').disabled = $('files-create-submit').disabled = !available || !view.folders;
+    $('files-launch-here').disabled = !available || !view.launch;
     $('files-drop-upload').disabled = !available || !view.plan ||
       (!view.folders && view.dropped.some(item => item.isDirectory));
     $('files-preview-download').disabled = $('files-preview-upload').disabled = !available;
@@ -32477,6 +32924,21 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function wireFileRow(view, item, row, button, expand) {
+    if (view.launch) {
+      button.addEventListener('click', event => {
+        if (view.op) return;
+        selectFile(view, item, button);
+        if (event.pointerType === 'touch') openFileItem(view, item);
+      });
+      button.addEventListener('dblclick', () => openFileItem(view, item));
+      button.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          openFileItem(view, item);
+        }
+      });
+      return;
+    }
     let press = null;
     let suppress = 0;
     const cancel = () => {
@@ -32609,7 +33071,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const focusExpander = focused?.classList.contains('file-expand');
     hideFileMenu();
     const filter = fileFilter();
-    const sorted = entries => entries.filter(item => (!view.dropped || item.kind === 'folder') && fileMatches(item, filter))
+    const sorted = entries => entries.filter(item => (!(view.dropped || view.launch) || item.kind === 'folder') && fileMatches(item, filter))
       .sort((a, b) => compareFiles(a, b, filePreferences));
     const records = [];
     if (filter.active) {
@@ -32639,7 +33101,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const empty = document.createElement('p');
       empty.className = 'files-empty';
       empty.textContent = filter.active ? (view.search?.running ? 'Looking for matches…' : 'No matching files.') :
-        view.dropped ? 'No subdirectories.' : 'This folder is empty.';
+        view.dropped || view.launch ? 'No subdirectories.' : 'This folder is empty.';
       filesList.append(empty);
     }
     $('files-count').textContent = fileSelectionLabel(view);
@@ -32727,24 +33189,27 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     socket.onclose = ({secureError} = {}) => fileSocketLost(view, socket, secureError);
   }
 
-  function openFiles(session, trigger, dropped = null) {
+  function openFiles(session, trigger, dropped = null, launch = null) {
     if (filesView || session.state !== 'online' || !session.resume) return;
     if (session.fileTransfer?.state === 'running') {
       showTransfer(session.fileTransfer);
       return;
     }
-    const view = {session, trigger, location:null, expanded:new Set(), tree:new Map(), dropped, op:null,
+    const view = {session, trigger, location:null, expanded:new Set(), tree:new Map(), dropped, launch, op:null,
       history:[], historyIndex:-1, recent:[], renderLimit:250};
     filesView = view;
     toggleFileSearch(false);
     updateFileAppearance();
-    $('files-title').textContent = dropped ? 'Upload dropped files' : 'Files';
+    $('files-title').textContent = launch ? 'Choose a folder for ' + agentWire.agentRuntimeNames[launch.runtimeId]
+      : dropped ? 'Upload dropped files' : 'Files';
     $('files-drop-controls').hidden = $('files-drop-summary').hidden = !dropped;
     $('files-drop-contents').hidden = $('files-create').hidden = true;
     $('files-folder-name').value = '';
-    $('files-upload').hidden = $('files-refresh').hidden = $('files-search-toggle').hidden = Boolean(dropped);
-    $('files-download').hidden = Boolean(dropped);
-    filesList.setAttribute('aria-label', dropped ? 'Directories' : 'Files and folders');
+    $('files-refresh').hidden = $('files-search-toggle').hidden = Boolean(dropped);
+    $('files-upload').hidden = $('files-download').hidden = Boolean(dropped || launch);
+    $('files-new-folder').hidden = Boolean(launch);
+    $('files-launch-here').hidden = !launch;
+    filesList.setAttribute('aria-label', dropped || launch ? 'Directories' : 'Files and folders');
     if (dropped) {
       const hasFolder = dropped.some(item => item.isDirectory);
       $('files-drop-summary').textContent = dropped.length === 1 ? dropped[0].name : fileCount(dropped.length, hasFolder ? 'item' : 'file');
@@ -32852,6 +33317,16 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
     $('files-close').addEventListener('click', () => closeFiles());
     $('files-drop-cancel').addEventListener('click', () => closeFiles());
+    $('files-launch-here').addEventListener('click', () => {
+      const view = filesView;
+      if (!view?.launch || $('files-launch-here').disabled) return;
+      const folder = view.selection?.ref || view.location.ref;
+      const parent = view.session;
+      const target = active || parent;
+      closeFiles();
+      forkTerminal(parent, {target, axis:mobile.matches ? 'column' : 'row', first:false}, null,
+        {...view.launch, folder});
+    });
     const visitHistory = step => {
       const view = filesView;
       if (!view) return;
@@ -33314,7 +33789,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const fork = view.fork || view.reuse?.forkFrom;
       const attach = view.reuse?.qtty ? {attach: view.reuse.qtty} : fork ? {fork} : {};
       socket.send(JSON.stringify({type: 'hello', v: 1, user, cols, rows, resume: true, ...attach,
-        ...(anonymousChat ? {chat:true} : {agent_control_v1:true, auth:view.saveQuick ? 'password' : 'password-if-available'})}));
+        ...(anonymousChat ? {chat:true} : {agent_control_v1:true, agent_workspace_v1:true,
+          auth:view.saveQuick ? 'password' : 'password-if-available'})}));
     };
     socket.onmessage = ({data}) => {
       if (session.socket !== socket) return;

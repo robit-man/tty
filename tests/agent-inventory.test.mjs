@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {agentInventoryRequest, decodeAgentInventory, fetchAgentInventory} from '../shared/tty-agent-wire.mjs';
+import {
+  agentHelpOptions, agentInventoryRequest, agentTerminalMessages, decodeAgentInventory, fetchAgentInventory
+} from '../shared/tty-agent-wire.mjs';
 
 const protocol = new URL('../protocols/agent-control-v1/', import.meta.url);
 const fixture = JSON.parse(readFileSync(new URL('fixtures.json', protocol), 'utf8'));
@@ -68,4 +70,33 @@ test('reads inventory over a separate host-only socket and releases it after a r
   signals.abort();
   await assert.rejects(cancelled, {name:'AbortError'});
   assert.equal(sockets[1].closed, true);
+});
+
+test('reads switch, value, and repeatable forms from CLI help', () => {
+  const help = [
+    'Options:',
+    '  --dry-run                 Validate without writing',
+    '  -m, --model <name>        Model name',
+    '      --enable <FEATURE>',
+    '          Enable a feature (repeatable)',
+    '  -p TASK, --print TASK',
+    '          Print a response and exit',
+    '  --colors[=<WHEN>]         Color mode'
+  ].join('\n');
+  assert.deepEqual(agentHelpOptions(help).map(({name, value, repeatable}) => [name, value, repeatable]), [
+    ['--dry-run', '', false], ['--model', '<name>', false], ['--enable', '<FEATURE>', true],
+    ['--print', 'TASK', false], ['--colors', '[=<WHEN>]', false]
+  ]);
+});
+
+test('groups visible terminal turns and preserves wrapped output', () => {
+  const lines = ['╭────╮', '› Explain this', '• First part ', 'second part', '• Ran a check', ''];
+  const buffer = {
+    length:lines.length,
+    getLine:index => ({isWrapped:index === 3, translateToString:() => lines[index]})
+  };
+  assert.deepEqual(agentTerminalMessages(buffer, 'codex'), [
+    {role:'user', text:'Explain this'}, {role:'assistant', text:'First part second part'},
+    {role:'tool', text:'Ran a check'}
+  ]);
 });

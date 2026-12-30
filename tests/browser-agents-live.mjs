@@ -105,7 +105,7 @@ try {
       assert.equal(await list.locator('use[href="#agent-mark-pi"]').count(), 1);
       assert.equal(await list.locator('use[href="#agent-mark-omnius"]').count(), 1);
       assert.equal(await page.getByRole('button', {name:'Agents', exact:true}).count(), 0);
-      const codexRow = list.getByRole('button', {name:/Codex in .*tty-agent-fixture, show terminal/});
+      const codexRow = list.getByRole('button', {name:/Codex in .*tty-agent-fixture, open terminal/});
       const icon = codexRow.locator('.agent-mark');
       const [textBox, iconBox] = await Promise.all([codexRow.locator('.agent-path').boundingBox(), icon.boundingBox()]);
       assert(textBox.x + textBox.width <= iconBox.x);
