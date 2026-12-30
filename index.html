@@ -229,7 +229,6 @@ button:not(:disabled):active { transform: scale(.96); }
   background: var(--raised);
 }
 #app[data-dragging="true"] .tab-row[data-dragged="true"] { opacity: .45; }
-#open-agents[hidden] { display: none; }
 #agent-list { padding-inline-start: 18px; overflow-wrap: anywhere; }
 #agent-list li + li { margin-block-start: 8px; }
 #agent-list .modal-button { margin-block-start: 4px; }
@@ -1689,7 +1688,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
             aria-haspopup="dialog" aria-controls="connect-dialog" title="New session">
           <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
         </button>
-        <button id="open-agents" class="tab-row sidebar-add" type="button" hidden
+        <button id="open-agents" class="tab-row sidebar-add" type="button"
             aria-haspopup="dialog" aria-controls="agents-dialog">Agents</button>
         <div id="sidebar-trash" aria-hidden="true" title="Drop here to close the session" hidden>
           <svg class="control-icon" viewBox="0 0 16 16"><use href="#icon-trash" /></svg>
@@ -30469,7 +30468,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function updateAgentAvailability() {
-    agentsButton.hidden = !canScanAgents(active);
     if (canScanAgents(active) && active.agentInventory?.resume !== active.resume) void scanAgents(active);
     if (agentPane && !canScanAgents(agentPane)) {
       agentPane.agentInventory?.pending?.abort();
@@ -30478,15 +30476,20 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function renderAgents() {
+    if (agentsDialog.dataset.closing) return;
     const pane = agentPane;
-    if (!pane || agentsDialog.dataset.closing) return;
+    const supported = pane?.agentAccess === true && !pane.guest;
     const online = canScanAgents(pane);
-    const state = pane.agentInventory;
+    const state = supported ? pane.agentInventory : null;
     const inventory = state?.inventory;
-    $('agent-host').textContent = 'Terminal ' + pane.id + ' · ' + pane.user;
+    $('agent-host').hidden = !pane;
+    $('agent-host').textContent = pane ? 'Terminal ' + pane.id + ' · ' + pane.user : '';
+    $('agent-refresh').hidden = !supported;
     $('agent-refresh').disabled = !online || Boolean(state?.pending);
     let status = 'Looking for agent candidates…';
-    if (!online) status = 'Host disconnected.';
+    if (!pane) status = 'Connect a Quick Tunnel terminal to view agents.';
+    else if (!supported) status = 'Agent inventory requires a compatible Quick Tunnel host.';
+    else if (!online) status = 'Host disconnected.';
     else if (state?.error) status = agentWire.agentErrors[state.error];
     else if (inventory) status = inventory.sessions.length ? 'Running process candidates' : 'No running agent candidates found.';
     if (inventory?.partial) status += ' The scan reached its limit.';
@@ -30553,12 +30556,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   agentsButton.addEventListener('click', () => {
-    if (!canScanAgents(active) || agentsDialog.open) return;
+    if (agentsDialog.open) return;
     agentPane = active;
     renderAgents();
     showDialog(agentsDialog);
     void scanAgents(agentPane);
-    agentPoll = setInterval(() => void scanAgents(agentPane), 30000);
+    if (agentPane?.agentAccess) agentPoll = setInterval(() => void scanAgents(agentPane), 30000);
   });
   $('agent-refresh').addEventListener('click', () => void scanAgents(agentPane));
   $('agent-close').addEventListener('click', () => hideDialog(agentsDialog));

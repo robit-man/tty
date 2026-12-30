@@ -102,7 +102,10 @@ try {
       assert.equal(await panel.getByRole('button', {name:'Refresh'}).isDisabled(), true);
       assert.equal(await panel.getByRole('button', {name:'Show terminal 1'}).count(), 0);
     } else {
-      assert.equal(await agents.count(), 0);
+      await agents.click();
+      const panel = page.getByRole('dialog', {name:'Agents'});
+      await panel.getByText('Agent inventory requires a compatible Quick Tunnel host.', {exact:true}).waitFor();
+      assert.equal(await panel.getByRole('button', {name:'Refresh'}).count(), 0);
       assert.deepEqual(await page.evaluate(() => window.agentFixture.requests), []);
     }
     assert.deepEqual(errors, []);

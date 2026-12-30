@@ -1,8 +1,8 @@
 # Agent inventory
 
-Open the session sidebar and choose **Agents** after signing in to a compatible Linux Quick Tunnel host. The panel shows candidate agent processes and matching executable names for the authenticated account and active terminal connection. When a process belongs to the QTTY session already open in the selected pane, **Show terminal** returns to that pane. An associated tmux pane is identified by its pane ID.
+Open the session sidebar and choose **Agents**. Sign in to a compatible Linux Quick Tunnel host to view its inventory. The panel shows candidate agent processes and matching executable names for the authenticated account and active terminal connection. When a process belongs to the QTTY session already open in the selected pane, **Show terminal** returns to that pane. An associated tmux pane is identified by its pane ID.
 
-The sidebar entry appears after negotiating `agent_control_v1`. A compatible host reads the account's inventory through the existing encrypted host route. Results stay in the browser session. If the host disconnects with the panel open, the last scan is labeled accordingly. Older hosts and guest shares have their usual terminal interface.
+Inventory controls appear after negotiating `agent_control_v1`. A compatible host reads the account's inventory through the existing encrypted host route. Results stay in the browser session. If the host disconnects with the panel open, the last scan is labeled accordingly. Older hosts and guest shares have their usual terminal interface.
 
 A running process or executable name is an unverified candidate. The inventory preview covers live Linux processes, existing QTTY sessions, and supported tmux sockets. Durable workspace mappings, saved native sessions, launch and resume, and MCP grants are outside this preview.
 
