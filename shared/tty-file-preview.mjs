@@ -59,6 +59,12 @@ export function isTextPreview(format) {
   return ['text', 'markdown', 'table'].includes(format.kind);
 }
 
+export function highlightCode(code, language) {
+  if (!language || !hljs.getLanguage(language)) return;
+  code.className = 'hljs language-' + language;
+  hljs.highlightElement(code);
+}
+
 function decodePreviewText(data, truncated) {
   let source;
   try {
@@ -83,10 +89,7 @@ function textPreview(container, source, format) {
   const code = document.createElement('code');
   pre.className = 'file-preview-code';
   code.textContent = source;
-  if (format.language) {
-    code.className = 'hljs language-' + format.language;
-    hljs.highlightElement(code);
-  }
+  highlightCode(code, format.language);
   pre.append(code);
   if (format.language) {
     const lines = document.createElement('span');

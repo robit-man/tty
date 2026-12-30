@@ -122,6 +122,13 @@ async function testSavedAgentWorkspace() {
     assert.equal(savedAgent.agent.id, tmux.id);
     assert.deepEqual(savedAgent.resume, {id:agentSession, secret:agentSecret, agentFork:true});
     assert.deepEqual(await traffic(), [['resume', parentSession], ['fork', parentSession]]);
+    const activePanel = page.locator('.terminal-panel[data-active="true"]');
+    await activePanel.getByRole('button', {name:/Text size for session/}).click();
+    await page.getByRole('button', {name:'Increase text size'}).click();
+    const size = await page.locator('#pane-font-value').textContent();
+    const chatFont = () => chat.getByLabel('Agent message').evaluate(input => getComputedStyle(input).fontSize);
+    assert.equal(await chatFont(), size.replace(' ', ''));
+    assert.equal(await chat.locator('.agent-chat-message pre').first().evaluate(pre => getComputedStyle(pre).fontSize), await chatFont());
 
     await page.reload();
     await page.locator('#connect-dialog').waitFor();
@@ -133,6 +140,7 @@ async function testSavedAgentWorkspace() {
     await page.evaluate(() => window.releaseTestReplay());
     await chat.getByText('Exact restored conversation').waitFor();
     assert.equal(await chat.getByLabel('Agent message').isEnabled(), true);
+    assert.equal(await chatFont(), size.replace(' ', ''));
     assert.deepEqual(await traffic(), [['resume', parentSession], ['fork', parentSession], ['resume', parentSession], ['resume', agentSession]]);
     assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.startsWith('tty-agent-resume:'))), false);
 
@@ -405,7 +413,16 @@ try {
       assert.equal(await main.locator('article[data-role="user"]').getByText('Historical question').count(), 1);
       assert.equal(await main.locator('article[data-role="user"]').getByText(/Explored files|Draft still/).count(), 0);
       assert.equal(await prompt.inputValue(), 'Keep this draft separate from output');
-      await agentOutput('\r\n');
+      const sourceCode = 'const text = "' + 'a'.repeat(90) + ' <img src=x onerror=alert(1)>";';
+      await agentOutput('\x1b[2J\x1b[H• Example code\r\n\r\n```js\r\n' + sourceCode + '\r\n```\r\n\r\n› ');
+      const code = main.locator('.agent-chat-code');
+      await code.waitFor();
+      assert.equal(await code.locator('code').textContent(), sourceCode);
+      assert.equal(await code.locator('img').count(), 0);
+      assert.equal(await code.locator('.hljs-keyword').textContent(), 'const');
+      assert(await code.evaluate(element => getComputedStyle(element).whiteSpace === 'pre-wrap' &&
+        element.scrollWidth <= element.clientWidth));
+      assert.equal(await code.locator('..').evaluate(message => getComputedStyle(message).backgroundColor), 'rgb(34, 34, 34)');
 
       const model = main.getByRole('button', {name:'Model', exact:true});
       const dialog = main.getByRole('dialog', {name:'Model picker'});
@@ -413,26 +430,32 @@ try {
       await model.click();
       await dialog.waitFor();
       assert(await composer.isVisible());
+      assert(await dialog.evaluate(element => element.parentElement.matches('.agent-compose-box') &&
+        element.getBoundingClientRect().bottom < element.parentElement.getBoundingClientRect().top && !element.closest('dialog')));
+      assert.equal(await model.getAttribute('aria-expanded'), 'true');
       await sent(softSend + '/model');
       await page.keyboard.press('Enter');
       await sent(softSend + '/model');
-      await agentOutput('\x1b[2J\x1b[H› /model');
+      await agentOutput('\x1b[2J\x1b[H› /model   Keyboard hint\r\n  /model    Switch model\x1b[1;9H');
       await sent(softSend + '/model\r');
+      await agentOutput('\x1b[2J\x1b[H› /model');
+      await sent(softSend + '/model\r\r');
       await agentOutput('\x1b[2J\x1b[HSelect Model and Effort\r\n\r\n› 1. Installed model A (current)  Fast model\r\n  2. Installed model B\r\n  enter select · esc back');
       await dialog.getByRole('button', {name:/Installed model A/}).waitFor();
       assert.equal(await dialog.getByRole('button', {name:/Installed model A/}).getAttribute('aria-current'), 'true');
       await dialog.getByRole('button', {name:/Installed model B/}).click();
-      await sent('/model\r\x1b[B');
+      await sent('/model\r\r\x1b[B');
       await agentOutput('\x1b[2J\x1b[HSelect Model and Effort\r\n\r\n  1. Installed model A (current)\r\n› 2. Installed model B\r\n  enter select · esc back');
       await dialog.getByRole('button', {name:/Installed model B/}).and(dialog.locator('[aria-current]')).waitFor();
       await dialog.getByRole('button', {name:'Select', exact:true}).click();
-      await sent('/model\r\x1b[B\r');
+      await sent('/model\r\r\x1b[B\r');
       await agentOutput('\x1b[2J\x1b[HSelect Reasoning Level for Installed model B\r\n\r\n› 1. Low\r\n  2. High\r\n  enter default · s session · esc back');
       await dialog.getByRole('heading', {name:/Select Reasoning Level/}).waitFor();
       await dialog.getByRole('button', {name:'Apply to this session'}).click();
-      await sent('/model\r\x1b[B\rs');
+      await sent('/model\r\r\x1b[B\rs');
       await agentOutput('\x1b[2J\x1b[H› Ask Codex to do anything\x1b[1;3H');
       await dialog.waitFor({state:'hidden'});
+      assert.equal(await model.getAttribute('aria-expanded'), 'false');
       assert.equal(await prompt.inputValue(), 'Unsent browser draft');
       assert(await prompt.evaluate(input => document.activeElement === input));
       assert.equal(await mode.getAttribute('aria-pressed'), 'true');

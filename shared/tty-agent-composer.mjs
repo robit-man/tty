@@ -87,7 +87,11 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
   send.type = 'submit';
   modelButton.hidden = !model;
   modelButton.title = 'Choose the live agent’s model';
-  if (model) modelButton.setAttribute('aria-haspopup', 'dialog');
+  if (model) {
+    modelButton.setAttribute('aria-haspopup', 'dialog');
+    modelButton.setAttribute('aria-controls', `agent-model-picker-${id}`);
+    modelButton.setAttribute('aria-expanded', 'false');
+  }
   mic.hidden = voice.hidden = !Recognition;
   mic.setAttribute('aria-pressed', 'false');
   voice.setAttribute('aria-pressed', 'false');
@@ -382,7 +386,7 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
     uploadItems(files);
   }, {signal});
   stop.addEventListener('click', interrupt, {signal});
-  modelButton.addEventListener('click', () => model?.(), {signal});
+  modelButton.addEventListener('click', () => model?.(modelButton), {signal});
   mic.addEventListener('click', () => listen(false), {signal});
   voice.addEventListener('click', () => listen(true), {signal});
   let layoutFrame;
@@ -393,7 +397,7 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
 
   controls();
   return {
-    form, prompt, uploadItems,
+    form, box, prompt, uploadItems,
     update(online, files, status) {
       connected = online;
       canAttach = online && files;
@@ -416,34 +420,74 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
   };
 }
 
-const modelHeading = /^(?:Select (?:a |the )?model(?: and (?:effort|reasoning))?|(?:Choose|Change) (?:a |the )?model|Select (?:a |the )?(?:reasoning|effort)(?: level)?(?: for .+)?|More reasoning(?: for .+)?)\s*[:…]?$/i;
-const modelOption = /^\s*([›❯>])?\s*\d+[.)]\s+(.+)$/;
-const effortArrows = /←\s*\/\s*→/;
+export const agentModelCommands = Object.freeze({
+  codex:'/model', 'claude-code':'/model', pi:'/model', freehand:'/model',
+  hermes:'/model', gemini:'/model', omnius:'/model', opencode:'/models'
+});
 
-export function agentModelScreen(buffer, rows) {
+const modelHeading = /^(?:Model|Model Picker(?:\s+[—–-]\s+.+)?|Select (?:a |the )?model(?: and (?:effort|reasoning))?|(?:Choose|Change) (?:a |the )?model|Select (?:a |the )?(?:reasoning|effort|variant)(?: level)?(?: for .+)?|More reasoning(?: for .+)?)\s*[:…]?$/i;
+const modelOption = /^\s*([›❯>→●])?\s*\d+[.)]\s+(.+)$/;
+const modelMarker = /^\s*([›❯>→▶])\s+(\S.*)$/;
+const effortArrows = /←\s*\/\s*→/;
+const modelFooter = /\b(?:enter|return)\s+(?:to )?(?:select|save|default|confirm)\b.*\b(?:esc|escape)\b/i;
+const terminalBorder = /^\s*[│┃║▏] ?|\s*[│┃║]\s*$/g;
+const promptPrefix = /^\s*[│┃║▏›❯>»➜→●◆]/;
+
+function searchModelMenu(buffer, cursorRow, bottom) {
+  // This popup is drawn over the terminal. The covered buffer rows can
+  // retain the wrap flags of the underlying prompt and transcript.
+  for (let index = cursorRow - 1; index >= Math.max(buffer.baseY, cursorRow - 5); index--) {
+    const title = /^(\s*)(Select (?:model|variant))\s{2,}esc\s*$/i.exec(buffer.getLine(index)?.translateToString(true) || '');
+    if (!title) continue;
+    const left = title[1].length;
+    const options = [];
+    for (let rowIndex = cursorRow + 1; rowIndex < bottom; rowIndex++) {
+      const row = buffer.getLine(rowIndex);
+      if (!row) break;
+      const text = row.translateToString(true, Math.max(0, left - 2));
+      if (!text.trim() && !options.length) continue;
+      const label = /^\s*(●\s+)?(\S.*)$/.exec(text);
+      if (!label || /\s{3,}(?:ctrl|shift)\+/i.test(text) || !row.translateToString(false, left, left + 1).trim()) break;
+      options.push({selected:Boolean(row.getCell?.(left)?.isBold()), text:label[2].trim(), current:Boolean(label[1])});
+    }
+    if (options.length) return {heading:title[2], options, details:[], sessionOnly:false, effort:''};
+  }
+  return null;
+}
+
+export function agentModelScreen(buffer, rows, modelCommand = '/model') {
   const lines = [];
-  let command = false;
-  let draft = false;
+  const physicalRows = [];
+  let atCursor = '';
+  const cursorRow = buffer.baseY + buffer.cursorY;
   for (let index = buffer.baseY; index < buffer.baseY + rows; index++) {
     const line = buffer.getLine(index);
     if (!line) continue;
-    const text = line.translateToString(!buffer.getLine(index + 1)?.isWrapped)
-      .replace(/^\s*[│┃║] ?|\s*[│┃║]\s*$/g, '');
-    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
-    else lines.push(text);
-    if (index === buffer.baseY + buffer.cursorY) {
-      command = /^\s*[›❯>]\s*\/model\s*$/.test(text);
-      const prefix = /^\s*[›❯>][ \u00a0]/.exec(text);
-      draft = !command && Boolean(prefix && buffer.cursorX > prefix[0].length);
+    const raw = line.translateToString(!buffer.getLine(index + 1)?.isWrapped);
+    const text = raw.replace(terminalBorder, '');
+    const wrapped = line.isWrapped && !promptPrefix.test(raw);
+    if (index === cursorRow) {
+      atCursor = (wrapped ? lines.at(-1) || '' : '') + line.translateToString(false, 0, buffer.cursorX);
+      atCursor = atCursor.replace(terminalBorder, '').trim().replace(/^[›❯>»➜→●◆]\s*/, '').trim();
     }
+    if (/^\s*[│┃║]\s*$/.test(raw) && index !== cursorRow) continue;
+    if (wrapped && lines.length) lines[lines.length - 1] += text;
+    else { lines.push(text); physicalRows.push(index); }
   }
+  const command = atCursor === modelCommand;
+  const completing = command && lines.some((line, index) => physicalRows[index] !== cursorRow &&
+    line.trim().replace(/^[›❯>→▶]\s*/, '').startsWith(modelCommand + '  '));
+  const state = {command, completing, draft:!command && Boolean(atCursor)};
+  if (command) return state;
+  if (modelCommand === agentModelCommands.opencode) return {...state, menu:searchModelMenu(buffer, cursorRow, buffer.baseY + rows)};
   let start = -1;
   let heading;
   for (let index = 0; index < lines.length; index++) {
-    const text = lines[index].trim();
-    if (modelHeading.test(text)) {
+    const text = lines[index].trim().replace(/^╭─+\s*/, '').replace(/\s+─+╮?\s*$/, '').replace(/^⚙\s*/, '');
+    const title = text.replace(/\s{2,}esc$/i, '');
+    if (modelHeading.test(title) || /^Only showing models from configured providers\./i.test(text)) {
       start = index;
-      heading = text;
+      heading = title.startsWith('Only showing') ? 'Select model' : title;
     } else if (/^(?:Select|Choose|Change)\b/i.test(text)) {
       const wrapped = text + ' ' + (lines[index + 1]?.trim() || '');
       if (modelHeading.test(wrapped)) {
@@ -452,12 +496,13 @@ export function agentModelScreen(buffer, rows) {
       }
     }
   }
-  if (start < 0 || lines.slice(start + 1).some(line => /^\s*[›❯>]\s+(?!\d+[.)]\s)/.test(line))) return {command, draft};
+  if (start < 0) return state;
   const options = [];
   const details = [];
   let canChoose = false;
   let sessionOnly = false;
   let effort = '';
+  let end = lines.length;
   for (let index = start + 1; index < lines.length; index++) {
     const line = lines[index];
     const text = line.trim();
@@ -469,22 +514,48 @@ export function agentModelScreen(buffer, rows) {
     } else if (/\beffort\b/i.test(text) && effortArrows.test(footer)) {
       effort = footer.split(effortArrows)[0].replace(/^[^\p{L}]+/u, '').trimEnd();
       if (!effortArrows.test(text)) index++;
-    } else if (/\b(?:enter|return)\s+(?:to )?(?:select|save|default|confirm)\b.*\b(?:esc|escape)\b/i.test(footer)) {
+    } else if (modelFooter.test(footer)) {
       canChoose = true;
       sessionOnly = /(?:^|[·•,]\s*)s\s+(?:to use this |for (?:this |the )?)?session\b/i.test(footer);
+      end = modelFooter.test(text) ? index : index + 1;
       break;
     } else if (options.length && /^\s{4,}\S/.test(line)) {
       options.at(-1).text += ' ' + text;
     } else details.push(text);
   }
-  return {command, draft, menu:options.length && (canChoose || options.some(option => option.selected))
-    ? {heading, options, details, sessionOnly, effort} : null};
+  if (options.length && lines.slice(start + 1).some(line => /^\s*[›❯]\s+(?!\d+[.)]\s)/.test(line))) return state;
+  if (options.length && (canChoose || options.some(option => option.selected))) {
+    return {...state, menu:{heading, options, details, sessionOnly, effort}};
+  }
+  const choices = lines.slice(start + 1, end);
+  const selected = choices.findIndex(line => modelMarker.test(line));
+  if (selected < 0 || !canChoose && !/^Model Picker\b/i.test(heading)) return state;
+  const grouped = choices[selected].trimStart().startsWith('▶ ');
+  const indent = choices[selected].search(/\S/);
+  const labelStart = indent + 2;
+  const isChoice = line => line && line.slice(0, labelStart).trim() === '' && /^\S/.test(line.slice(labelStart)) &&
+    !/^\s*(?:[─━═]+|(?:Model Name|Provider|Context Window):)/i.test(line);
+  let first = grouped ? 0 : selected;
+  let last = grouped ? choices.length - 1 : selected;
+  while (!grouped && first > 0 && isChoice(choices[first - 1])) first--;
+  while (!grouped && last + 1 < choices.length && isChoice(choices[last + 1])) last++;
+  const plain = choices.slice(first, last + 1).flatMap((line, index) => {
+    const active = index + first === selected;
+    if (!active && !isChoice(line)) return [];
+    const text = line.slice(labelStart).trim();
+    return /^(?:─+|\d[\d,.]*[KMBT]?\s+(?:\S+\s+ago|uses?\b))/i.test(text) ? []
+      : [{selected:active, text:text.replace(/\s{2,}/g, ' · ')}];
+  });
+  return {...state, menu:{heading, options:plain, details:[], sessionOnly, effort}};
 }
 
-export function createAgentModelPicker({screen, writable, input, cursorMode, onClose}) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'agent-model-picker';
-  dialog.setAttribute('aria-label', 'Model picker');
+export function createAgentModelPicker({id, command, screen, writable, input, cursorMode, onClose}) {
+  const panel = document.createElement('section');
+  panel.className = 'agent-model-picker';
+  panel.id = `agent-model-picker-${id}`;
+  panel.hidden = true;
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Model picker');
   const heading = document.createElement('h2');
   heading.tabIndex = -1;
   const body = document.createElement('div');
@@ -495,11 +566,12 @@ export function createAgentModelPicker({screen, writable, input, cursorMode, onC
   const controls = document.createElement('div');
   controls.className = 'agent-model-controls';
   body.append(status, options);
-  dialog.append(heading, body, controls);
+  panel.append(heading, body, controls);
   let timer;
   let attempts;
   let started;
-  let submitted;
+  let completing;
+  let trigger;
   let cancelPending;
   let menu;
   let lastMenuAt;
@@ -508,45 +580,54 @@ export function createAgentModelPicker({screen, writable, input, cursorMode, onC
 
   const finish = () => {
     clearTimeout(timer);
-    if (!dialog.open) return;
-    dialog.close();
-    onClose();
+    if (panel.hidden) return;
+    const restoreFocus = panel.contains(document.activeElement) || document.activeElement === trigger;
+    panel.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    onClose(restoreFocus);
   };
   const key = (value, moves = 1) => {
-    if (!dialog.open || !writable() || !menu || performance.now() < waitingFor) return;
+    if (panel.hidden || !writable() || !menu || performance.now() < waitingFor) return;
     const arrow = {up:'A', down:'B', right:'C', left:'D'}[value];
     const sequence = arrow ? (cursorMode() ? '\x1bO' : '\x1b[') + arrow : value;
     if (!arrow) waitingFor = performance.now() + 700;
     input(sequence.repeat(moves));
   };
-  const button = (label, activate) => {
+  const button = (label, activate, text = label) => {
     const element = document.createElement('button');
     element.className = 'agent-compose-button';
     element.type = 'button';
-    element.textContent = label;
+    element.textContent = text;
+    element.setAttribute('aria-label', label);
+    element.title = label;
     element.addEventListener('click', activate);
     controls.append(element);
     return element;
   };
-  const previous = button('Previous option', () => key('up'));
-  const next = button('Next option', () => key('down'));
-  const lessEffort = button('Lower effort', () => key('left'));
-  const moreEffort = button('Higher effort', () => key('right'));
+  const previous = button('Previous option', () => key('up'), '↑');
+  const next = button('Next option', () => key('down'), '↓');
+  const lessEffort = button('Lower effort', () => key('left'), '−');
+  const moreEffort = button('Higher effort', () => key('right'), '+');
   const select = button('Select', () => key('\r'));
-  const only = button('Apply to this session', () => key('s'));
-  const cancel = button('Cancel', () => {
+  const only = button('Apply to this session', () => key('s'), 'This session');
+  const requestClose = () => {
     if (menu) key('\x1b');
-    else if (attempts && !cancelPending) {
+    else if (started !== null && !cancelPending) {
       cancelPending = true;
       status.textContent = 'Closing the agent’s model menu…';
     } else if (!cancelPending) {
-      if (writable() && screen().command) input('\x15');
       finish();
     }
-  });
-  dialog.addEventListener('cancel', event => { event.preventDefault(); cancel.click(); });
-  dialog.addEventListener('keydown', event => {
+  };
+  button('Cancel', requestClose);
+  panel.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      requestClose();
+      return;
+    }
     const navigation = {ArrowUp:'up', ArrowDown:'down', ...(menu?.effort ? {ArrowLeft:'left', ArrowRight:'right'} : {})}[event.key];
     if (navigation || event.key === 's' && menu?.sessionOnly) {
       event.preventDefault();
@@ -559,7 +640,7 @@ export function createAgentModelPicker({screen, writable, input, cursorMode, onC
 
   function update() {
     clearTimeout(timer);
-    if (!dialog.open) return;
+    if (panel.hidden) return;
     if (!writable()) return finish();
     if (started === null) return;
     const current = screen();
@@ -581,6 +662,7 @@ export function createAgentModelPicker({screen, writable, input, cursorMode, onC
           choice.type = 'button';
           choice.textContent = option.text;
           choice.disabled = selected < 0;
+          if (option.current) choice.dataset.currentModel = 'true';
           if (option.selected) choice.setAttribute('aria-current', 'true');
           choice.addEventListener('click', () => {
             if (index === selected) key('\r');
@@ -589,7 +671,11 @@ export function createAgentModelPicker({screen, writable, input, cursorMode, onC
           item.append(choice);
           return item;
         }));
-        options.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+        const active = options.querySelector('[aria-current]');
+        if (active && active.offsetTop < body.scrollTop) body.scrollTop = active.offsetTop;
+        else if (active && active.offsetTop + active.offsetHeight > body.scrollTop + body.clientHeight) {
+          body.scrollTop = active.offsetTop + active.offsetHeight - body.clientHeight;
+        }
         previous.hidden = next.hidden = select.hidden = false;
         only.hidden = !menu.sessionOnly;
         lessEffort.hidden = moreEffort.hidden = !menu.effort;
@@ -603,43 +689,53 @@ export function createAgentModelPicker({screen, writable, input, cursorMode, onC
       timer = setTimeout(update, 200);
       return;
     }
-    if (now - started >= 5000) {
+    if (cancelPending && current.command && !attempts) {
+      input('\x15');
+      return finish();
+    }
+    if (now - started >= 7500) {
       if (cancelPending) return finish();
-      status.textContent = 'The agent did not open its model menu. Check that the agent is at an empty prompt.';
-      attempts = 0;
+      status.textContent = 'The agent did not return a model list.';
+      started = null;
       return;
     }
-    // Codex may use the first Enter to complete the slash command. Submit only
-    // while the live prompt shows exactly /model, including after completion.
-    if (current.command && !cancelPending && attempts < 2 && now - submitted >= 400) {
+    // A second Return is safe only after the first one closed autocomplete
+    // and the exact command is still at the cursor.
+    if (current.command && !cancelPending && (!attempts || attempts === 1 && completing && !current.completing)) {
       attempts++;
-      submitted = now;
+      completing = current.completing;
       input('\r');
     }
     timer = setTimeout(update, 160);
   }
 
   return {
-    dialog, update, close:finish,
-    open() {
-      if (dialog.open || !writable()) return;
+    panel, update, close:finish,
+    get isOpen() { return !panel.hidden; },
+    open(button) {
+      if (!writable()) return;
+      if (!panel.hidden) return requestClose();
+      trigger = button;
       menu = signature = waitingFor = null;
       cancelPending = false;
-      attempts = submitted = 0;
+      attempts = 0;
+      completing = false;
       started = performance.now();
       previous.hidden = next.hidden = select.hidden = only.hidden = lessEffort.hidden = moreEffort.hidden = true;
       heading.textContent = 'Model';
       status.textContent = 'Waiting for the live agent’s model menu…';
       options.replaceChildren();
-      dialog.showModal();
+      body.scrollTop = 0;
+      panel.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
       heading.focus({preventScroll:true});
       const current = screen();
-      if (current.draft) {
+      if (current.draft && !current.menu) {
         started = null;
         status.textContent = 'The agent already has text in its terminal input. Clear it there before choosing a model.';
         return;
       }
-      if (!current.command && !current.menu) input('/model');
+      if (!current.command && !current.menu) input(command);
       update();
     }
   };

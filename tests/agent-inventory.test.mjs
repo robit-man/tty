@@ -14,17 +14,20 @@ const fixture = JSON.parse(readFileSync(new URL('fixtures.json', protocol), 'utf
 const requestId = fixture.request.requestId;
 const parseReply = response => decodeAgentInventory(JSON.stringify(response), requestId);
 
-function modelScreen(lines, cursorX = 0) {
-  return agentModelScreen({baseY:0, cursorX, cursorY:lines.length - 1, getLine:index => index < lines.length
-    ? {translateToString:() => lines[index]} : null}, lines.length);
+function modelScreen(lines, cursorX = 0, cursorY = lines.length - 1, command) {
+  return agentModelScreen({baseY:0, cursorX, cursorY, getLine:index => index < lines.length
+    ? {translateToString:(_, start, end) => lines[index].slice(start, end)} : null}, lines.length, command);
 }
 
 test('recognizes a staged model command only on the live input row', () => {
-  assert.equal(modelScreen(['  /model to change', '› /model', '› an unsent prompt']).command, false);
-  assert.equal(modelScreen(['❯ /model       Switch model', '❯ /model']).command, true);
-  assert.equal(modelScreen(['› draft text/model']).command, false);
+  assert.equal(modelScreen(['  /model to change', '› /model', '› an unsent prompt'], 18).command, false);
+  assert.equal(modelScreen(['❯ /model       Switch model', '❯ /model'], 8).command, true);
+  assert.equal(modelScreen(['› /model      Keyboard hint'], 8).command, true);
+  assert.equal(modelScreen(['› draft text/model'], 18).command, false);
   assert.equal(modelScreen(['› unsent draft'], 14).draft, true);
   assert.equal(modelScreen(['› Ask Codex to do anything'], 2).draft, false);
+  assert.equal(modelScreen(['/model', '', '→ model    Select model'], 6, 0).command, true);
+  assert.equal(modelScreen(['      ┃  /models'], 16, 0, '/models').command, true);
 });
 
 test('reads the live Codex reasoning menu when the title and shortcut footer wrap', () => {
@@ -50,6 +53,125 @@ test('reads Claude Code model descriptions, inline effort, and the session-only 
   assert.deepEqual(menu.details, ['Your pick is the default for new sessions.']);
   assert.match(menu.options[1].text, /for prompts over 100k/);
   assert.equal(menu.options[0].selected, true);
+});
+
+test('reads Pi provider models and the numbered Gemini radio menu', () => {
+  const {menu:pi} = modelScreen([
+    'Only showing models from configured providers. Use /login to add providers.', '', '> ', '',
+    '  fixture-alpha [local] ✓', '→ fixture-beta [local]', '  fixture-gamma [local]', '',
+    '  Model Name: fixture-beta', '', '  Enter to select · Ctrl+S to set as default · Esc to cancel'
+  ], 2, 2);
+  assert.deepEqual(pi.options.map(({selected, text}) => [selected, text]), [
+    [false, 'fixture-alpha [local] ✓'], [true, 'fixture-beta [local]'], [false, 'fixture-gamma [local]']
+  ]);
+  const {menu:gemini} = modelScreen([
+    '│ Select Model                    │', '', '│ ● 1. Auto                      │',
+    '│      Choose a model automatically│', '│   2. Manual                    │',
+    '│ > Use the --model flag at startup│', '│ (Press Esc to close)            │'
+  ]);
+  assert.deepEqual(gemini.options.map(({selected, text}) => [selected, text]), [
+    [true, 'Auto Choose a model automatically'], [false, 'Manual']
+  ]);
+});
+
+test('reads the OpenCode model chooser over wrapped terminal cells', () => {
+  const lines = [
+    '           Select model                               esc', '', '           Search', '',
+    '         ● Fixture Alpha', '           Fixture Beta', '           Fixture Gamma', '',
+    '           View all integrations ctrl+a  Favorite ctrl+f'
+  ];
+  const buffer = {baseY:0, cursorX:11, cursorY:2, getLine:index => index >= 0 && index < lines.length ? {
+    isWrapped:true, translateToString:(_, start, end) => lines[index].slice(start, end),
+    getCell:column => ({isBold:() => index === 5 && column === 11})
+  } : null};
+  assert.deepEqual(agentModelScreen(buffer, lines.length, '/models').menu.options, [
+    {text:'Fixture Alpha', selected:false, current:true},
+    {text:'Fixture Beta', selected:true, current:false},
+    {text:'Fixture Gamma', selected:false, current:false}
+  ]);
+});
+
+test('reads FreeHand choices with a selection separate from the current model', () => {
+  const staged = modelScreen([' ❯ /model   switch the model', '› /model'], 8);
+  assert.equal(staged.command, true);
+  assert.equal(staged.completing, true);
+
+  const {menu} = modelScreen([
+    ' › /model', ' Model', ' Used for this session and new ones · type',
+    ' a name the list does not have to use it', '',
+    '   tty-fixture-alpha  current', ' ❯ tty-fixture-beta', '   tty-fixture-gamma', '',
+    ' ↑↓ move · enter select · esc cancel · typ…'
+  ]);
+  assert.equal(menu.heading, 'Model');
+  assert.deepEqual(menu.options, [
+    {selected:false, text:'tty-fixture-alpha · current'},
+    {selected:true, text:'tty-fixture-beta'},
+    {selected:false, text:'tty-fixture-gamma'}
+  ]);
+});
+
+test('reads both Hermes picker stages when the panel borders wrap in a narrow pane', () => {
+  const providers = modelScreen([
+    '╭─ ⚙ Model Picker — Select Provider ────────', '─────╮',
+    '│ Current: tty-fixture-alpha on custom:tty-f', '     │', '│', '     │',
+    '│ ❯ TTY Fixture (3 models)  ← current', '     │', '│   Cancel', '     │',
+    '╰───────────────────────────────────────────', '─────╯', '❯'
+  ]).menu;
+  assert.equal(providers.heading, 'Model Picker — Select Provider');
+  assert.deepEqual(providers.options, [
+    {selected:true, text:'TTY Fixture (3 models) · ← current'}, {selected:false, text:'Cancel'}
+  ]);
+
+  const models = modelScreen([
+    '╭─ ⚙ Model Picker — TTY Fixture ────────────', '─────╮',
+    '│ Select a model (3 available)', '     │', '│', '     │',
+    '│   tty-fixture-alpha', '     │', '│ ❯ tty-fixture-beta', '     │',
+    '│   tty-fixture-gamma', '     │', '│   ← Back', '     │', '│   Cancel', '     │',
+    '╰───────────────────────────────────────────', '─────╯', '❯'
+  ]).menu;
+  assert.equal(models.heading, 'Model Picker — TTY Fixture');
+  assert.deepEqual(models.options, [
+    {selected:false, text:'tty-fixture-alpha'}, {selected:true, text:'tty-fixture-beta'},
+    {selected:false, text:'tty-fixture-gamma'}, {selected:false, text:'← Back'}, {selected:false, text:'Cancel'}
+  ]);
+});
+
+test('reads Omnius models without treating status, filter, or catalog metadata as choices', () => {
+  const staged = modelScreen([
+    ' ▶ /model', '   /models', '❯ /model                             ENHANCE'
+  ], 8);
+  assert.equal(staged.command, true);
+  assert.equal(staged.draft, false);
+
+  const {menu} = modelScreen([
+    '         ┌────                ────┐', '         │ Select Model           │',
+    '         │ Filter…                │',
+    '              tty-fixture-alpha', '              1B  NaNmo ago',
+    '            ▶ tty-fixture-beta', '              1B  NaNmo ago',
+    '              tty-fixture-gamma', '              1B  NaNmo ago',
+    '         │ ↑ ↓ select · Enter     │', '         │ confirm · Esc return   │',
+    '         └────                ────┘', '', '3 models loaded', '❯'
+  ]);
+  assert.equal(menu.heading, 'Select Model');
+  assert.deepEqual(menu.options, [
+    {selected:false, text:'tty-fixture-alpha'}, {selected:true, text:'tty-fixture-beta'},
+    {selected:false, text:'tty-fixture-gamma'}
+  ]);
+
+  const reopened = modelScreen([
+    '         │ Select Model           │', '         │ Filter…                │',
+    '              ── Recent', '',
+    '            ▶ tty-fixture-beta', '              1 uses',
+    '              ── Available', '',
+    '              tty-fixture-alpha', '              1B  1w ago',
+    '              tty-fixture-gamma', '              1B  1w ago',
+    '         │ ↑ ↓ select · Enter     │', '         │ confirm · Esc return   │',
+    '         └────                ────┘', '', '❯'
+  ]).menu;
+  assert.deepEqual(reopened.options, [
+    {selected:true, text:'tty-fixture-beta'}, {selected:false, text:'tty-fixture-alpha'},
+    {selected:false, text:'tty-fixture-gamma'}
+  ]);
 });
 
 test('agent inventory protocol and fixture digests match the tracked manifest', () => {
