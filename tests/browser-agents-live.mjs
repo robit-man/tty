@@ -153,6 +153,75 @@ async function testSavedAgentWorkspace() {
     assert.equal(rows.length, 2, JSON.stringify({rows, traffic:await traffic(), ordinary:await page.evaluate(() =>
       JSON.parse(localStorage.getItem('tty-workspace') || '[]'))}));
     assert.deepEqual((await traffic()).slice(-3), [['resume', parentSession], ['resume', agentSession], ['fork', parentSession]]);
+
+    const rail = page.locator('#session-sidebar');
+    const grip = rail.getByRole('separator', {name:'Resize session sidebar'});
+    const arrow = page.locator('#toggle-sessions');
+    const railWidth = () => rail.evaluate(element => Math.round(element.getBoundingClientRect().width));
+    const waitForRailWidth = width => page.waitForFunction(expected =>
+      Math.round(document.getElementById('session-sidebar').getBoundingClientRect().width) === expected, width);
+    const dragRail = async width => {
+      const edge = await grip.boundingBox();
+      const start = edge.x + edge.width / 2;
+      const y = edge.y + edge.height / 2;
+      const distance = width - await railWidth();
+      await page.mouse.move(start, y);
+      await page.mouse.down();
+      await page.mouse.move(Math.max(0, start + distance), y, {steps:10});
+      await page.mouse.up();
+    };
+    const namedAgent = rail.getByRole('button', {name:`Codex in ${tmux.cwd}, open agent`, exact:true});
+    const longPath = rail.getByRole('button', {name:`Codex in ${codex.worktree}, open agent`, exact:true}).locator('.agent-prefix');
+    const prefixWidth = (await longPath.boundingBox()).width;
+    const sessionRow = rail.locator('#tabs .tab-row').first();
+    assert.equal((await namedAgent.boundingBox()).height, (await sessionRow.boundingBox()).height);
+    await dragRail(260);
+    await waitForRailWidth(260);
+    assert((await longPath.boundingBox()).width > prefixWidth);
+    assert.equal(await longPath.textContent(), '/home/fixture/work/projects/');
+
+    await dragRail(55);
+    assert.equal(await rail.getAttribute('data-mode'), 'icons');
+    await waitForRailWidth(46);
+    assert(!(await longPath.isVisible()));
+    const tooltip = page.getByRole('tooltip');
+    const agentIcon = namedAgent.locator('.agent-mark');
+    await agentIcon.hover();
+    assert.equal(await tooltip.textContent(), 'Codex · ' + tmux.cwd);
+    assert((await tooltip.boundingBox()).x > (await agentIcon.boundingBox()).x);
+    await sessionRow.locator('.tab-mode svg').hover();
+    assert.match(await tooltip.textContent(), /^fixture@agent-vault-fixture\.trycloudflare\.com/);
+
+    const before = await traffic();
+    const dragIcon = async (icon, target) => {
+      const start = await icon.boundingBox();
+      const end = await target.boundingBox();
+      await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(end.x + end.width * .9, end.y + end.height / 2, {steps:12});
+      await page.locator('.dock-target[data-highlight="true"]').waitFor();
+      await page.mouse.up();
+    };
+    const hostPanel = page.locator('#panes .terminal-panel').first();
+    await dragIcon(agentIcon, hostPanel);
+    await chat.getByText('Exact restored conversation').waitFor();
+    await dragIcon(sessionRow.locator('.tab-mode svg'), activePanel);
+    assert.equal(await activePanel.getAttribute('id'), 'terminal-1');
+    assert.deepEqual(await traffic(), before);
+
+    await dragRail(0);
+    assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+    await page.reload();
+    await unlock();
+    assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+    await arrow.click();
+    assert.equal(await rail.getAttribute('data-mode'), 'icons');
+    await waitForRailWidth(46);
+    await grip.press('ArrowRight');
+    await waitForRailWidth(260);
+    await arrow.click();
+    await arrow.click();
+    await waitForRailWidth(260);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error('Saved agent workspace', await traffic(), await page.locator('.terminal-panel[data-active="true"] .agent-chat-view')
@@ -254,7 +323,8 @@ try {
         assert.deepEqual(edges, {fullWidth:true, border:'1px', rowsAligned:true, inset:width < 560 ? 4 : 7});
       }
       assert.equal(await list.locator('.agent-folder').first().textContent(), 'tty-agent-fixture');
-      assert.equal(await list.locator('.agent-prefix').first().textContent(), '…/projects/');
+      assert.equal(await list.locator('.agent-prefix').first().textContent(), '/home/fixture/work/projects/');
+      assert(await list.locator('.agent-prefix').first().evaluate(element => element.scrollWidth > element.clientWidth));
       assert.equal(await list.locator('use[href="#agent-mark-pi"]').count(), 1);
       assert.equal(await list.locator('use[href="#agent-mark-omnius"]').count(), 1);
       assert.equal(await page.getByRole('button', {name:'Agents', exact:true}).count(), 0);
@@ -423,6 +493,27 @@ try {
       assert(await code.evaluate(element => getComputedStyle(element).whiteSpace === 'pre-wrap' &&
         element.scrollWidth <= element.clientWidth));
       assert.equal(await code.locator('..').evaluate(message => getComputedStyle(message).backgroundColor), 'rgb(34, 34, 34)');
+
+      const log = main.getByLabel('Live agent conversation');
+      const jump = main.getByRole('button', {name:'Jump to bottom'});
+      await agentOutput('\x1b[3J\x1b[2J\x1b[H' + Array.from({length:36}, (_, index) =>
+        'Assistant: Scroll fixture ' + (index + 1)).join('\r\n') + '\r\n› ');
+      await log.getByText('Scroll fixture 36').waitFor();
+      assert.equal(await jump.count(), 0);
+      assert.equal(await log.evaluate(element => getComputedStyle(element).scrollbarColor), 'rgb(80, 80, 80) rgb(27, 27, 27)');
+      await log.evaluate(element => { element.scrollTop = 0; });
+      await jump.waitFor();
+      const [buttonBox, logBox] = await Promise.all([jump.boundingBox(), log.boundingBox()]);
+      assert(Math.abs(buttonBox.x + buttonBox.width / 2 - logBox.x - logBox.width / 2) < 2);
+      await agentOutput('\r\nAssistant: Arrived while reading\r\n› ');
+      await log.getByText('Arrived while reading').waitFor();
+      assert.equal(await log.evaluate(element => element.scrollTop), 0);
+      await jump.click();
+      await jump.waitFor({state:'hidden'});
+      await agentOutput('\r\nAssistant: Arrived while following\r\n› ');
+      await log.getByText('Arrived while following').waitFor();
+      assert(await log.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight <= 1));
+      await agentOutput('\x1b[3J\x1b[2J\x1b[H› ');
 
       const model = main.getByRole('button', {name:'Model', exact:true});
       const dialog = main.getByRole('dialog', {name:'Model picker'});

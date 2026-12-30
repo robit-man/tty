@@ -175,8 +175,7 @@ button:not(:disabled):active { transform: scale(.96); }
   inline-size: 13px;
   block-size: 13px;
 }
-.tab-mode { flex: none; display: grid; place-items: center; inline-size: 21px; color: var(--muted); }
-.tab-mode .control-icon { inline-size: 14px; block-size: 14px; }
+.tab-mode { flex: none; display: grid; place-items: center; inline-size: 16px; margin-inline-start: auto; color: var(--muted); }
 .tab-mode[data-mode="desktop"] { color: var(--connected); }
 .icon-definitions { position: absolute; pointer-events: none; }
 .status-dot {
@@ -195,13 +194,17 @@ button:not(:disabled):active { transform: scale(.96); }
   min-inline-size: 0;
 }
 #session-sidebar {
-  --rail-width: 134px;
+  --rail-default-width: 134px;
+  --rail-width: min(var(--rail-saved-width, var(--rail-default-width)), 68vw, calc(100vw - 96px));
   --rail-inset: 7px 5px;
+  --rail-row-height: 30px;
+  position: relative;
   inline-size: 0;
   flex: none;
   overflow: hidden;
   transition: inline-size var(--fade) ease-out;
 }
+#session-sidebar[data-mode="icons"] { --rail-width: 46px; --rail-inset: 4px; }
 .sidebar-content {
   inline-size: var(--rail-width);
   block-size: 100%;
@@ -209,17 +212,47 @@ button:not(:disabled):active { transform: scale(.96); }
   border-inline-end: 1px solid var(--edge);
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
   transform: translateX(-100%);
   transition: transform var(--fade) ease-out;
 }
-#app[data-sidebar-open="true"] #session-sidebar { inline-size: var(--rail-width); }
+#app[data-sidebar-open="true"] #session-sidebar:not([data-preview-closed]) { inline-size: var(--rail-width); }
 #app[data-sidebar-open="true"] .sidebar-content { transform: translateX(0); }
+#session-sidebar[data-resizing], #session-sidebar[data-resizing] .sidebar-content { transition: none; }
+#sidebar-resize {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 1;
+  inline-size: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  outline-offset: -2px;
+}
+#sidebar-resize:is(:hover, :focus-visible), #session-sidebar[data-resizing] #sidebar-resize {
+  box-shadow: inset -2px 0 var(--edge-strong);
+}
+#sidebar-tooltip {
+  position: fixed;
+  z-index: 25;
+  max-inline-size: min(23rem, calc(100vw - 64px));
+  padding: 5px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: var(--menu-shadow);
+  color: var(--text);
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
 .sidebar-sessions, #sidebar-agents, .sidebar-agent-actions { padding-inline: var(--rail-inset); }
 .sidebar-sessions { padding-block-start: 3px; }
 .tab-row {
+  position: relative;
   display: flex;
   inline-size: 100%;
   margin-block-end: 4px;
+  min-block-size: var(--rail-row-height);
   overflow: hidden;
   border-radius: 8px;
   border: 1px solid transparent;
@@ -237,24 +270,28 @@ button:not(:disabled):active { transform: scale(.96); }
   border-block-start: 1px solid var(--edge);
   list-style: none;
 }
-.agent-row {
+#sidebar-agents li + li { margin-block-start: 4px; }
+.tab-select, .agent-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  inline-size: 100%;
-  min-block-size: 28px;
-  padding: 3px 5px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
+  gap: 4px;
+  padding: 4px 6px;
+  line-height: 1.25;
   font-size: .75rem;
   text-align: start;
   user-select: none;
   -webkit-touch-callout: none;
+  touch-action: none;
+  cursor: grab;
 }
-button.agent-row { cursor: grab; touch-action: none; }
+.agent-row {
+  inline-size: 100%;
+  min-block-size: var(--rail-row-height);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+}
 button.agent-row:hover { background: var(--hover); }
 button.agent-row:focus-visible { outline-offset: -2px; }
 .agent-path {
@@ -269,9 +306,12 @@ button.agent-row:focus-visible { outline-offset: -2px; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.agent-prefix { flex-shrink: 5; color: var(--muted); }
+.agent-prefix { flex-shrink: 5; color: var(--muted); direction: rtl; text-align: left; }
 .agent-folder { font-weight: 550; }
 .agent-mark { flex: none; inline-size: 16px; block-size: 16px; fill: currentColor; }
+#session-sidebar[data-mode="icons"] :is(.tab-user, .tab-address, .agent-path, .tab-close) { display: none; }
+#session-sidebar[data-mode="icons"] :is(.tab-select, .agent-row) { justify-content: center; padding-inline: 0; }
+#session-sidebar[data-mode="icons"] .tab-mode { margin-inline-start: 0; }
 #agent-launch-form { max-inline-size: min(92vw, 32rem); }
 #agent-launch-form label { display: grid; gap: 4px; }
 #agent-launch-options { max-block-size: 40vh; overflow: auto; display: grid; gap: 5px; }
@@ -315,20 +355,9 @@ button.agent-row:focus-visible { outline-offset: -2px; }
 }
 .tab-select {
   flex: 1;
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  padding: 6px 8px;
-  line-height: 1.25;
-  text-align: start;
   white-space: nowrap;
   overflow: hidden;
-  font-size: .75rem;
   color: #d2d2d2;
-  /* Rows drag in any direction: onto a pane to dock, or onto the trash. */
-  touch-action: none;
-  user-select: none;
-  -webkit-touch-callout: none;
 }
 .tab-user { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab-address { flex: none; color: var(--muted); }
@@ -345,6 +374,7 @@ button.agent-row:focus-visible { outline-offset: -2px; }
 .tab-transfer:hover, .tab-transfer:focus-visible { color: var(--text); background: var(--hover); }
 .tab-transfer:focus-visible { outline-offset: -3px; }
 .tab-transfer svg { inline-size: 15px; block-size: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+#session-sidebar[data-mode="icons"] .tab-transfer { position: absolute; inset: 0 0 auto auto; inline-size: 15px; block-size: 15px; }
 .tab-transfer .transfer-track { opacity: .28; }
 .tab-transfer .transfer-arc { transform: rotate(-90deg); transform-origin: center; }
 .tab-transfer[data-indeterminate] .transfer-arc { animation: transfer-spin 1.4s linear infinite; }
@@ -444,13 +474,38 @@ button.agent-row:focus-visible { outline-offset: -2px; }
   font-size: var(--agent-font-size, 13px);
 }
 .agent-chat-view[hidden] { display: none; }
+.agent-chat-history {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
 .agent-chat-log {
   flex: 1;
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: .75em;
+  scrollbar-color: #505050 var(--panel);
 }
+.agent-chat-log::-webkit-scrollbar-track { background: var(--panel); }
+.agent-chat-bottom {
+  position: absolute;
+  inset-block-end: .7em;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 1;
+}
+.agent-chat-bottom.agent-compose-button {
+  padding: 0;
+  border: 1px solid var(--edge-strong);
+  border-radius: 50%;
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: 0 3px 10px #0006;
+}
+.agent-chat-bottom .control-icon { transform: rotate(180deg); }
 .agent-chat-reconnect { align-self: center; }
 .agent-model-picker {
   position: absolute;
@@ -979,12 +1034,12 @@ dialog::backdrop { background: transparent; }
   gap: var(--gap);
 }
 @media (max-width: 560px) {
-  #session-sidebar { --rail-width: 114px; --rail-inset: 4px 3px; }
-  .tab-select { padding: 7px 6px; font-size: .6875rem; }
+  #session-sidebar { --rail-default-width: 114px; --rail-inset: 4px 3px; }
   .tab-close { inline-size: 25px; }
   .terminal-with-padding { padding-inline-start: 5px; }
 }
 @media (pointer: coarse) {
+  #sidebar-resize { inline-size: 10px; }
   .tab-close { min-block-size: 42px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1990,7 +2045,10 @@ SOFTWARE.
           <svg class="control-icon" viewBox="0 0 16 16"><use href="#icon-trash" /></svg>
         </div>
       </div>
+      <div id="sidebar-resize" role="separator" tabindex="0" aria-label="Resize session sidebar"
+          aria-orientation="vertical" aria-controls="session-sidebar" aria-valuemin="0"></div>
     </aside>
+    <div id="sidebar-tooltip" role="tooltip" hidden></div>
     <div id="terminals">
       <div id="panes"></div>
       <div id="dock-targets" aria-hidden="true" hidden></div>
@@ -26531,6 +26589,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   const {Terminal, FitAddon} = window.XTERM_BUNDLE;
   const app = $('app');
   const sidebar = $('session-sidebar');
+  const sidebarResize = $('sidebar-resize');
+  const sidebarTooltip = $('sidebar-tooltip');
+  const sidebarStorageKey = 'tty-sidebar';
+  const sidebarIconWidth = 46;
+  const sidebarFullMinimum = 108;
+  const sidebarFullMaximum = 540;
   const sidebarAgents = $('sidebar-agents');
   const sidebarAgentAdd = $('add-sidebar-agent');
   const agentWire = window.TTYAgentWire;
@@ -26604,6 +26668,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   let paneAddressSession = null;
   let touchCloseRow = null;
   let sidebarOpen = false;
+  let sidebarChoice;
+  let sidebarMode = 'full';
+  let sidebarWidth;
+  let sidebarGrab;
+  let sidebarTooltipTarget;
   let intake = null;
   let connectAnchor = null;
   let recentSessions = [];
@@ -28882,9 +28951,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function beginDrag(event, session, fromSidebar = false, desktopDrop = null, agentDrop = null) {
-    if (drag || event.button !== 0 || !event.isPrimary) return;
+    if (drag || sidebarGrab || event.button !== 0 || !event.isPrimary) return;
     drag = {session, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      handle: session && !agentDrop ? event.target : event.currentTarget, moved: false, position: null,
+      handle: session && !fromSidebar && !agentDrop ? event.target : event.currentTarget, moved: false, position: null,
       fromSidebar, desktopDrop, agentDrop,
       lastY:event.clientY};
     if (desktopDrop || agentDrop) event.currentTarget.setPointerCapture(event.pointerId);
@@ -28915,6 +28984,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (!drag.moved) {
       closeFontMenu();
       closePaneAddressMenu();
+      hideSidebarTooltip();
       if (drag.fromSidebar) {
         sidebarTrash.hidden = false;
         drag.session.row.dataset.dragged = 'true';
@@ -28973,13 +29043,63 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     else openConnect(null, true, position);
   }
 
-  function toggleSidebar(open) {
+  function saveSidebar() {
+    try { localStorage.setItem(sidebarStorageKey, JSON.stringify({open:sidebarChoice, mode:sidebarMode, width:sidebarWidth})); }
+    catch (_) {}
+  }
+
+  function sidebarMaxWidth() {
+    const width = sidebar.parentElement.clientWidth;
+    return Math.max(sidebarFullMinimum, Math.floor(Math.min(sidebarFullMaximum, width * .68, width - 96)));
+  }
+
+  function applySidebarSize(mode = sidebarMode, width = sidebarWidth, closing = false) {
+    const changed = sidebar.dataset.mode !== mode;
+    sidebar.dataset.mode = mode;
+    sidebar.toggleAttribute('data-preview-closed', closing);
+    if (width) sidebar.style.setProperty('--rail-saved-width', width + 'px');
+    else sidebar.style.removeProperty('--rail-saved-width');
+    const limit = sidebarMaxWidth();
+    const defaultWidth = parseFloat(getComputedStyle(sidebar).getPropertyValue('--rail-default-width'));
+    const current = closing ? 0 : mode === 'icons' ? sidebarIconWidth : Math.min(width || defaultWidth, limit);
+    sidebarResize.setAttribute('aria-valuemax', String(limit));
+    sidebarResize.setAttribute('aria-valuenow', String(current));
+    sidebarResize.setAttribute('aria-valuetext', closing ? 'Closed' : mode === 'icons' ? 'Icons only' : current + ' pixels');
+    if (changed) {
+      hideSidebarTooltip();
+      for (const button of sidebar.querySelectorAll('[data-sidebar-label]')) {
+        button.title = mode === 'full' ? button.dataset.sidebarLabel : '';
+      }
+    }
+  }
+
+  function restoreSidebar() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(sidebarStorageKey));
+      if (typeof saved?.open === 'boolean') sidebarChoice = saved.open;
+      if (saved?.mode === 'icons') sidebarMode = 'icons';
+      if (Number.isInteger(saved?.width) && saved.width >= sidebarFullMinimum && saved.width <= sidebarFullMaximum) {
+        sidebarWidth = saved.width;
+      }
+    } catch (_) {}
+    applySidebarSize();
+    if (sidebarChoice === true) toggleSidebar(true);
+  }
+
+  function toggleSidebar(open, remember = false) {
+    if (remember) {
+      sidebarChoice = open;
+      saveSidebar();
+    } else if (open && sidebarChoice === false) return;
+    if (sidebarOpen === open) return;
     sidebarOpen = open;
-    sidebar.inert = !open;
     if (!open) {
+      hideSidebarTooltip();
+      if (sidebar.contains(document.activeElement)) sidebarToggle.focus({preventScroll:true});
       showTouchClose();
       for (const session of sessions) delete session.panel.dataset.tabHover;
     }
+    sidebar.inert = !open;
     app.dataset.sidebarOpen = String(open);
     sidebarToggle.setAttribute('aria-expanded', String(open));
     const action = open ? 'Hide sessions' : 'Show sessions';
@@ -28991,6 +29111,47 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       agentPoll = setInterval(refreshAgentHosts, 30000);
     }
     scheduleFit();
+  }
+
+  function resizeSidebar(requested, preview = false) {
+    const closing = requested < 24;
+    const mode = requested < sidebarFullMinimum ? 'icons' : 'full';
+    const width = mode === 'full' ? Math.min(Math.round(requested), sidebarMaxWidth()) : sidebarWidth;
+    if (preview) {
+      applySidebarSize(mode, width, closing);
+      return;
+    }
+    if (!closing) {
+      sidebarMode = mode;
+      sidebarWidth = width;
+    }
+    applySidebarSize();
+    toggleSidebar(!closing, true);
+  }
+
+  function setSidebarLabel(button, label) {
+    button.dataset.sidebarLabel = label;
+    button.title = sidebar.dataset.mode === 'icons' ? '' : label;
+    if (sidebarTooltipTarget === button) sidebarTooltip.textContent = label;
+  }
+
+  function hideSidebarTooltip() {
+    sidebarTooltipTarget?.removeAttribute('aria-describedby');
+    sidebarTooltipTarget = null;
+    sidebarTooltip.hidden = true;
+  }
+
+  function showSidebarTooltip(button) {
+    if (!button || sidebar.dataset.mode !== 'icons' || !sidebarOpen || sidebarGrab || drag?.moved) return;
+    if (sidebarTooltipTarget !== button) hideSidebarTooltip();
+    sidebarTooltipTarget = button;
+    sidebarTooltip.textContent = button.dataset.sidebarLabel;
+    sidebarTooltip.hidden = false;
+    button.setAttribute('aria-describedby', sidebarTooltip.id);
+    const bounds = button.getBoundingClientRect();
+    const top = bounds.top + (bounds.height - sidebarTooltip.offsetHeight) / 2;
+    sidebarTooltip.style.insetInlineStart = sidebar.getBoundingClientRect().right + 6 + 'px';
+    sidebarTooltip.style.top = Math.max(4, Math.min(top, innerHeight - sidebarTooltip.offsetHeight - 4)) + 'px';
   }
 
   function controlIcon(name, sprite = 'icon') {
@@ -29056,7 +29217,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (paneAddressSession === session) closePaneAddressMenu();
     }
     const sharedLabel = session.sharedDesktop ? 'shared desktop' : 'shared terminal';
-    session.tab.title = session.guest ? user + ' · ' + sharedLabel[0].toUpperCase() + sharedLabel.slice(1) : user + (address ? '@' + address : '');
+    const title = session.guest ? user + ' · ' + sharedLabel[0].toUpperCase() + sharedLabel.slice(1) : user + (address ? '@' + address : '');
+    setSidebarLabel(session.tab, title + (session.qtty ? ' · ' + session.qtty : ''));
     session.tab.setAttribute('aria-label', 'Session ' + session.id + ', ' + user +
       (session.guest ? ', ' + sharedLabel : address ? ' at ' + address : ''));
     session.close.setAttribute('aria-label', 'Close session ' + session.id + ', ' + user);
@@ -29190,7 +29352,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     tab.className = 'tab-select';
     tabUser.className = 'tab-user';
     tabAddress.className = 'tab-address';
-    tab.append(tabUser, ' ', tabAddress);
+    tab.append(tabUser, ' ', tabAddress, tabMode);
     tab.setAttribute('role', 'tab');
     close.className = 'tab-close';
     close.append(controlIcon('close'));
@@ -29274,7 +29436,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     frame.append(content);
     body.append(frame);
     panel.append(paneBar, body);
-    row.append(tab, tabMode);
+    row.append(tab);
     tabs.append(row);
 
     const term = new Terminal({
@@ -29303,7 +29465,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.setTabMode = mode => {
       tabMode.dataset.mode = mode;
       const label = mode === 'desktop' ? 'Remote desktop' : 'Terminal';
-      tabMode.title = label;
       tabMode.setAttribute('aria-label', label);
       tabMode.replaceChildren(controlIcon(mode === 'desktop' ? 'monitor' : 'terminal'));
       const sharingLabel = mode === 'desktop' ? 'Desktop sharing' : 'Terminal sharing';
@@ -32147,12 +32308,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const directory = item.worktree || item.cwd || '';
       const segments = directory.split('/').filter(Boolean);
       const folder = segments.pop() || directory || 'Unknown folder';
-      let prefix = '';
-      if (directory && directory !== '/') {
-        prefix = segments.length > 1 ? '…/' + segments.at(-1) + '/' : '/' + segments.map(part => part + '/').join('');
-      }
+      const prefix = segments.length ? '/' + segments.join('/') + '/' : directory && directory !== '/' ? '/' : '';
       const runtime = agentWire.agentRuntimeNames[item.runtimeId];
-      content.title = directory ? runtime + ' · ' + directory : runtime;
+      setSidebarLabel(content, directory ? runtime + ' · ' + directory : runtime);
       content.type = 'button';
       content.dataset.agentRow = id;
       content.setAttribute('aria-label', runtime + ' in ' + (directory || folder) + ', open agent');
@@ -32204,7 +32362,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       path.className = 'agent-path';
       const parent = document.createElement('span');
       parent.className = 'agent-prefix';
-      parent.textContent = prefix;
+      const directoryPrefix = document.createElement('bdi');
+      directoryPrefix.dir = 'ltr';
+      directoryPrefix.textContent = prefix;
+      parent.append(directoryPrefix);
       const project = document.createElement('span');
       project.className = 'agent-folder';
       project.textContent = folder;
@@ -32286,9 +32447,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const {panel, term} = session;
     const toggle = document.createElement('button');
     const view = document.createElement('section');
+    const history = document.createElement('div');
     const log = document.createElement('div');
+    const jump = document.createElement('button');
     let timer;
     let rendered;
+    let following = true;
     toggle.type = 'button';
     toggle.className = 'pane-share pane-agent-mode';
     toggle.setAttribute('aria-label', 'Agent chat view');
@@ -32298,9 +32462,34 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     panel.querySelector('.pane-actions').prepend(toggle);
     view.className = 'agent-chat-view';
     view.hidden = true;
+    history.className = 'agent-chat-history';
     log.className = 'agent-chat-log';
     log.setAttribute('aria-label', 'Live agent conversation');
     log.tabIndex = 0;
+    jump.type = 'button';
+    jump.className = 'agent-compose-button agent-chat-bottom';
+    jump.setAttribute('aria-label', 'Jump to bottom');
+    jump.title = 'Jump to bottom';
+    jump.hidden = true;
+    jump.append(controlIcon('up'));
+    history.append(log, jump);
+    const updateFollow = () => {
+      if (view.hidden || !log.clientHeight) return;
+      following = log.scrollHeight - log.clientHeight - log.scrollTop < 24;
+      jump.hidden = following;
+    };
+    log.addEventListener('scroll', updateFollow, {passive:true});
+    jump.addEventListener('click', () => {
+      following = true;
+      log.scrollTop = log.scrollHeight;
+      updateFollow();
+      log.focus({preventScroll:true});
+    });
+    const logResize = new ResizeObserver(() => {
+      if (following) log.scrollTop = log.scrollHeight;
+      updateFollow();
+    });
+    logResize.observe(log);
     const reconnect = document.createElement('button');
     reconnect.className = 'agent-compose-button agent-chat-reconnect';
     reconnect.type = 'button';
@@ -32357,7 +32546,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
     });
     const {form, box, prompt} = composer;
-    view.append(log, reconnect, form);
+    view.append(history, reconnect, form);
     if (picker) box.append(picker.panel);
     panel.querySelector('.pane-body').append(view);
 
@@ -32376,7 +32565,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const signature = JSON.stringify(messages);
       if (signature === rendered) return;
       rendered = signature;
-      const pinned = log.scrollHeight - log.clientHeight - log.scrollTop < 32;
+      const position = log.scrollTop;
       log.replaceChildren(...messages.map(({role, text}) => {
         const message = document.createElement('article');
         message.className = 'agent-chat-message';
@@ -32407,7 +32596,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         message.append(actions);
         return message;
       }));
-      if (pinned) log.scrollTop = log.scrollHeight;
+      log.scrollTop = following ? log.scrollHeight : position;
+      updateFollow();
     };
     const refresh = () => {
       if (!visiblePanes.has(session)) {
@@ -32445,6 +32635,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       focus:() => (writable() ? prompt : log).focus({preventScroll:true}),
       dispose() {
         output.dispose();
+        logResize.disconnect();
         terminalSubmit.close();
         picker?.close();
         composer.dispose();
@@ -32555,7 +32746,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   sidebarAgentAdd.addEventListener('click', () => {
     const hosts = agentHosts().filter(host => host.agentWorkspace && host.fileAccess);
     if (!hosts.length) return;
-    agentMachine.replaceChildren(...hosts.map(host => new Option(host.tab.title, String(host.id))));
+    agentMachine.replaceChildren(...hosts.map(host => new Option(host.tab.dataset.sidebarLabel, String(host.id))));
     if (canScanAgents(active)) {
       const preferred = hosts.find(host => sameAgentAccount(host, active));
       if (preferred) agentMachine.value = preferred.id;
@@ -33187,7 +33378,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       '<path stroke-linecap="round" stroke-linejoin="round" d="' + arrow + '"></path></svg>';
     const job = {session, view, button, arc:button.querySelector('.transfer-arc'), state:'running', bytes:0, finished:0, ...fields};
     button.addEventListener('click', () => showTransfer(job));
-    session.row.insertBefore(button, session.row.querySelector('.tab-mode'));
+    session.row.append(button);
     view.transfer = session.fileTransfer = job;
     closeFiles(true);
     showTransfer(job);
@@ -35600,7 +35791,56 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       installDialog.scrollTop = 0;
     });
   }
-  sidebarToggle.addEventListener('click', () => toggleSidebar(!sidebarOpen));
+  sidebarToggle.addEventListener('click', () => toggleSidebar(!sidebarOpen, true));
+  sidebarResize.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary || drag) return;
+    event.preventDefault();
+    hideSidebarTooltip();
+    sidebarGrab = {pointer:event.pointerId, x:event.clientX, width:sidebar.getBoundingClientRect().width};
+    sidebar.setAttribute('data-resizing', '');
+    sidebarResize.setPointerCapture(event.pointerId);
+  });
+  sidebarResize.addEventListener('pointermove', event => {
+    if (sidebarGrab?.pointer === event.pointerId) resizeSidebar(sidebarGrab.width + event.clientX - sidebarGrab.x, true);
+  });
+  sidebarResize.addEventListener('pointerup', event => {
+    if (sidebarGrab?.pointer !== event.pointerId) return;
+    const offset = event.clientX - sidebarGrab.x;
+    const width = sidebarGrab.width + offset;
+    sidebarGrab = null;
+    sidebar.removeAttribute('data-resizing');
+    if (Math.abs(offset) > 2) resizeSidebar(width);
+    else applySidebarSize();
+  });
+  sidebarResize.addEventListener('lostpointercapture', () => {
+    if (!sidebarGrab) return;
+    sidebarGrab = null;
+    sidebar.removeAttribute('data-resizing');
+    applySidebarSize();
+  });
+  sidebarResize.addEventListener('keydown', event => {
+    const widths = {Home:0, End:sidebarMaxWidth()};
+    const width = sidebar.getBoundingClientRect().width;
+    const step = event.shiftKey ? 36 : 16;
+    const requested = event.key === 'ArrowLeft' ? sidebarMode === 'icons' ? 0 : width - step
+      : event.key === 'ArrowRight' ? sidebarMode === 'icons' ? sidebarWidth || sidebarFullMinimum : width + step
+      : widths[event.key];
+    if (!Number.isFinite(requested)) return;
+    event.preventDefault();
+    resizeSidebar(requested);
+  });
+  sidebar.addEventListener('pointerover', event => {
+    if (event.pointerType !== 'touch') showSidebarTooltip(event.target.closest('[data-sidebar-label]'));
+  });
+  sidebar.addEventListener('pointerout', event => {
+    if (sidebarTooltipTarget?.contains(event.target) && !sidebarTooltipTarget.contains(event.relatedTarget)) hideSidebarTooltip();
+  });
+  sidebar.addEventListener('focusin', event => showSidebarTooltip(event.target.closest('[data-sidebar-label]')));
+  sidebar.addEventListener('focusout', event => {
+    if (sidebarTooltipTarget?.contains(event.target)) hideSidebarTooltip();
+  });
+  sidebar.addEventListener('keydown', event => { if (event.key === 'Escape') hideSidebarTooltip(); });
+  sidebar.querySelector('.sidebar-content').addEventListener('scroll', hideSidebarTooltip, {passive:true});
   for (const button of [addButton, sidebarAddButton]) {
     button.addEventListener('click', () => openConnect());
     button.addEventListener('pointerdown', event => beginDrag(event, null));
@@ -35782,7 +36022,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     updateQuickButtons();
   });
 
-  addEventListener('resize', updateViewport);
+  addEventListener('resize', () => {
+    updateViewport();
+    hideSidebarTooltip();
+    if (!sidebarGrab) applySidebarSize();
+  });
   window.visualViewport?.addEventListener('resize', updateViewport);
   window.visualViewport?.addEventListener('scroll', updateViewport);
   navigator.virtualKeyboard?.addEventListener('geometrychange', updateViewport);
@@ -35894,6 +36138,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   updateViewport();
+  restoreSidebar();
   addEventListener('hashchange', () => consumeInviteLink() || consumeRelayLink());
   const restoredPanes = restoreWorkspace();
   if (!consumeInviteLink() && !consumeRelayLink(restoredPanes)) {
