@@ -461,14 +461,116 @@ button.agent-row:focus-visible { outline-offset: -2px; }
 .agent-chat-message[data-role="user"] { margin-inline-start: auto; background: var(--selected); }
 .agent-chat-message[data-role="tool"] { color: var(--muted); background: var(--raised); }
 .agent-chat-compose {
-  display: flex;
-  align-items: end;
-  gap: 6px;
-  padding: 7px;
-  border-block-start: 1px solid var(--edge);
+  position: relative;
+  container-type: inline-size;
+  display: grid;
+  gap: 5px;
+  min-inline-size: 0;
+  width: min(100%, 72ch);
+  margin-inline: auto;
+  padding: 8px;
 }
-.agent-chat-compose[hidden] { display: none; }
-.agent-chat-compose textarea { flex: 1; min-inline-size: 0; resize: vertical; }
+.agent-compose-box {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "add input tools";
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 24px;
+  background: var(--raised);
+}
+.agent-compose-box:focus-within { border-color: var(--muted); }
+.agent-compose-box[data-multiline="true"] {
+  grid-template-areas: "input input input" "add . tools";
+  border-radius: 15px;
+}
+.agent-compose-input {
+  grid-area: input;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 32px;
+  margin: 0;
+  padding: 6px 7px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+}
+.agent-compose-box[data-multiline="true"] .agent-compose-input { padding-inline-end: 34px; }
+.agent-compose-box[data-expanded="true"] .agent-compose-input { min-block-size: min(38dvh, 500px); }
+.agent-compose-add { position: relative; grid-area: add; }
+.agent-compose-tools { grid-area: tools; display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 2px; }
+.agent-compose-button {
+  display: inline-grid;
+  place-items: center;
+  padding: 0 5px;
+  min-inline-size: 30px;
+  block-size: 30px;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: .75rem;
+}
+.agent-compose-button:hover:not(:disabled), .agent-compose-button[aria-pressed="true"] { background: var(--selected); color: var(--text); }
+.agent-compose-button:disabled { opacity: .4; }
+.agent-compose-button .control-icon { inline-size: 15px; block-size: 15px; }
+.agent-compose-send { background: var(--text); color: var(--panel); }
+.agent-compose-send:hover:not(:disabled) { background: var(--muted); color: var(--panel); }
+.agent-compose-expand { position: absolute; inset-block-start: 5px; inset-inline-end: 5px; }
+.agent-compose-menu {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: 0;
+  display: grid;
+  min-inline-size: max-content;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.agent-compose-menu button { text-align: start; justify-content: start; padding: 6px 9px; }
+.agent-compose-details, .agent-compose-mentions, .agent-chat-message-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.agent-compose-details:empty, .agent-compose-status:empty, .agent-chat-view [hidden] { display: none; }
+.agent-compose-status { margin-inline: 5px; color: var(--muted); overflow-wrap: anywhere; }
+.agent-compose-chip {
+  display: inline-flex;
+  max-inline-size: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: .75rem;
+}
+.agent-compose-chip .control-icon { inline-size: 12px; block-size: 12px; flex: none; }
+.agent-compose-chip[aria-selected="true"] { background: var(--selected); }
+.agent-chat-message pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-chat-message-actions { justify-content: end; margin-block-start: 3px; }
+.agent-chat-message-actions .agent-compose-button { min-inline-size: 24px; block-size: 24px; }
+@container (max-width: 330px) {
+  .agent-compose-box { grid-template-areas: "input input input" "add . tools"; border-radius: 15px; }
+}
+@media (max-width: 560px) {
+  #panes .terminal-panel[data-active="true"][data-agent-chat] {
+    position: absolute;
+    inset: 0;
+    z-index: 9;
+  }
+}
 .xterm .xterm-viewport { overflow-y: auto; }
 .pane-bar {
   justify-content: space-between;
@@ -1713,6 +1815,11 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   <symbol id="icon-folder" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2 4h4l1.5 2H14v6.5H2z" /></symbol>
   <symbol id="icon-monitor" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M1.5 2.5h13v9h-13zM8 11.5V14m-3 0h6" /></symbol>
   <symbol id="icon-terminal" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path stroke-linejoin="round" d="m4 5.5 3 2.5-3 2.5m5 0h3"/></symbol>
+  <symbol id="icon-chat-mic" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M4 7.5a4 4 0 0 0 8 0M8 11.5v2.5m-2 0h4"/></symbol>
+  <symbol id="icon-chat-wave" viewBox="0 0 16 16"><path d="M2 7v2m3-4v6m3-9v12m3-9v6m3-4v2"/></symbol>
+  <symbol id="icon-chat-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></symbol>
+  <symbol id="icon-chat-copy" viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M10 5V3.5A1.5 1.5 0 0 0 8.5 2h-5A1.5 1.5 0 0 0 2 3.5v5A1.5 1.5 0 0 0 3.5 10H5"/></symbol>
+  <symbol id="icon-chat-reply" viewBox="0 0 16 16"><path d="m6 3-4 4 4 4M2 7h7a4 4 0 0 1 4 4v2"/></symbol>
   <symbol id="icon-agent-chat" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M2 2.5h12v8H7l-3.5 3v-3H2zM5 6h6m-6 2h4"/></symbol>
   <symbol id="icon-file" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M4 2.5h5L12 6v7.5H4zM9 2.5V6h3" /></symbol>
   <symbol id="icon-serial" viewBox="0 0 16 16"><path stroke-linejoin="round" d="M8 12V2m-2 2 2-2 2 2M8 10H5L3 8V6m5 2h3l2-2V5M12 3h2v2h-2z" /><circle cx="3" cy="5" r="1" /><circle cx="8" cy="13.5" r="1.5" /></symbol>
@@ -2119,6 +2226,7 @@ SOFTWARE.
           <button id="files-new-folder" class="modal-button" type="button" disabled>New folder</button>
           <button id="files-refresh" class="modal-button" type="button" disabled>Refresh</button>
           <button id="files-launch-here" class="modal-button primary" type="button" hidden disabled>Launch here</button>
+      <button id="files-attach-path" class="modal-button primary" type="button" hidden>Attach selected path</button>
           <input id="files-picker" type="file" multiple hidden>
         </div>
         <div id="files-drop-controls" class="files-controls" hidden>
@@ -23014,6 +23122,378 @@ function compareFiles(a, b, {sort, descending, foldersFirst}) {
 window.TTYFileBrowser = {fileBreadcrumbs, fileEntry, fileMatches, compareFiles};
 })();
 </script>
+<script id="tty-agent-composer-transport">
+(() => {
+// The composer holds presentation state. The owning pane authorizes terminal input and files.
+function createAgentComposer({id, runtimeId, icon, submit, interrupt, model, attach, upload}) {
+  const node = (tag, className = '') => {
+    const element = document.createElement(tag);
+    element.className = className;
+    return element;
+  };
+  const button = (label, symbol, className = 'agent-compose-button') => {
+    const element = node('button', className);
+    element.type = 'button';
+    element.title = label;
+    element.setAttribute('aria-label', label);
+    if (symbol) element.append(icon(symbol));
+    else element.textContent = label;
+    return element;
+  };
+  const form = node('form', 'agent-chat-compose');
+  const connection = node('small', 'agent-compose-status');
+  const details = node('div', 'agent-compose-details');
+  const suggestions = node('div', 'agent-compose-mentions');
+  const notice = node('small', 'agent-compose-status');
+  const box = node('div', 'agent-compose-box');
+  const plus = node('div', 'agent-compose-add');
+  const menuButton = button('Add to message', 'plus');
+  const menu = node('div', 'agent-compose-menu');
+  const filePicker = node('input');
+  const uploadButton = button('Upload documents');
+  const pathButton = button('Attach host path');
+  const mentionButton = button('Mention the agent');
+  const prompt = node('textarea', 'agent-compose-input');
+  const tools = node('div', 'agent-compose-tools');
+  const modelButton = button('Model');
+  const mic = button('Dictate', 'chat-mic');
+  const voice = button('Start voice mode', 'chat-wave');
+  const stop = button('Interrupt the live agent', 'chat-stop');
+  stop.title = 'Send Ctrl+C to the live terminal';
+  const send = button('Send', 'up', 'agent-compose-button agent-compose-send');
+  const expand = button('Expand message box', 'expand', 'agent-compose-button agent-compose-expand');
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mentions = ['agent', runtimeId].filter((value, index, values) => values.indexOf(value) === index);
+  const measure = document.createElement('canvas').getContext('2d');
+  const paths = new Map();
+  let reply = null;
+  let connected = false;
+  let canAttach = false;
+  let expanded = false;
+  let multiline = false;
+  let pillWidth = 0;
+  let dismissed = false;
+  let selected = 0;
+  let options = [];
+  let recognition = null;
+  let voiceMode = false;
+  const events = new AbortController();
+  const signal = events.signal;
+
+  connection.setAttribute('role', 'status');
+  notice.setAttribute('role', 'status');
+  menuButton.setAttribute('aria-haspopup', 'menu');
+  menuButton.setAttribute('aria-expanded', 'false');
+  menu.id = `agent-compose-menu-${id}`;
+  menuButton.setAttribute('aria-controls', menu.id);
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Add to message');
+  menu.hidden = true;
+  for (const action of [uploadButton, pathButton, mentionButton]) action.setAttribute('role', 'menuitem');
+  menu.append(uploadButton, pathButton, mentionButton);
+  plus.append(menuButton, menu);
+  filePicker.type = 'file';
+  filePicker.multiple = filePicker.hidden = true;
+  prompt.rows = 1;
+  prompt.maxLength = 12000;
+  prompt.placeholder = 'Message the agent…';
+  prompt.setAttribute('aria-label', 'Agent message');
+  prompt.setAttribute('role', 'combobox');
+  prompt.setAttribute('aria-autocomplete', 'list');
+  suggestions.id = `agent-mentions-${id}`;
+  suggestions.setAttribute('role', 'listbox');
+  suggestions.setAttribute('aria-label', 'Mention an agent');
+  prompt.setAttribute('aria-controls', suggestions.id);
+  prompt.setAttribute('aria-expanded', 'false');
+  suggestions.hidden = true;
+  send.type = 'submit';
+  modelButton.hidden = !model;
+  modelButton.title = 'Open the live agent’s model command';
+  mic.hidden = voice.hidden = !Recognition;
+  mic.setAttribute('aria-pressed', 'false');
+  voice.setAttribute('aria-pressed', 'false');
+  expand.setAttribute('aria-expanded', 'false');
+  tools.append(modelButton, mic, stop, voice, send);
+  box.append(plus, prompt, tools, expand);
+  form.append(connection, details, suggestions, notice, box, filePicker);
+
+  function draftReady() {
+    return Boolean(prompt.value.trim() || paths.size);
+  }
+
+  function resize() {
+    if (!prompt.clientWidth) return;
+    const style = getComputedStyle(prompt);
+    const width = prompt.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    if (!multiline && !expanded) pillWidth = width;
+    if (measure) measure.font = style.font;
+    multiline = Boolean(prompt.value && (prompt.value.includes('\n') ||
+      measure && measure.measureText(prompt.value).width > (pillWidth || width) - 2));
+    box.dataset.multiline = String(multiline || expanded);
+    box.dataset.expanded = String(expanded);
+    expand.hidden = !(multiline || expanded);
+    prompt.style.height = 'auto';
+    prompt.style.height = Math.min(prompt.scrollHeight, Math.max(50, innerHeight * (expanded ? .48 : .27))) + 'px';
+  }
+
+  function controls() {
+    prompt.disabled = !connected;
+    uploadButton.disabled = pathButton.disabled = !canAttach || paths.size >= 8;
+    for (const control of [menuButton, stop, modelButton]) control.disabled = !connected;
+    send.disabled = !connected || !draftReady();
+    send.hidden = Boolean(Recognition && (!draftReady() || voiceMode));
+    voice.hidden = !Recognition || (!voiceMode && draftReady());
+    mic.disabled = !connected || voiceMode;
+    voice.disabled = !connected || Boolean(recognition && !voiceMode);
+  }
+
+  function mentionAtCaret() {
+    const end = prompt.selectionStart;
+    const match = /(?:^|\s)@([a-z0-9-]*)$/i.exec(prompt.value.slice(0, end));
+    return match ? {query:match[1], start:end - match[1].length - 1, end} : null;
+  }
+
+  function showMentions() {
+    const mention = mentionAtCaret();
+    options = connected && mention && !dismissed && document.activeElement === prompt
+      ? mentions.filter(value => value.startsWith(mention.query.toLowerCase())) : [];
+    selected = Math.min(selected, Math.max(0, options.length - 1));
+    suggestions.replaceChildren(...options.map((name, index) => {
+      const item = button('@' + name, null, 'agent-compose-chip');
+      item.id = `${suggestions.id}-${index}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(index === selected));
+      item.addEventListener('pointerdown', e => e.preventDefault());
+      item.addEventListener('click', () => completeMention(name));
+      return item;
+    }));
+    suggestions.hidden = !options.length;
+    prompt.setAttribute('aria-expanded', String(options.length > 0));
+    if (options.length) prompt.setAttribute('aria-activedescendant', `${suggestions.id}-${selected}`);
+    else prompt.removeAttribute('aria-activedescendant');
+  }
+
+  function changeDraft() {
+    dismissed = false;
+    selected = 0;
+    resize();
+    controls();
+    showMentions();
+  }
+
+  function completeMention(name) {
+    const mention = mentionAtCaret();
+    if (!mention) return;
+    prompt.focus();
+    prompt.setRangeText('@' + name + ' ', mention.start, mention.end, 'end');
+    changeDraft();
+    dismissed = true;
+    showMentions();
+  }
+
+  function setMenu(open) {
+    menu.hidden = !open;
+    menuButton.setAttribute('aria-expanded', String(open));
+  }
+
+  function showDetails() {
+    details.replaceChildren();
+    if (reply) {
+      const chip = button('Cancel reply', 'close', 'agent-compose-chip');
+      chip.prepend(document.createTextNode(reply.role === 'user' ? 'Replying to your message' : 'Replying to the agent'));
+      chip.addEventListener('click', () => { reply = null; showDetails(); });
+      details.append(chip);
+    }
+    for (const [path, name] of paths) {
+      const chip = button('Remove attachment ' + name, 'close', 'agent-compose-chip');
+      chip.prepend(document.createTextNode(name));
+      chip.title = path;
+      chip.addEventListener('click', () => { paths.delete(path); showDetails(); });
+      details.append(chip);
+    }
+    controls();
+  }
+
+  function deliver() {
+    if (!connected || !draftReady()) return;
+    const error = submit(prompt.value, [...paths.keys()], reply);
+    if (error) {
+      notice.textContent = error;
+      return;
+    }
+    notice.textContent = '';
+    paths.clear();
+    reply = null;
+    prompt.value = '';
+    showDetails();
+    changeDraft();
+    if (!voiceMode) prompt.focus({preventScroll:true});
+  }
+
+  function endVoice() {
+    const listening = recognition;
+    recognition = null;
+    voiceMode = false;
+    if (listening) listening.abort();
+    mic.setAttribute('aria-pressed', 'false');
+    voice.setAttribute('aria-pressed', 'false');
+    mic.setAttribute('aria-label', 'Dictate');
+    voice.setAttribute('aria-label', 'Start voice mode');
+    notice.textContent = '';
+    controls();
+  }
+
+  function listen(sendSpoken) {
+    if (recognition) return endVoice();
+    if (!Recognition || !connected) return;
+    const listener = new Recognition();
+    recognition = listener;
+    voiceMode = sendSpoken;
+    listener.continuous = true;
+    listener.interimResults = true;
+    if (document.documentElement.lang) listener.lang = document.documentElement.lang;
+    listener.onresult = event => {
+      if (recognition !== listener || !connected) return;
+      const interim = [];
+      const finalized = [];
+      for (let index = event.resultIndex; index < event.results.length; index++) {
+        const result = event.results[index];
+        (result.isFinal ? finalized : interim).push(result[0].transcript.trim());
+      }
+      if (finalized.some(Boolean)) {
+        prompt.value = [prompt.value.trimEnd(), ...finalized].filter(Boolean).join(' ').slice(0, prompt.maxLength);
+        changeDraft();
+        if (voiceMode) deliver();
+      }
+      if (interim.some(Boolean)) notice.textContent = interim.filter(Boolean).join(' ');
+      else if (!notice.textContent) notice.textContent = 'Listening…';
+    };
+    listener.onerror = event => {
+      if (recognition !== listener) return;
+      endVoice();
+      notice.textContent = event.error === 'not-allowed' ? 'Microphone access was denied.' : 'Speech input is unavailable.';
+    };
+    listener.onend = () => { if (recognition === listener) endVoice(); };
+    try {
+      listener.start();
+      mic.setAttribute('aria-pressed', String(!sendSpoken));
+      voice.setAttribute('aria-pressed', String(sendSpoken));
+      (sendSpoken ? voice : mic).setAttribute('aria-label', sendSpoken ? 'End voice mode' : 'Stop dictation');
+      notice.textContent = 'Listening…';
+      controls();
+    } catch (_) {
+      endVoice();
+      notice.textContent = 'Speech input is unavailable.';
+    }
+  }
+
+  menuButton.addEventListener('click', () => setMenu(menu.hidden), {signal});
+  document.addEventListener('pointerdown', event => { if (!plus.contains(event.target)) setMenu(false); }, {signal});
+  plus.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !menu.hidden) {
+      event.preventDefault();
+      setMenu(false);
+      menuButton.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setMenu(true);
+      const items = [...menu.querySelectorAll('button:not(:disabled)')];
+      const index = items.indexOf(document.activeElement);
+      const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? items.length - 1 : index - 1;
+      items[(next + items.length) % items.length]?.focus();
+    }
+  }, {signal});
+  function uploadItems(items) {
+    const files = items.slice(0, 8 - paths.size);
+    if (canAttach && files.length) upload(files, menuButton);
+  }
+
+  uploadButton.addEventListener('click', () => { setMenu(false); filePicker.click(); }, {signal});
+  filePicker.addEventListener('change', () => {
+    const files = [...filePicker.files];
+    filePicker.value = '';
+    uploadItems(files);
+  }, {signal});
+  pathButton.addEventListener('click', () => { setMenu(false); attach(menuButton); }, {signal});
+  mentionButton.addEventListener('click', () => {
+    setMenu(false);
+    prompt.focus();
+    const prefix = /\S$/.test(prompt.value.slice(0, prompt.selectionStart)) ? ' @' : '@';
+    prompt.setRangeText(prefix, prompt.selectionStart, prompt.selectionEnd, 'end');
+    changeDraft();
+  }, {signal});
+  expand.addEventListener('click', () => {
+    expanded = !expanded;
+    const label = expanded ? 'Collapse message box' : 'Expand message box';
+    expand.setAttribute('aria-expanded', String(expanded));
+    expand.setAttribute('aria-label', label);
+    expand.title = label;
+    expand.replaceChildren(icon(expanded ? 'collapse' : 'expand'));
+    resize();
+    prompt.focus({preventScroll:true});
+  }, {signal});
+  prompt.addEventListener('input', changeDraft, {signal});
+  for (const type of ['focus', 'select', 'focusout']) prompt.addEventListener(type, () => queueMicrotask(showMentions), {signal});
+  prompt.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (options.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      selected = (selected + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length;
+      showMentions();
+    } else if (options.length && ['Tab', 'Enter'].includes(event.key) && !event.shiftKey) {
+      event.preventDefault();
+      completeMention(options[selected]);
+    } else if (event.key === 'Escape' && options.length) {
+      dismissed = true;
+      showMentions();
+    } else if (event.key === 'Escape' && expanded) {
+      expand.click();
+    } else if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      deliver();
+    }
+  }, {signal});
+  form.addEventListener('submit', event => { event.preventDefault(); deliver(); }, {signal});
+  form.addEventListener('paste', event => {
+    const files = [...(event.clipboardData?.files || [])].slice(0, 8 - paths.size);
+    if (!files.length || !canAttach) return;
+    event.preventDefault();
+    uploadItems(files);
+  }, {signal});
+  stop.addEventListener('click', interrupt, {signal});
+  modelButton.addEventListener('click', () => model?.(), {signal});
+  mic.addEventListener('click', () => listen(false), {signal});
+  voice.addEventListener('click', () => listen(true), {signal});
+  const observer = new ResizeObserver(resize);
+  observer.observe(form);
+
+  controls();
+  return {
+    form, prompt, uploadItems,
+    update(online, files, status) {
+      connected = online;
+      canAttach = online && files;
+      connection.textContent = status;
+      connection.hidden = !status;
+      if (!online && recognition) endVoice();
+      controls();
+      resize();
+    },
+    addPaths(items) {
+      for (const {path, name} of items) {
+        if (paths.size >= 8) break;
+        paths.set(path, name);
+      }
+      showDetails();
+    },
+    replyTo(message) { reply = message; showDetails(); prompt.focus(); },
+    hide() { setMenu(false); dismissed = true; endVoice(); },
+    dispose() { endVoice(); events.abort(); observer.disconnect(); }
+  };
+}
+window.TTYAgentComposer = createAgentComposer;
+})();
+</script>
 <script id="tty-desktop-transport">
 (() => {
 function createTTYDesktop(TerminalSocket) {
@@ -30651,6 +31131,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     if (touchCloseRow === session.row) showTouchClose();
     paneLayout = previousLayout ?? replacePane(paneLayout, session, null);
     session.backgroundObserver.disconnect();
+    session.agentView?.dispose();
     session.term.dispose();
     session.row.remove();
     session.panel.remove();
@@ -30987,10 +31468,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const toggle = document.createElement('button');
     const view = document.createElement('section');
     const log = document.createElement('div');
-    const form = document.createElement('form');
-    const prompt = document.createElement('textarea');
-    const send = document.createElement('button');
-    const status = document.createElement('small');
     let timer;
     let rendered;
     toggle.type = 'button';
@@ -31005,45 +31482,92 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     log.className = 'agent-chat-log';
     log.setAttribute('aria-label', 'Live agent conversation');
     log.tabIndex = 0;
-    form.className = 'agent-chat-compose';
-    prompt.className = 'field';
-    prompt.rows = 2;
-    prompt.maxLength = 12000;
-    prompt.placeholder = 'Send a message';
-    prompt.setAttribute('aria-label', 'Agent message');
-    send.className = 'modal-button primary';
-    send.textContent = 'Send';
-    send.type = 'submit';
-    status.setAttribute('role', 'status');
-    form.append(prompt, send);
-    view.append(log, status, form);
-    panel.querySelector('.pane-body').append(view);
-
     const writable = () => matches() && !session.startingAgent && !session.ended && session.state === 'online' &&
       session.socket?.readyState === WebSocket.OPEN;
+    const supportedModel = runtimeId === 'codex' || runtimeId === 'claude-code';
+    const attach = (trigger, files = null) => {
+      if (!writable() || !session.fileAccess) return;
+      openFiles(session, trigger, files, null, items => {
+        if (matches()) composer.addPaths(items);
+      });
+    };
+    const composer = window.TTYAgentComposer({
+      id:session.id, runtimeId, icon:controlIcon,
+      attach:trigger => attach(trigger),
+      upload:(files, trigger) => attach(trigger, files),
+      interrupt() { if (writable()) writeBytes(session, Uint8Array.of(3)); },
+      model:supportedModel ? () => {
+        if (!writable()) return;
+        switchView(false);
+        term.paste('/model');
+        live('Press Enter in the terminal to open the model picker.');
+      } : null,
+      submit(input, paths, reply) {
+        if (!writable()) return 'The attached agent terminal is unavailable.';
+        const clean = value => value.replace(/\r\n?/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
+        const message = clean(input).trim();
+        if (message.includes('\n') && !term.modes.bracketedPasteMode) return 'The remote terminal currently accepts one line at a time.';
+        const context = [reply && 'Replying to: ' + JSON.stringify(clean(reply.text).slice(0, 1600)),
+          paths.length && 'Host paths: ' + paths.map(path => JSON.stringify(clean(path))).join(', '), message].filter(Boolean);
+        if (!context.length) return 'Enter a message or attach a host path.';
+        clearModifiers();
+        term.paste(context.join(term.modes.bracketedPasteMode ? '\n' : ' '));
+        writeBytes(session, encoder.encode('\r'));
+        return '';
+      }
+    });
+    const {form, prompt} = composer;
+    view.append(log, form);
+    panel.querySelector('.pane-body').append(view);
+
     const render = () => {
       if (view.hidden || !panel.isConnected) return;
       const connected = writable();
-      send.disabled = prompt.disabled = !connected;
-      if (!connected) status.textContent = session.startingAgent
-        ? 'Waiting for the agent terminal to open.' : 'The attached agent terminal is unavailable.';
-      else if (status.textContent === 'The attached agent terminal is unavailable.' ||
-        status.textContent === 'Waiting for the agent terminal to open.') status.textContent = '';
+      composer.update(connected, session.fileAccess, connected ? '' : session.startingAgent
+        ? 'Waiting for the agent terminal to open.' : 'The attached agent terminal is unavailable.');
       const messages = agentWire.agentTerminalMessages(term.buffer.active, runtimeId);
       const signature = JSON.stringify(messages);
       if (signature === rendered) return;
       rendered = signature;
       const pinned = log.scrollHeight - log.clientHeight - log.scrollTop < 32;
       log.replaceChildren(...messages.map(({role, text}) => {
-        const message = document.createElement('pre');
+        const message = document.createElement('article');
         message.className = 'agent-chat-message';
         message.dataset.role = role;
-        message.textContent = text;
+        const content = document.createElement('pre');
+        content.textContent = text;
+        const actions = document.createElement('div');
+        actions.className = 'agent-chat-message-actions';
+        const reply = document.createElement('button');
+        reply.type = 'button';
+        reply.className = 'agent-compose-button';
+        reply.setAttribute('aria-label', role === 'user' ? 'Reply to your message' : 'Reply to the agent');
+        reply.title = reply.getAttribute('aria-label');
+        reply.append(controlIcon('chat-reply'));
+        reply.addEventListener('click', () => composer.replyTo({role, text}));
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'agent-compose-button';
+        copy.setAttribute('aria-label', 'Copy message');
+        copy.title = 'Copy message';
+        copy.append(controlIcon('chat-copy'));
+        copy.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            live('Message copied.');
+          } catch (_) { live('Clipboard access is unavailable.'); }
+        });
+        actions.append(reply, copy);
+        message.append(content, actions);
         return message;
       }));
       if (pinned) log.scrollTop = log.scrollHeight;
     };
     const refresh = () => {
+      if (!visiblePanes.has(session)) {
+        composer.hide();
+        return;
+      }
       if (timer || view.hidden) return;
       timer = setTimeout(() => {
         timer = null;
@@ -31058,34 +31582,21 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       toggle.replaceChildren(controlIcon(open ? 'terminal' : 'agent-chat'));
       render();
       if (open) (writable() ? prompt : log).focus({preventScroll:true});
-      else term.focus();
+      else { composer.hide(); term.focus(); }
     };
     const output = term.onWriteParsed(refresh);
     session.agentView = {runtimeId, matches, refresh, switchView, view,
+      attachFiles:composer.uploadItems,
       focus:() => (writable() ? prompt : log).focus({preventScroll:true}),
       dispose() {
         output.dispose();
+        composer.dispose();
         clearTimeout(timer);
         panel.removeAttribute('data-agent-chat');
         toggle.remove();
         view.remove();
       }};
     toggle.addEventListener('click', () => switchView(view.hidden));
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      if (!writable()) return;
-      const message = prompt.value.replace(/\r\n?/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
-      if (!message.trim()) return;
-      if (message.includes('\n') && !term.modes.bracketedPasteMode) {
-        status.textContent = 'The remote terminal currently accepts one line at a time.';
-        return;
-      }
-      clearModifiers();
-      term.paste(message);
-      writeBytes(session, encoder.encode('\r'));
-      prompt.value = '';
-      status.textContent = '';
-    });
   }
 
   const agentLaunchDialog = $('agent-launch-dialog');
@@ -31668,6 +32179,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('files-upload').disabled = $('files-download').disabled = $('files-refresh').disabled = !available;
     $('files-new-folder').disabled = $('files-create-submit').disabled = !available || !view.folders;
     $('files-launch-here').disabled = !available || !view.launch;
+    $('files-attach-path').disabled = !available || !view.attachment || Boolean(view.dropped) || !view.selection;
     $('files-drop-upload').disabled = !available || !view.plan ||
       (!view.folders && view.dropped.some(item => item.isDirectory));
     $('files-preview-download').disabled = $('files-preview-upload').disabled = !available;
@@ -31780,6 +32292,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     view.op = null;
     job.view = null;
     view.socket?.close();
+    if (state === 'complete' && job.direction === 'Upload' && view.attachment) {
+      const base = view.uploadPath.replace(/\/$/, '');
+      view.attachment(view.uploadRoots.map(({name}) => ({name, path:base + '/' + name})));
+      if (shownTransfer === job) hideTransfer();
+    }
     syncTransfer(job);
     if (shownTransfer !== job && job.session.row.isConnected) live(message);
   }
@@ -33050,16 +33567,24 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     button.setAttribute('aria-pressed', 'true');
     button.closest('.file-row').setAttribute('data-selected', '');
     $('files-count').textContent = fileSelectionLabel(view);
+    updateFileControls(view);
   }
 
   function openFileItem(view, item) {
     if (view.op) return;
     if (item.kind === 'folder') listFiles(view, item.ref);
+    else if (view.attachment && !view.dropped) attachFileItem(view, item);
     else showFilePreview(view, item);
   }
 
+  function attachFileItem(view, item) {
+    if (!view.attachment || !item?.path || view.op) return;
+    closeFiles();
+    view.attachment([{name:item.name, path:item.path}]);
+  }
+
   function wireFileRow(view, item, row, button, expand) {
-    if (view.launch) {
+    if (view.launch || view.attachment && !view.dropped) {
       button.addEventListener('click', event => {
         if (view.op) return;
         selectFile(view, item, button);
@@ -33324,26 +33849,27 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     socket.onclose = ({secureError} = {}) => fileSocketLost(view, socket, secureError);
   }
 
-  function openFiles(session, trigger, dropped = null, launch = null) {
+  function openFiles(session, trigger, dropped = null, launch = null, attachment = null) {
     if (filesView || session.state !== 'online' || !session.resume) return;
     if (session.fileTransfer?.state === 'running') {
       showTransfer(session.fileTransfer);
       return;
     }
-    const view = {session, trigger, location:null, expanded:new Set(), tree:new Map(), dropped, launch, op:null,
+    const view = {session, trigger, location:null, expanded:new Set(), tree:new Map(), dropped, launch, attachment, op:null,
       history:[], historyIndex:-1, recent:[], renderLimit:250};
     filesView = view;
     toggleFileSearch(false);
     updateFileAppearance();
     $('files-title').textContent = launch ? 'Choose a folder for ' + agentWire.agentRuntimeNames[launch.runtimeId]
-      : dropped ? 'Upload dropped files' : 'Files';
+      : dropped ? 'Upload dropped files' : attachment ? 'Attach a host path' : 'Files';
     $('files-drop-controls').hidden = $('files-drop-summary').hidden = !dropped;
     $('files-drop-contents').hidden = $('files-create').hidden = true;
     $('files-folder-name').value = '';
     $('files-refresh').hidden = $('files-search-toggle').hidden = Boolean(dropped);
-    $('files-upload').hidden = $('files-download').hidden = Boolean(dropped || launch);
-    $('files-new-folder').hidden = Boolean(launch);
+    $('files-upload').hidden = $('files-download').hidden = Boolean(dropped || launch || attachment);
+    $('files-new-folder').hidden = Boolean(launch || attachment && !dropped);
     $('files-launch-here').hidden = !launch;
+    $('files-attach-path').hidden = !attachment || Boolean(dropped);
     filesList.setAttribute('aria-label', dropped || launch ? 'Directories' : 'Files and folders');
     if (dropped) {
       const hasFolder = dropped.some(item => item.isDirectory);
@@ -33432,7 +33958,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       event.stopPropagation();
       const session = fileDropTarget(event);
       setFileDropPane();
-      if (session && files.length) openFiles(session, session.fileButton, files);
+      if (session && files.length) {
+        if (event.target instanceof Element && event.target.closest('.agent-chat-view') && session.agentView) {
+          session.agentView.attachFiles(files);
+        } else openFiles(session, session.fileButton, files);
+      }
     }, {capture:true});
     document.addEventListener('dragend', () => setFileDropPane(), {capture:true});
     window.addEventListener('blur', () => setFileDropPane());
@@ -33452,6 +33982,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
     $('files-close').addEventListener('click', () => closeFiles());
     $('files-drop-cancel').addEventListener('click', () => closeFiles());
+    $('files-attach-path').addEventListener('click', () => {
+      if (filesView && !$('files-attach-path').disabled) attachFileItem(filesView, filesView.selection);
+    });
     $('files-launch-here').addEventListener('click', () => {
       const view = filesView;
       if (!view?.launch || $('files-launch-here').disabled) return;

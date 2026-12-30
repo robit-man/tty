@@ -30,6 +30,10 @@ try {
     if (!process.env.TTY_LIVE) await page.route(site, route => route.fulfill({body:pageHTML, contentType:'text/html'}));
     await page.addInitScript(({supported, desktop, fixture}) => {
       const state = window.agentFixture = {requests:[], terminalKeys:[], desktopRequests:[], forks:[]};
+      window.SpeechRecognition = class {
+        start() { state.voice = this; }
+        abort() { if (state.voice === this) state.voice = null; }
+      };
       class Socket {
         readyState = WebSocket.CONNECTING;
 
@@ -175,10 +179,53 @@ try {
       await main.getByRole('button', {name:'Agent chat view'}).click();
       const prompt = main.getByLabel('Agent message');
       const send = main.getByRole('button', {name:'Send', exact:true});
+      const composer = main.locator('.agent-compose-box');
+      await prompt.fill('first line\nsecond line');
+      assert.equal(await composer.getAttribute('data-multiline'), 'true');
+      await main.getByRole('button', {name:'Expand message box'}).click();
+      assert.equal(await composer.getAttribute('data-expanded'), 'true');
+      await prompt.press('Escape');
+      assert.equal(await composer.getAttribute('data-expanded'), 'false');
+      assert.equal(await prompt.inputValue(), 'first line\nsecond line');
+      await prompt.fill('');
+      await main.getByRole('button', {name:'Add to message'}).click();
+      await main.getByRole('menuitem', {name:'Mention the agent'}).click();
+      await main.getByRole('option', {name:'@agent'}).waitFor();
+      await prompt.press('Tab');
+      assert.equal(await prompt.inputValue(), '@agent ');
       await prompt.fill('queued for the attached qtty');
-      await send.click();
+      await prompt.press('Enter');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
         'fixture-input-after-dockqueued for the attached qtty\r');
+
+      const speak = text => page.evaluate(text => {
+        const result = [{transcript:text}];
+        result.isFinal = true;
+        window.agentFixture.voice.onresult({resultIndex:0, results:[result]});
+      }, text);
+      await main.getByRole('button', {name:'Dictate', exact:true}).click();
+      await speak('draft from dictation');
+      assert.equal(await prompt.inputValue(), 'draft from dictation');
+      await main.getByRole('button', {name:'Stop dictation'}).click();
+      await prompt.fill('');
+      await main.getByRole('button', {name:'Start voice mode'}).click();
+      await speak('voice message');
+      assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
+        'fixture-input-after-dockqueued for the attached qtty\rvoice message\r');
+      await main.getByRole('button', {name:'End voice mode'}).click();
+
+      await page.evaluate(() => window.agentFixture.terminal.reply(new TextEncoder().encode('Assistant: fixture answer\r\n').buffer));
+      await main.getByRole('button', {name:'Reply to the agent'}).last().click();
+      await prompt.fill('follow-up');
+      await send.click();
+      assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
+        'fixture-input-after-dockqueued for the attached qtty\rvoice message\rReplying to: "fixture answer" follow-up\r');
+
+      await main.getByRole('button', {name:'Model', exact:true}).click();
+      await composer.waitFor({state:'hidden'});
+      assert((await page.evaluate(() => window.agentFixture.terminalKeys.join(''))).endsWith('follow-up\r/model'));
+      await main.getByRole('button', {name:'Agent chat view'}).click();
+      await prompt.fill('Draft preserved after disconnect');
       await page.evaluate(() => window.agentFixture.terminal.reply(new TextEncoder().encode('\x1b]5379;qtty;\x07').buffer));
       await main.getByText('The attached agent terminal is unavailable.').waitFor();
       assert(await prompt.isDisabled());

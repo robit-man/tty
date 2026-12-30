@@ -56,6 +56,7 @@ for (const [name, install] of [
   ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
   ['tty-file-browser', 'window.TTYFileBrowser = {fileBreadcrumbs, fileEntry, fileMatches, compareFiles};'],
   ['tty-agent-wire', 'window.TTYAgentWire = {agentRuntimeNames, fetchAgentInventory, fetchAgentOptions, agentHelpOptions, agentTerminalMessages};'],
+  ['tty-agent-composer', 'window.TTYAgentComposer = createAgentComposer;'],
   ['tty-desktop', 'window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);']
 ]) {
   const source = (await readFile(new URL('../shared/' + name + '.mjs', import.meta.url), 'utf8')).replace(/^export /gm, '');
