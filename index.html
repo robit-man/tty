@@ -27984,6 +27984,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function writeBytes(session, bytes) {
     if (!bytes.length) return;
+    if (session.startingAgent) {
+      const pending = session.startingAgent;
+      if (pending.length + bytes.length <= resumeInputLimit) {
+        pending.chunks.push(bytes);
+        pending.length += bytes.length;
+      } else live('The agent terminal is still opening. Wait for its output before sending more input.');
+      return;
+    }
     if (session.quickPane && !session.passwordPill.hidden) {
       session.dismissedSudoPrompt = session.sudoPromptOffset;
       session.passwordPill.hidden = true;
@@ -28450,7 +28458,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (kind !== 'qtty' || (name && !qttyName.test(name))) return true;
       const previousName = session.qtty;
       session.qtty = name || null;
-      if (session.qtty !== previousName) renderAgents();
+      if (session.qtty !== previousName) {
+        session.qttyRevision = (session.qttyRevision || 0) + 1;
+        session.agentView?.refresh();
+        renderAgents();
+      }
       desktop.persistSource(session);
       if (session.rejoinName && name === session.rejoinName) completeRejoin(session, true);
       if (name && session.agentInventory?.error === 'AUTH_REQUIRED') void scanAgents(session);
@@ -29116,7 +29128,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const {host, key, id, secret} = parent.resume;
     const session = addSession(parent.user, host, target);
     nextSession++;
-    if (agent?.id) session.capturedAgent = agent.id;
     if (source) {
       session.desktopView = true;
       session.pendingDesktopSource = source;
@@ -29147,6 +29158,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       updateStatus();
       return;
     }
+    if (agent) session.startingAgent = {chunks:[], length:0};
     session.socket = socket;
     session.timer = setTimeout(() => fail('The new terminal didn’t open in time.'), 20000);
     socket.onopen = () => {
@@ -29173,7 +29185,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         clearTimeout(session.timer);
         session.state = 'online';
         startResume(session, host, key, message);
-        if (agent) enableAgentChat(session, runtimeId, Boolean(agent.runtimeId));
+        if (agent?.id) session.capturedAgent = {id:agent.id, resume:session.resume?.id};
+        if (agent) enableAgentChat(session, runtimeId, true);
         session.liveLogin = parent.liveLogin;
         session.restartProfile = parent.quickPane?.profile || parent.restartProfile;
         if (quickWorkspace?.data.profiles.some(profile => profile.id === session.restartProfile)) {
@@ -29188,7 +29201,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (source) rememberPanePreference(session, 'desktop', true);
         updateStatus();
         fitTerminal(session);
-        live(agent ? 'Agent terminal opened.' : 'Session ' + session.id + ' forked from session ' + parent.id + '.');
+        if (!agent) live('Session ' + session.id + ' forked from session ' + parent.id + '.');
       } else if (message?.type === 'error' && session.state === 'connecting') {
         fail(typeof message.message === 'string' ? message.message.slice(0, 200) : 'The gateway refused the fork.');
       } else {
@@ -29462,6 +29475,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function receiveOutput(session, data) {
     const bytes = new Uint8Array(data);
+    if (bytes.length && session.startingAgent) {
+      const {chunks} = session.startingAgent;
+      session.startingAgent = null;
+      for (const input of chunks) writeBytes(session, input);
+      live('Agent terminal opened.');
+    }
     recordTraffic(session, 'rx', bytes.length);
     const resume = session.resume;
     if (resume?.multipath) {
@@ -30584,6 +30603,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   addEventListener('pageshow', probeLinks);
 
   function endSocket(session) {
+    session.startingAgent = null;
     session.cancelQuick?.();
     if (filesView?.session === session) closeFiles();
     discardTransfer(session);
@@ -30788,7 +30808,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function agentTerminal(host, item) {
     return host && item && sessions.find(session => canScanAgents(session) && sameAgentAccount(host, session)
-      && (session.capturedAgent === item.id || (item.qtty && session.qtty === item.qtty)));
+      && (session.capturedAgent?.id === item.id && session.capturedAgent.resume === session.resume.id
+        || item.qtty && session.qtty === item.qtty));
   }
 
   function canCaptureAgent(host, item) {
@@ -30874,7 +30895,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       const place = position => {
         const {owner, observation, pane} = current();
         if (pane) {
+          if (pane.desktopView || desktop.isOpen(pane)) {
+            desktop.disconnect(pane);
+            pane.desktopView = false;
+            pane.setTabMode('terminal');
+            delete pane.pendingDesktopSource;
+            rememberPanePreference(pane, 'desktop', false);
+          }
           enableAgentChat(pane, target.runtimeId);
+          if (pane.agentView?.view.hidden === false) pane.agentView.switchView(false);
           if (position) dockSession(pane, position.target, position.axis, position.first);
           else setActive(pane, true);
           return;
@@ -30941,8 +30970,16 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
-  function enableAgentChat(session, runtimeId, launched = false) {
-    if (!runtimeId || session.agentView) return;
+  function enableAgentChat(session, runtimeId, dedicated = false) {
+    const resumeId = session.resume?.id;
+    if (!runtimeId || !resumeId) return;
+    const attachment = dedicated || session.capturedAgent?.resume === resumeId;
+    const name = session.qtty;
+    const revision = session.qttyRevision;
+    const matches = () => session.resume?.id === resumeId &&
+      (attachment || Boolean(name && session.qtty === name && session.qttyRevision === revision));
+    if (session.agentView?.runtimeId === runtimeId && session.agentView.matches()) return;
+    session.agentView?.dispose();
     const {panel, term} = session;
     const toggle = document.createElement('button');
     const view = document.createElement('section');
@@ -30951,8 +30988,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const prompt = document.createElement('textarea');
     const send = document.createElement('button');
     const status = document.createElement('small');
-    const resumeId = launched ? session.resume?.id : null;
-    let qttyName;
     let timer;
     let rendered;
     toggle.type = 'button';
@@ -30968,7 +31003,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     log.setAttribute('aria-label', 'Live agent conversation');
     log.tabIndex = 0;
     form.className = 'agent-chat-compose';
-    form.hidden = !launched;
     prompt.className = 'field';
     prompt.rows = 2;
     prompt.maxLength = 12000;
@@ -30978,19 +31012,20 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     send.textContent = 'Send';
     send.type = 'submit';
     status.setAttribute('role', 'status');
-    if (!launched) status.textContent = 'Switch to terminal to type into this session.';
     form.append(prompt, send);
     view.append(log, status, form);
     panel.querySelector('.pane-body').append(view);
 
-    const writable = () => {
-      if (!qttyName && session.resume?.id === resumeId) qttyName = session.qtty;
-      return Boolean(resumeId && session.resume?.id === resumeId && qttyName && session.qtty === qttyName
-        && session.state === 'online' && session.socket?.readyState === WebSocket.OPEN);
-    };
+    const writable = () => matches() && !session.startingAgent && !session.ended && session.state === 'online' &&
+      session.socket?.readyState === WebSocket.OPEN;
     const render = () => {
       if (view.hidden || !panel.isConnected) return;
-      send.disabled = prompt.disabled = !writable();
+      const connected = writable();
+      send.disabled = prompt.disabled = !connected;
+      if (!connected) status.textContent = session.startingAgent
+        ? 'Waiting for the agent terminal to open.' : 'The attached agent terminal is unavailable.';
+      else if (status.textContent === 'The attached agent terminal is unavailable.' ||
+        status.textContent === 'Waiting for the agent terminal to open.') status.textContent = '';
       const messages = agentWire.agentTerminalMessages(term.buffer.active, runtimeId);
       const signature = JSON.stringify(messages);
       if (signature === rendered) return;
@@ -31022,8 +31057,16 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (open) (writable() ? prompt : log).focus({preventScroll:true});
       else term.focus();
     };
-    session.agentView = {refresh, switchView, view, focus:() => (writable() ? prompt : log).focus({preventScroll:true})};
-    term.onWriteParsed(refresh);
+    const output = term.onWriteParsed(refresh);
+    session.agentView = {runtimeId, matches, refresh, switchView, view,
+      focus:() => (writable() ? prompt : log).focus({preventScroll:true}),
+      dispose() {
+        output.dispose();
+        clearTimeout(timer);
+        panel.removeAttribute('data-agent-chat');
+        toggle.remove();
+        view.remove();
+      }};
     toggle.addEventListener('click', () => switchView(view.hidden));
     form.addEventListener('submit', event => {
       event.preventDefault();

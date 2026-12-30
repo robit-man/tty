@@ -164,6 +164,26 @@ try {
         await page.locator('#terminal-3 .agent-status-view').getByText(/omnius-project/).waitFor();
       }
 
+      if (desktop) {
+        await page.setViewportSize({width:960, height:844});
+        await main.getByRole('button', {name:'Open desktop for terminal pane 1'}).click();
+        await page.locator('#terminal-1[data-desktop]').waitFor();
+        await codexRow.press('Enter');
+        await page.locator('#terminal-1[data-desktop]').waitFor({state:'detached'});
+      }
+
+      await main.getByRole('button', {name:'Agent chat view'}).click();
+      const prompt = main.getByLabel('Agent message');
+      const send = main.getByRole('button', {name:'Send', exact:true});
+      await prompt.fill('queued for the attached qtty');
+      await send.click();
+      assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
+        'fixture-input-after-dockqueued for the attached qtty\r');
+      await page.evaluate(() => window.agentFixture.terminal.reply(new TextEncoder().encode('\x1b]5379;qtty;\x07').buffer));
+      await main.getByText('The attached agent terminal is unavailable.').waitFor();
+      assert(await prompt.isDisabled());
+      assert(await send.isDisabled());
+
       await page.evaluate(() => window.agentFixture.terminal.close());
       await list.waitFor({state:'hidden'});
       await status.getByRole('status').getByText('Host disconnected', {exact:true}).waitFor();
