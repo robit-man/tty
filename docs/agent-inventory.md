@@ -1,6 +1,8 @@
 # Agent inventory
 
-Sign in to a Linux Quick Tunnel host with agent inventory support and open the session sidebar. Running candidates appear below the terminal panes, separated by a divider. Each row shows the reported project or working folder, a shortened parent path, and the framework mark. Click an agent row to open it, or drag it onto the workspace to choose its docking position. TTY docks an existing terminal pane or attaches to an exact detached QTTY session on a compatible host. A process without an available terminal connection opens a pane with its live inventory status.
+Sign in to a Linux Quick Tunnel host with agent inventory support and open the session sidebar. Running candidates appear below the terminal panes, separated by a divider. Each row shows the reported project or working folder, a shortened parent path, and the framework mark. Click an agent row to open it, or drag it onto the workspace to choose its docking position. TTY docks an existing pane or opens an exact QTTY, tmux, or GNU Screen terminal on a compatible host.
+
+For graphical terminals such as GNOME Terminal, select the agent's window from the host's Desktop source picker. The selected window's display and input use the existing desktop connection. If the host has neither a terminal bridge nor Desktop access for that process, TTY displays its inventory status.
 
 The bottom plus button opens the launcher. Choose a signed-in machine and an installed framework. TTY reads the framework's current CLI help on that machine and renders its advertised options. The Files browser chooses the remote folder, and **Launch here** opens the new agent in a QTTY terminal.
 

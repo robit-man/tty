@@ -12,8 +12,9 @@ export function createTTYDesktop(TerminalSocket) {
       selection = sourcePreference(session);
       selections.set(session, selection);
     }
-    if (source) selection.remember(source, false);
-    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session), hooks, null, Boolean(source)));
+    if (source && source !== 'terminal') selection.remember(source, false);
+    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session), hooks, null,
+      source === 'terminal' ? 'terminal' : Boolean(source)));
     return true;
   }
   return {
@@ -1419,7 +1420,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       peer.tileLimit = peer.webp && Number.isSafeInteger(reply.tileLimit) ? Math.min(512, reply.tileLimit) : 64;
       const candidate = view.candidate === peer;
       if (!candidate) {
-        if (!peer.sources.some(source => source.id === selectedSource)) {
+        if (awaitingSource === 'terminal' && (peer.backend === 'rdp' || peer.backend === 'vnc')) awaitingSource = false;
+        if (awaitingSource !== 'terminal' && !peer.sources.some(source => source.id === selectedSource)) {
           const saved = await selection.restore(peer.sources);
           if (closed || view.peer !== peer) return;
           selectedSource = saved?.id ?? '';
@@ -1431,7 +1433,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         control.disabled = !peer.canControl;
         control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
         if (awaitingSource) {
-          status.textContent = 'The dropped desktop source is unavailable. Choose a source.';
+          if (awaitingSource === 'terminal') {
+            status.textContent = 'Choose the terminal window for this agent.';
+            sourceMenu.hidden = false;
+            sources.setAttribute('aria-expanded', 'true');
+            updateSourceMenu(peer);
+          } else status.textContent = 'The dropped desktop source is unavailable. Choose a source.';
           notice.hidden = false;
           control.disabled = true;
           return;
@@ -1466,7 +1473,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       const previous = selectedSource;
       peer.sources = sourceList(reply.sources);
       if (awaitingSource) {
-        const saved = await selection.restore(peer.sources);
+        const saved = awaitingSource === 'terminal' ? null : await selection.restore(peer.sources);
         if (closed || view.peer !== peer) return;
         if (saved) {
           selectedSource = saved.id;

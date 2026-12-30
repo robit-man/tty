@@ -20,14 +20,16 @@ fixture.result.sessions.push(
   {...tmux, id:'f'.repeat(32), runtimeId:'omnius', cwd:'/home/fixture/projects/omnius-project'}
 );
 try {
-  for (const supported of [false, true]) {
+  for (const mode of ['legacy', 'inventory', 'desktop']) {
+    const supported = mode !== 'legacy';
+    const desktop = mode === 'desktop';
     const page = await browser.newPage({viewport:{width:390, height:844}});
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     if (!process.env.TTY_LIVE) await page.route(site, route => route.fulfill({body:pageHTML, contentType:'text/html'}));
-    await page.addInitScript(({supported, fixture}) => {
-      const state = window.agentFixture = {requests:[], terminalKeys:[]};
+    await page.addInitScript(({supported, desktop, fixture}) => {
+      const state = window.agentFixture = {requests:[], terminalKeys:[], desktopSelections:[]};
       class Socket {
         readyState = WebSocket.CONNECTING;
 
@@ -54,8 +56,29 @@ try {
             state.terminal = this;
             if (supported && request.agent_control_v1 !== true) throw new Error('Agent capability was not offered.');
             this.reply({type:'ready', v:1, session:'a'.repeat(32), resume:'A'.repeat(43),
-              ...(supported ? {agent_control_v1:true} : {})});
+              ...(supported ? {agent_control_v1:true} : {}), desktop});
             this.reply(new TextEncoder().encode('\x1b]5379;qtty;fixture\x07').buffer);
+          }
+          if (request.type === 'fork' && desktop) {
+            this.reply({type:'ready', v:1, session:'b'.repeat(32), resume:'B'.repeat(43), desktop:true});
+          }
+          if (request.type === 'desktop' && desktop) {
+            this.reply({type:'desktop-ready', backend:'x11', control:true, sources:[
+              {id:'desktop', title:'Full desktop'}, {id:'71', title:'Pi terminal'}
+            ]});
+          }
+          if (request.type === 'desktop-select' && desktop) {
+            state.desktopSelections.push(request.source);
+            this.reply({type:'desktop-selected', source:request.source});
+          }
+          if (request.type === 'desktop-frame' && desktop) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 400;
+            canvas.height = 240;
+            const jpeg = atob(canvas.toDataURL('image/jpeg').split(',')[1]);
+            const bytes = Uint8Array.from(jpeg, character => character.charCodeAt(0)).buffer;
+            this.reply({type:'desktop-frame', bytes:bytes.byteLength});
+            this.reply(bytes);
           }
           if (request.type === 'ping') this.reply({type:'pong', in:0});
           if (request.type === 'agent-control') {
@@ -70,7 +93,7 @@ try {
         }
       }
       Object.defineProperty(window, 'TTYTerminalSocket', {get:() => Socket, set() {}});
-    }, {supported, fixture});
+    }, {supported, desktop, fixture});
     await page.goto(site);
     await page.locator('#endpoint').fill(site + '#tty=v3.' + 'a'.repeat(64) + '.' + 'A'.repeat(43));
     await page.locator('#username').fill('fixture');
@@ -132,6 +155,17 @@ try {
       assert.equal(await page.locator('#panes .terminal-panel').count(), 1);
       const pi = list.getByRole('button', {name:/Pi in .*pi-project, open agent/});
       await dragToWorkspace(await pi.locator('.agent-folder').boundingBox(), await main.boundingBox());
+      if (desktop) {
+        const remote = page.locator('#terminal-2');
+        await remote.getByText('Choose the terminal window for this agent.').waitFor();
+        assert.deepEqual(await page.evaluate(() => window.agentFixture.desktopSelections), []);
+        await remote.getByRole('button', {name:'Pi terminal', exact:true}).click();
+        await remote.locator('.desktop-screen').waitFor();
+        assert.deepEqual(await page.evaluate(() => window.agentFixture.desktopSelections), ['71']);
+        assert.deepEqual(errors, []);
+        await page.close();
+        continue;
+      }
       const status = page.locator('#terminal-2');
       await status.getByRole('status').getByText('Running', {exact:true}).waitFor();
       assert.equal(await page.locator('#panes > .pane-split[data-axis="row"]').count(), 1);

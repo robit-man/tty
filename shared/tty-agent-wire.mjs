@@ -66,10 +66,12 @@ export function decodeAgentInventory(data, requestId) {
       known(runtime.runtimeId) && runtime.state === 'unverified')) return null;
   const validPath = path => path === undefined ||
     (matches(/^\/[^\p{Cc}\p{Cf}\p{Cs}]*$/u, path) && encoder.encode(path).length <= 256);
-  if (!inventory.sessions.every(session => record(session, ['id', 'runtimeId', 'status', 'confidence'], ['cwd', 'worktree', 'qtty', 'tmux']) &&
+  if (!inventory.sessions.every(session => record(session, ['id', 'runtimeId', 'status', 'confidence'],
+      ['cwd', 'worktree', 'qtty', 'tmux', 'terminalSource']) &&
       matches(agentId, session.id) && known(session.runtimeId) &&
       session.status === 'live' && session.confidence === 'unverified' &&
       validPath(session.cwd) && validPath(session.worktree) &&
+      (session.terminalSource === undefined || session.terminalSource === 'screen') &&
       (session.qtty === undefined || matches(qttySession, session.qtty)) &&
       (session.tmux === undefined || (record(session.tmux, ['serverRef', 'paneId', 'sessionId']) &&
         matches(agentId, session.tmux.serverRef) && matches(/^%[0-9]{1,16}$/, session.tmux.paneId) &&
@@ -107,9 +109,10 @@ function fetchAgentResponse(TerminalSocket, resume, carrier, signal, requestFiel
   });
 }
 
-export function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false) {
+export function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false, capture = false) {
   return fetchAgentResponse(TerminalSocket, resume, carrier, signal,
-    workspace ? {method:'agent.workspace.inventory'} : {}, decodeAgentInventory);
+    capture ? {method:'agent.capture.inventory'} : workspace ? {method:'agent.workspace.inventory'} : {},
+    decodeAgentInventory);
 }
 
 export function fetchAgentOptions(TerminalSocket, resume, carrier, signal, runtimeId) {

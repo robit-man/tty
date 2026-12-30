@@ -22784,10 +22784,12 @@ function decodeAgentInventory(data, requestId) {
       known(runtime.runtimeId) && runtime.state === 'unverified')) return null;
   const validPath = path => path === undefined ||
     (matches(/^\/[^\p{Cc}\p{Cf}\p{Cs}]*$/u, path) && encoder.encode(path).length <= 256);
-  if (!inventory.sessions.every(session => record(session, ['id', 'runtimeId', 'status', 'confidence'], ['cwd', 'worktree', 'qtty', 'tmux']) &&
+  if (!inventory.sessions.every(session => record(session, ['id', 'runtimeId', 'status', 'confidence'],
+      ['cwd', 'worktree', 'qtty', 'tmux', 'terminalSource']) &&
       matches(agentId, session.id) && known(session.runtimeId) &&
       session.status === 'live' && session.confidence === 'unverified' &&
       validPath(session.cwd) && validPath(session.worktree) &&
+      (session.terminalSource === undefined || session.terminalSource === 'screen') &&
       (session.qtty === undefined || matches(qttySession, session.qtty)) &&
       (session.tmux === undefined || (record(session.tmux, ['serverRef', 'paneId', 'sessionId']) &&
         matches(agentId, session.tmux.serverRef) && matches(/^%[0-9]{1,16}$/, session.tmux.paneId) &&
@@ -22825,9 +22827,10 @@ function fetchAgentResponse(TerminalSocket, resume, carrier, signal, requestFiel
   });
 }
 
-function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false) {
+function fetchAgentInventory(TerminalSocket, resume, carrier, signal, workspace = false, capture = false) {
   return fetchAgentResponse(TerminalSocket, resume, carrier, signal,
-    workspace ? {method:'agent.workspace.inventory'} : {}, decodeAgentInventory);
+    capture ? {method:'agent.capture.inventory'} : workspace ? {method:'agent.workspace.inventory'} : {},
+    decodeAgentInventory);
 }
 
 function fetchAgentOptions(TerminalSocket, resume, carrier, signal, runtimeId) {
@@ -23027,8 +23030,9 @@ function createTTYDesktop(TerminalSocket) {
       selection = sourcePreference(session);
       selections.set(session, selection);
     }
-    if (source) selection.remember(source, false);
-    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session), hooks, null, Boolean(source)));
+    if (source && source !== 'terminal') selection.remember(source, false);
+    panes.set(session, mountDesktop(TerminalSocket, template, session, selection, () => panes.delete(session), hooks, null,
+      source === 'terminal' ? 'terminal' : Boolean(source)));
     return true;
   }
   return {
@@ -24434,7 +24438,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       peer.tileLimit = peer.webp && Number.isSafeInteger(reply.tileLimit) ? Math.min(512, reply.tileLimit) : 64;
       const candidate = view.candidate === peer;
       if (!candidate) {
-        if (!peer.sources.some(source => source.id === selectedSource)) {
+        if (awaitingSource === 'terminal' && (peer.backend === 'rdp' || peer.backend === 'vnc')) awaitingSource = false;
+        if (awaitingSource !== 'terminal' && !peer.sources.some(source => source.id === selectedSource)) {
           const saved = await selection.restore(peer.sources);
           if (closed || view.peer !== peer) return;
           selectedSource = saved?.id ?? '';
@@ -24446,7 +24451,12 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
         control.disabled = !peer.canControl;
         control.setAttribute('aria-pressed', String(peer.canControl && view.wantsControl));
         if (awaitingSource) {
-          status.textContent = 'The dropped desktop source is unavailable. Choose a source.';
+          if (awaitingSource === 'terminal') {
+            status.textContent = 'Choose the terminal window for this agent.';
+            sourceMenu.hidden = false;
+            sources.setAttribute('aria-expanded', 'true');
+            updateSourceMenu(peer);
+          } else status.textContent = 'The dropped desktop source is unavailable. Choose a source.';
           notice.hidden = false;
           control.disabled = true;
           return;
@@ -24481,7 +24491,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       const previous = selectedSource;
       peer.sources = sourceList(reply.sources);
       if (awaitingSource) {
-        const saved = await selection.restore(peer.sources);
+        const saved = awaitingSource === 'terminal' ? null : await selection.restore(peer.sources);
         if (closed || view.peer !== peer) return;
         if (saved) {
           selectedSource = saved.id;
@@ -29097,7 +29107,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // directory. It borrows the parent's SSH login when the gateway still has
   // it; otherwise the new pane shows the usual password prompt.
   function forkTerminal(parent, placement = {target:parent, axis:mobile.matches ? 'column' : 'row', first:false},
-      source = null, agent = null, runtimeId = agent?.runtimeId) {
+      source = null, agent = null, runtimeId = agent?.runtimeId, agentReference = agent?.id) {
     if (agent && (!canScanAgents(parent) || !parent.agentWorkspace)) {
       live('The agent’s machine disconnected. Reconnect to open the agent.');
       return;
@@ -29113,6 +29123,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const {host, key, id, secret} = parent.resume;
     const session = addSession(parent.user, host, target);
     nextSession++;
+    if (agentReference) session.capturedAgent = agentReference;
     if (source) {
       session.desktopView = true;
       session.pendingDesktopSource = source;
@@ -29217,6 +29228,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.serialRemoteAccess = message.serialRemote === true;
     session.agentAccess = message.agent_control_v1 === true;
     session.agentWorkspace = message.agent_workspace_v1 === true;
+    session.agentCapture = message.agent_capture_v1 === true;
     session.desktopAccess = message.desktop === true;
     session.cwd = null;
     session.sudoPromptOffset = session.dismissedSudoPrompt = null;
@@ -29600,6 +29612,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         session.serialRemoteAccess = message.serialRemote === true;
         session.agentAccess = message.agent_control_v1 === true;
         session.agentWorkspace = message.agent_workspace_v1 === true;
+        session.agentCapture = message.agent_capture_v1 === true;
         if (Number.isSafeInteger(message.offset) && message.offset > resume.offset) {
           session.term.write('\r\n\x1b[2m[Some output was lost while offline]\x1b[0m\r\n');
           resume.offset = message.offset;
@@ -30781,8 +30794,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function agentTerminal(host, item) {
-    return host && item?.qtty && sessions.find(session => canScanAgents(session)
-      && session.qtty === item.qtty && sameAgentAccount(host, session));
+    return host && item && sessions.find(session => canScanAgents(session) && sameAgentAccount(host, session)
+      && (session.capturedAgent === item.id || (item.qtty && session.qtty === item.qtty)));
+  }
+
+  function canCaptureAgent(host, item) {
+    return host?.agentWorkspace && (item?.qtty || (host.agentCapture && (item?.tmux || item?.terminalSource === 'screen')));
   }
 
   function agentStatusPane(target) {
@@ -30823,9 +30840,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         : snapshot && !snapshot.partial ? 'Agent no longer reported' : 'Waiting for agent inventory';
       if (status.state.textContent !== state) status.state.textContent = state;
       status.folder.textContent = item?.worktree || item?.cwd || status.directory;
-      status.availability.textContent = item && (agentTerminal(host, item) || item.qtty && host.agentWorkspace)
+      status.availability.textContent = item && (agentTerminal(host, item) || canCaptureAgent(host, item) || host.desktopAccess)
         ? 'Open the sidebar row to attach to its terminal.'
-        : 'TTY has no terminal attachment for this process.';
+        : 'This host has no native terminal bridge or desktop source available for this agent.';
     }
     // Keep the row that owns pointer capture in the document until the drop.
     if (drag?.agentDrop) return;
@@ -30868,8 +30885,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           else setActive(pane, true);
           return;
         }
-        if (observation?.qtty && owner.agentWorkspace) {
+        if (canCaptureAgent(owner, observation)) {
           forkTerminal(owner, position, null, {id:target.id}, target.runtimeId);
+        } else if (observation && owner.desktopAccess) {
+          forkTerminal(owner, position, 'terminal', null, target.runtimeId, target.id);
         } else showAgentStatus(target, position);
       };
       content.addEventListener('click', () => {
@@ -30912,7 +30931,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const controller = state.pending = new AbortController();
     try {
       const result = await agentWire.fetchAgentInventory(window.TTYTerminalSocket, resume, session.socket?.carrier,
-        controller.signal, session.agentWorkspace);
+        controller.signal, session.agentWorkspace, session.agentCapture);
       if (controller.signal.aborted || session.resume !== resume) return;
       state.error = result.error;
       state.inventory = result.inventory;
