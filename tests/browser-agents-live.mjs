@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createCipheriv, pbkdf2Sync, randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -19,6 +20,110 @@ fixture.result.sessions.push(
   {id:'e'.repeat(32), runtimeId:'pi', cwd:'/home/fixture/projects/pi-project', status:'live', confidence:'unverified'},
   {...tmux, id:'f'.repeat(32), runtimeId:'omnius', cwd:'/home/fixture/projects/omnius-project'}
 );
+
+async function testSavedAgentWorkspace() {
+  const passphrase = 'agent fixture amber forest passphrase';
+  const salt = randomBytes(32), iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', pbkdf2Sync(passphrase, salt, 600000, 32, 'sha256'), iv);
+  cipher.setAAD(Buffer.from('tty passkey workspace v1'));
+  const hostKey = 'SHA256:' + 'B'.repeat(43);
+  const parentSession = 'a'.repeat(32), agentSession = 'b'.repeat(32);
+  const parentSecret = 'C'.repeat(43), agentSecret = 'D'.repeat(43);
+  const pane = {id:'host-pane', profile:'host-profile', resume:{id:parentSession, secret:parentSecret}};
+  const data = {profiles:[{id:pane.profile, link:'https://agent-vault-fixture.trycloudflare.com/#tty=v2.' + 'E'.repeat(43),
+    user:'fixture', hostKey, password:'fixture password'}], panes:[pane], layout:pane.id, active:pane.id};
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final(), cipher.getAuthTag()]);
+  const vault = JSON.stringify({version:2, count:1, salt:salt.toString('base64'), iv:iv.toString('base64'), data:ciphertext.toString('base64')});
+  const page = await browser.newPage({viewport:{width:960, height:800}});
+  try {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    if (!process.env.TTY_LIVE) await page.route(site, route => route.fulfill({body:pageHTML, contentType:'text/html'}));
+    await page.addInitScript(({vault, hostKey, parentSession, agentSession, agentSecret, fixture}) => {
+      const vaultKey = 'tty-passkey-workspace';
+      const traceKey = 'test-agent-vault-traffic';
+      if (!localStorage.getItem(vaultKey)) localStorage.setItem(vaultKey, vault);
+      const capabilities = {agent_control_v1:true, agent_workspace_v1:true, agent_capture_v1:true};
+      class Socket {
+        readyState = WebSocket.CONNECTING;
+        constructor() {
+          queueMicrotask(() => { this.readyState = WebSocket.OPEN; this.onopen?.(); });
+        }
+        reply(payload) {
+          const data = typeof payload === 'string' ? new TextEncoder().encode(payload).buffer : JSON.stringify(payload);
+          queueMicrotask(() => this.onmessage?.({data}));
+        }
+        send(raw) {
+          if (typeof raw !== 'string') return;
+          const request = JSON.parse(raw);
+          if (['hello', 'fork', 'resume', 'bye'].includes(request.type)) {
+            const history = JSON.parse(sessionStorage.getItem(traceKey) || '[]');
+            history.push([request.type, request.session ?? null]);
+            sessionStorage.setItem(traceKey, JSON.stringify(history));
+          }
+          if (request.type === 'resume') {
+            if (request.session === agentSession && sessionStorage.getItem('test-agent-resume-expired')) {
+              this.reply({type:'error', code:'expired', message:'The terminal session is no longer available'});
+              return;
+            }
+            this.reply({type:'resumed', v:1, in:0, offset:0, ...capabilities,
+              ...(request.session === parentSession ? {auth:'password', hostKey, files:true} : {})});
+            if (request.session === agentSession) {
+              window.releaseTestReplay = () => this.reply('Assistant: Exact restored conversation\r\n');
+            } else this.reply('Host anchor\r\n');
+          } else if (request.type === 'fork') {
+            this.reply({type:'ready', v:1, session:agentSession, resume:agentSecret, ...capabilities});
+            this.reply('Assistant: Exact restored conversation\r\n');
+          } else if (request.type === 'agent-control') this.reply({...fixture, requestId:request.requestId});
+          else if (request.type === 'ping') this.reply({type:'pong', in:0});
+        }
+        close() { this.readyState = WebSocket.CLOSED; queueMicrotask(() => this.onclose?.({})); }
+      }
+      Object.defineProperty(window, 'TTYTerminalSocket', {get:() => Socket, set() {}});
+    }, {vault, hostKey, parentSession, agentSession, agentSecret, fixture});
+    const unlock = async () => {
+      await page.locator('#unlock-workspace').click();
+      await page.locator('#unlock-passphrase').fill(passphrase);
+      await page.locator('#unlock-workspace').click();
+      await page.locator('#connect-dialog').waitFor({state:'hidden'});
+    };
+    const traffic = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('test-agent-vault-traffic') || '[]'));
+    await page.goto(site);
+    await unlock();
+    await page.getByTitle('Codex · ' + tmux.cwd, {exact:true}).click();
+    const chat = page.locator('.terminal-panel[data-active="true"] .agent-chat-view');
+    await chat.getByText('Exact restored conversation').waitFor();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('tty-passkey-workspace')).count === 2);
+    assert.deepEqual(await traffic(), [['resume', parentSession], ['fork', parentSession]]);
+
+    await page.reload();
+    await page.locator('#connect-dialog').waitFor();
+    assert.deepEqual(await traffic(), [['resume', parentSession], ['fork', parentSession]]);
+    await unlock();
+    await chat.getByText('Waiting for the agent session…').waitFor();
+    assert(await chat.getByLabel('Agent message').isDisabled());
+    await page.waitForFunction(() => Boolean(window.releaseTestReplay));
+    await page.evaluate(() => window.releaseTestReplay());
+    await chat.getByText('Exact restored conversation').waitFor();
+    assert.equal(await chat.getByLabel('Agent message').isEnabled(), true);
+    assert.deepEqual(await traffic(), [['resume', parentSession], ['fork', parentSession], ['resume', parentSession], ['resume', agentSession]]);
+    assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.startsWith('tty-agent-resume:'))), false);
+
+    await page.evaluate(() => sessionStorage.setItem('test-agent-resume-expired', '1'));
+    await page.reload();
+    await unlock();
+    await chat.getByText('Exact restored conversation').waitFor();
+    assert.equal(await chat.getByLabel('Agent message').isEnabled(), true);
+    const rows = await page.locator('#tabs .tab-row').evaluateAll(items => items.map(item => item.textContent));
+    assert.equal(rows.length, 2, JSON.stringify({rows, traffic:await traffic(), ordinary:await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('tty-workspace') || '[]'))}));
+    assert.deepEqual((await traffic()).slice(-3), [['resume', parentSession], ['resume', agentSession], ['fork', parentSession]]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   for (const mode of ['legacy', 'inventory', 'desktop']) {
     const supported = mode !== 'legacy';
@@ -321,7 +426,8 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log(browserName + ' agent inventory UI fixture passed.');
+  await testSavedAgentWorkspace();
+  console.log(browserName + ' agent inventory and encrypted agent resume fixtures passed.');
 } finally {
   await browser.close();
 }

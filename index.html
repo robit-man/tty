@@ -449,6 +449,7 @@ button.agent-row:focus-visible { outline-offset: -2px; }
   overscroll-behavior: contain;
   padding: 10px;
 }
+.agent-chat-reconnect { align-self: center; }
 .agent-model-picker {
   box-sizing: border-box;
   inline-size: min(600px, calc(100% - 24px));
@@ -28870,6 +28871,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function writeBytes(session, bytes) {
+    if (session.agentWaiting && !session.startingAgent) return;
     if (!bytes.length) return;
     if (session.startingAgent) {
       const pending = session.startingAgent;
@@ -29387,11 +29389,55 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // how many bytes it received.
   const qttyName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
   const workspaceKey = 'tty-workspace';
+  const agentCheckpoint = 'tty-agent-resume:';
+  const activeAgentCheckpoint = 'tty-active-agent-pane';
+
+  function savedAgentPane(value) {
+    if (!value || !Object.hasOwn(agentWire.agentRuntimeNames, value.runtimeId) ||
+        (value.id != null && (typeof value.id !== 'string' || !quickSessionId.test(value.id)))) return null;
+    return {runtimeId:value.runtimeId, id:value.id ?? null, chat:value.chat !== false, snapshot:value.snapshot === true};
+  }
+
+  function forgetAgentResume(session) {
+    if (!session.agentSlot) return;
+    try { sessionStorage.removeItem(agentCheckpoint + session.agentSlot); } catch (_) {}
+  }
+
+  function saveAgentResume(session) {
+    const resume = session.resume;
+    if (!resume || session.agentAttached?.resume !== resume.id || session.quickPane || session.restartProfile) return;
+    session.agentSlot ??= crypto.randomUUID();
+    try {
+      sessionStorage.setItem(agentCheckpoint + session.agentSlot, JSON.stringify({
+        user:session.user, link:terminalLink(resume.host, resume.key), id:resume.id, secret:resume.secret
+      }));
+    } catch (_) {}
+  }
+
+  function resumeSavedAgent(session) {
+    if (!session.agentSlot || !session.agentPane || session.quickPane || session.state !== 'offline') return false;
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(agentCheckpoint + session.agentSlot)); } catch (_) {}
+    const destination = typeof saved?.link === 'string' ? parseLink(saved.link) : null;
+    if (!destination || destination.host !== session.host || saved.user !== session.user ||
+        typeof saved.id !== 'string' || typeof saved.secret !== 'string' ||
+        !quickSessionId.test(saved.id) || !quickResumeSecret.test(saved.secret)) return false;
+    session.agentWaiting = true;
+    session.state = 'reconnecting';
+    session.ended = false;
+    startResume(session, destination.host, destination.token, {session:saved.id, resume:saved.secret, files:true});
+    session.resume.since = performance.now();
+    session.agentAccount = {host:destination.host, key:destination.token};
+    updateStatus();
+    resumeSession(session);
+    return true;
+  }
 
   // Panes showing qtty sessions are kept so a later visit can reopen them.
   function saveWorkspace() {
-    const panes = sessions.filter(session => !session.guest && !session.quickPane && session.qtty && session.host)
-      .map(({user, host, qtty, desktopView, term}) => ({user, host, qtty, desktop:desktopView === true, fontSize:term.options.fontSize}));
+    const panes = sessions.filter(session => !session.guest && !session.quickPane && (session.qtty || session.agentPane) && session.host)
+      .map(({user, host, qtty, desktopView, term, agentPane, agentSlot}) => ({user, host, qtty,
+        desktop:desktopView === true, fontSize:term.options.fontSize, ...(agentPane ? {agent:agentPane, agentSlot} : {})}));
     try {
       if (panes.length) localStorage.setItem(workspaceKey, JSON.stringify(panes));
       else localStorage.removeItem(workspaceKey);
@@ -29586,7 +29632,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return paneGroup(node.axis, node.items.map(item => ({...item, node:quickLayout(item.node)})));
   }
 
-  const panePreferenceKeys = {desktop:'tty-desktop-view:', fontSize:'tty-pane-font:'};
+  const panePreferenceKeys = {desktop:'tty-desktop-view:', fontSize:'tty-pane-font:', agentChat:'tty-agent-chat:'};
   const panePreferenceCheckpoint = (pane, field) => panePreferenceKeys[field] + pane.id;
 
   function rememberPanePreference(session, field, value) {
@@ -29673,7 +29719,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const state = quickWorkspace;
     if (!state) return;
     const open = sessions.filter(session => session.quickPane).map(session => ({
-      ...session.quickPane, qtty:session.qtty ?? null, fontSize:session.term.options.fontSize
+      ...session.quickPane, qtty:session.qtty ?? null, fontSize:session.term.options.fontSize,
+      ...(session.agentPane ? {agent:{...session.agentPane}, agentChat:session.agentPane.chat} : {})
     }));
     const waiting = state.loaded ? [] : state.data.panes.filter(pane => !open.some(item => item.id === pane.id));
     const panes = [...waiting, ...open];
@@ -29711,6 +29758,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       desktop.disconnect(session);
       detachSocket(session);
       stopResume(session);
+      clearTimeout(session.agentIdentityTimer);
+      session.agentAwaitIdentity = false;
+      session.agentAttached = null;
+      session.agentAccount = null;
+      session.agentView?.dispose();
+      session.agentView = null;
       delete session.relayDestination;
       stopSessionSharing(session);
       session.state = 'offline';
@@ -29739,6 +29792,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.quickPane = {
       id:session.quickPane?.id ?? crypto.randomUUID(), profile:profile.id, desktop:session.desktopView === true
     };
+    forgetAgentResume(session);
     captureQuickResume(session);
     storeRecents(readRecents().filter(entry => parseLink(entry.link)?.host !== host));
     saveWorkspace();
@@ -29773,9 +29827,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function captureQuickResume(session) {
-    if (session.quickPane && session.resume?.hostKey) {
+    if (session.quickPane && session.resume && (session.resume.hostKey || session.agentVerifiedFork) &&
+        (!session.agentPane || session.agentAttached?.resume === session.resume.id)) {
       const {id, secret} = session.resume;
-      session.quickPane.resume = {id, secret};
+      session.quickPane.resume = {id, secret, ...(session.agentVerifiedFork ? {agentFork:true} : {})};
     }
   }
 
@@ -29808,8 +29863,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (session.cancelQuick === cancel) session.cancelQuick = null;
         if (error || expired) {
           detachSocket(session);
+          stopResume(session);
           session.state = 'offline';
           if (error && error !== 'Workspace locked.') {
+            if (session.agentPane) session.agentNotice = error;
             session.term.writeln(error);
             reconnectHint(session);
           }
@@ -29817,11 +29874,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         updateStatus();
         resolve({success:!error && !expired, expired});
       }
+      if (session.agentPane && !savedResume && !session.qtty) {
+        finish('Reconnect the agent’s host to reopen this chat.');
+        return;
+      }
       try { socket = new window.TTYTerminalSocket(destination.host, destination.token); }
       catch (_) { finish('Couldn’t connect to the saved host.'); return; }
       session.socket = socket;
       session.state = 'connecting';
       session.ended = false;
+      session.agentNotice = '';
+      if (session.agentPane) session.agentWaiting = true;
       session.stats = {rx:0, tx:0};
       session.term.reset();
       updateStatus();
@@ -29857,7 +29920,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           if (savedResume && message.code === 'expired') finish('', true);
           else finish(typeof message.message === 'string' ? message.message.slice(0, 200) : 'SSH sign-in failed.');
         } else if (message.type === (savedResume ? 'resumed' : 'ready')) {
-          if (message.v !== 1 || message.auth !== 'password' || message.hostKey !== profile.hostKey ||
+          // Older gateways omit password metadata on an agent fork, even
+          // though it used the authenticated parent's SSH master.
+          const verifiedFork = savedResume?.agentFork === true && session.agentPane &&
+            message.auth === undefined && message.hostKey === undefined;
+          if (message.v !== 1 || (!verifiedFork && (message.auth !== 'password' || message.hostKey !== profile.hostKey)) ||
               (!savedResume && (!sentPassword || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume)))) {
             finish('Couldn’t verify the saved SSH login. Sign in manually.'); return;
           }
@@ -29870,6 +29937,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
             session.resume.offset = session.resume.primaryOffset = message.offset;
           }
           if (savedResume) acknowledgeInput(session, message.in);
+          session.agentVerifiedFork = Boolean(verifiedFork);
+          if (session.agentPane) {
+            if (savedResume) bindAgentPane(session, true);
+            else waitForNamedAgent(session);
+          }
           captureQuickResume(session);
           scheduleQuickSave();
           fitTerminal(session);
@@ -29926,6 +29998,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         session.desktopView = desktopView === true || desktopView === 'true';
         restoreFontSize(session, savedPanePreference(pane, 'fontSize'));
         session.quickPane = {...pane, desktop:session.desktopView};
+        const agent = savedAgentPane(pane.agent);
+        if (agent) {
+          const chat = savedPanePreference({...pane, agentChat:agent.chat}, 'agentChat');
+          prepareAgentPane(session, {...agent, chat:chat !== false && chat !== 'false'}, destination);
+        }
         changeSessionLabel(session, profile.user, destination.host);
         restored.set(pane.id, session);
         if (session.state === 'online' || session.state === 'connecting' || session.state === 'reconnecting') continue;
@@ -29950,9 +30027,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           if (state !== quickWorkspace || !sessions.includes(session)) return;
           const resume = session.quickPane.resume;
           const savedResume = resume && quickSessionId.test(resume.id) && quickResumeSecret.test(resume.secret) ? resume : null;
+          if (!savedResume && session.agentPane?.id && !session.qtty) {
+            deferAgentReattach(session);
+            continue;
+          }
           let result = await connectQuickPane(session, profile, savedResume);
           if (result.expired && state === quickWorkspace && sessions.includes(session)) {
             delete session.quickPane.resume;
+            if (session.agentPane?.id && !session.qtty) {
+              deferAgentReattach(session);
+              continue;
+            }
             result = await connectQuickPane(session, profile, null);
           }
           if (!result.success) return;
@@ -29979,16 +30064,22 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     let panes = [];
     try { panes = JSON.parse(localStorage.getItem(workspaceKey) || '[]'); } catch (_) {}
     if (!Array.isArray(panes)) return [];
-    const restored = panes.filter(pane => pane && sshUser.test(pane.user) && qttyName.test(pane.qtty)
+    const restored = panes.filter(pane => pane && sshUser.test(pane.user) && (qttyName.test(pane.qtty || '') || savedAgentPane(pane.agent))
       && typeof pane.host === 'string' && (tunnelHost.test(pane.host) || relayHost.test(pane.host))).slice(0, 12).map(pane => {
       const session = addSession(pane.user, pane.host, null);
       nextSession++;
-      session.qtty = pane.qtty;
+      session.qtty = qttyName.test(pane.qtty || '') ? pane.qtty : null;
       session.desktopView = pane.desktop === true;
       restoreFontSize(session, pane.fontSize);
       changeSessionLabel(session, pane.user, pane.host);
-      session.term.writeln('qtty session ' + pane.qtty + ' is waiting to reconnect.');
-      reconnectHint(session);
+      const agent = savedAgentPane(pane.agent);
+      if (agent) {
+        if (typeof pane.agentSlot === 'string' && /^[a-f0-9-]{36}$/.test(pane.agentSlot)) session.agentSlot = pane.agentSlot;
+        prepareAgentPane(session, agent);
+      } else {
+        session.term.writeln('qtty session ' + pane.qtty + ' is waiting to reconnect.');
+        reconnectHint(session);
+      }
       return session;
     });
     if (restored.length) toggleSidebar(true);
@@ -29999,7 +30090,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   // directory. It borrows the parent's SSH login when the gateway still has
   // it; otherwise the new pane shows the usual password prompt.
   function forkTerminal(parent, placement = {target:parent, axis:mobile.matches ? 'column' : 'row', first:false},
-      source = null, agent = null, runtimeId = agent?.runtimeId, snapshotSource = false) {
+      source = null, agent = null, runtimeId = agent?.runtimeId, snapshotSource = false, reuse = null) {
     if (agent && (!canScanAgents(parent) || !parent.agentWorkspace)) {
       live('The agent’s machine disconnected. Reconnect to open the agent.');
       return;
@@ -30013,9 +30104,22 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     const {host, key, id, secret} = parent.resume;
-    const session = addSession(parent.user, host, target);
-    session.agentSnapshotSource = snapshotSource;
-    nextSession++;
+    const session = reuse || addSession(parent.user, host, target);
+    if (!reuse) nextSession++;
+    if (agent) {
+      const profile = parent.quickPane?.profile || parent.restartProfile;
+      session.restartProfile = profile;
+      session.agentVerifiedFork = Boolean(parent.resume.hostKey || parent.agentVerifiedFork);
+      if (!session.quickPane && quickWorkspace?.data.profiles.some(entry => entry.id === profile)) {
+        session.quickPane = {id:crypto.randomUUID(), profile, desktop:false};
+      }
+      const chat = reuse?.agentPane?.chat ?? true;
+      prepareAgentPane(session, {id:agent.id ?? null, runtimeId, chat, snapshot:snapshotSource}, parent.resume);
+      session.agentNotice = '';
+      session.agentWaiting = true;
+      session.term.reset();
+      saveWorkspace();
+    }
     if (source) {
       session.desktopView = true;
       session.pendingDesktopSource = source;
@@ -30030,6 +30134,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     let socket;
     const fail = message => {
       if (session.socket !== socket) return;
+      if (session.agentPane) session.agentNotice = message;
       endSocket(session);
       session.term.writeln(message);
       reconnectHint(session);
@@ -30039,6 +30144,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       socket = agent ? new window.TTYTerminalSocket(host, key, false, parent.socket?.carrier, true)
         : new window.TTYTerminalSocket(host, key);
     } catch (_) {
+      if (session.agentPane) session.agentNotice = 'Couldn’t connect to the agent terminal.';
       session.socket = null;
       session.state = 'offline';
       session.term.writeln('Couldn’t open a WebSocket for the new terminal.');
@@ -30073,10 +30179,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         clearTimeout(session.timer);
         session.state = 'online';
         startResume(session, host, key, message);
-        if (agent?.id) session.capturedAgent = {id:agent.id, resume:session.resume?.id};
         session.liveLogin = parent.liveLogin;
         session.restartProfile = parent.quickPane?.profile || parent.restartProfile;
-        if (quickWorkspace?.data.profiles.some(profile => profile.id === session.restartProfile)) {
+        if (!session.quickPane && quickWorkspace?.data.profiles.some(profile => profile.id === session.restartProfile)) {
           session.quickPane = {id:crypto.randomUUID(), profile:session.restartProfile, desktop:session.desktopView === true};
           captureQuickResume(session);
           saveWorkspace();
@@ -30085,8 +30190,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         session.stats.handshake = session.stats.started - started;
         session.term.reset();
         if (agent) {
-          enableAgentChat(session, runtimeId, true);
-          session.agentView?.switchView(true, session === active && !mobile.matches);
+          bindAgentPane(session, true);
+          session.agentView?.switchView(session.agentPane.chat, session === active && !mobile.matches, false);
         }
         restoreDesktopView(session);
         if (source) rememberPanePreference(session, 'desktop', true);
@@ -30354,6 +30459,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function finishResume(session, message) {
+    if (session.agentPane) session.agentNotice = message;
     endSocket(session);
     session.term.writeln('\r\n' + message);
     if (!session.guest) reconnectHint(session);
@@ -30407,7 +30513,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function renderOutput(session, bytes) {
     if (session.resume) session.resume.offset += bytes.length;
     for (const flow of session.shares) mirrorShareOutput(flow, bytes);
-    session.term.write(bytes, () => schedulePasswordCheck(session));
+    const attachment = session.agentAttached;
+    session.term.write(bytes, () => {
+      schedulePasswordCheck(session);
+      if (attachment && session.agentAttached === attachment && session.agentWaiting && !session.rejoinName) {
+        session.agentWaiting = false;
+        session.agentView?.refresh();
+      }
+    });
   }
 
   function restartCredentials(session) {
@@ -30418,7 +30531,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function completeRejoin(session, matched) {
     clearTimeout(session.rejoinTimer);
     session.rejoinName = null;
-    if (matched) {
+    if (session.agentPane) {
+      if (!matched) {
+        finishResume(session, 'The agent’s named terminal could not be reopened.');
+        return;
+      }
+      session.agentAwaitIdentity = true;
+      session.agentIdentityTimer = setTimeout(() => {
+        if (session.agentAwaitIdentity) finishResume(session, 'The original agent was not found in this terminal.');
+      }, 12000);
+    }
+    if (matched && !session.agentAwaitIdentity) {
       for (const bytes of session.resume.pending) session.socket.send(bytes);
     } else {
       session.resume.pending = [];
@@ -30430,6 +30553,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     captureQuickResume(session);
     scheduleQuickSave();
     updateStatus();
+    if (session.agentAwaitIdentity) refreshAgentHosts();
     if (session === active) live(matched ? 'Session ' + session.id + ' reconnected after the host restarted.'
       : 'Host reconnected. Choose a running terminal session.');
     fitTerminal(session);
@@ -30441,6 +30565,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const login = resume.fresh ? restartCredentials(session) : null;
     if (resume.fresh && !login) {
       finishResume(session, 'Sign in again to reopen the running terminal.');
+      return;
+    }
+    if (resume.fresh && session.agentPane && !session.qtty) {
+      finishResume(session, 'Reconnect the agent’s host to reopen this chat.');
       return;
     }
     let sentPassword = false;
@@ -30502,6 +30630,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           session.rejoinName = session.qtty;
           session.term.reset();
           startResume(session, resume.host, resume.key, message);
+          session.agentVerifiedFork = false;
           if (session.rejoinName) {
             session.resume.since = resume.since;
             session.rejoinTimer = setTimeout(() => completeRejoin(session, false), 8000);
@@ -30529,6 +30658,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         resume.multipath = message.multipath === 1 && resume.host.startsWith('relay.');
         for (const bytes of resume.pending) socket.send(bytes);
         session.state = 'online';
+        if (session.agentPane && !session.agentAttached) bindAgentPane(session, true);
         desktop.restore(session);
         scheduleParallel(session, 0);
         resume.attempt = 0;
@@ -30537,11 +30667,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         fitTerminal(session);
       } else if (message?.type === 'error' && session.state === 'reconnecting') {
         clearTimeout(timer);
-        if (message.code === 'expired' && restartCredentials(session)) {
+        if (message.code === 'expired' && restartCredentials(session) && !session.agentPane?.id) {
           resume.fresh = true;
           detachSocket(session);
           scheduleResume(session);
-        } else if (message.code === 'expired') finishResume(session, 'The session expired while offline.');
+        } else if (message.code === 'expired') {
+          finishResume(session, 'The session expired while offline.');
+          if (session.agentPane?.id) deferAgentReattach(session);
+        }
         else { detachSocket(session); scheduleResume(session); }
       } else {
         handleControl(session, socket, message);
@@ -31495,8 +31628,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') probeLinks(); });
   addEventListener('pageshow', probeLinks);
 
-  function endSocket(session) {
+  function endSocket(session, preserveAgent = false) {
     session.startingAgent = null;
+    clearTimeout(session.agentIdentityTimer);
+    session.agentAttached = null;
+    session.agentWaiting = false;
+    session.agentAwaitIdentity = false;
+    session.agentReattach = false;
+    if (!preserveAgent) forgetAgentResume(session);
     session.cancelQuick?.();
     if (filesView?.session === session) closeFiles();
     discardTransfer(session);
@@ -31505,10 +31644,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     clearTerminalClipboard(session);
     desktop.disconnect(session);
     const socket = session.socket;
-    if (!session.ended && session.resume && socket?.readyState === WebSocket.OPEN) {
+    if (!preserveAgent && !session.ended && session.resume && socket?.readyState === WebSocket.OPEN) {
       // Tell the gateway this is a deliberate disconnect, not a network change.
       try { socket.send(JSON.stringify({type: 'bye'})); } catch (_) {}
-    } else if (!session.ended && session.resume) {
+    } else if (!preserveAgent && !session.ended && session.resume) {
       sendGoodbye(session);
     }
     stopResume(session);
@@ -31700,15 +31839,103 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return host && host.agentInventory?.resume === host.resume ? host.agentInventory.inventory : null;
   }
 
+  function prepareAgentPane(session, pane, account = session.resume) {
+    if (!session.agentPane || session.agentPane.runtimeId !== pane.runtimeId || session.agentPane.id !== pane.id) {
+      session.agentPane = {...pane};
+      session.agentAttached = null;
+    } else Object.assign(session.agentPane, pane);
+    if (account) session.agentAccount = {host:account.host, key:account.key ?? account.token};
+    session.agentSnapshotSource = pane.snapshot;
+    enableAgentChat(session, pane.runtimeId);
+    session.agentView.switchView(pane.chat, false, false);
+  }
+
+  function bindAgentPane(session, replay) {
+    if (!session.agentPane || !session.resume) return;
+    const {resume, qtty, qttyRevision} = session;
+    session.agentAccount = {host:resume.host, key:resume.key};
+    session.agentAttached = {resume:resume.id, qtty, revision:qttyRevision};
+    session.agentWaiting = replay;
+    clearTimeout(session.agentIdentityTimer);
+    session.agentAwaitIdentity = false;
+    session.agentReattach = false;
+    session.agentNotice = '';
+    captureQuickResume(session);
+    saveAgentResume(session);
+    saveWorkspace();
+    if (session.quickPane) saveQuickWorkspace();
+    session.agentView?.refresh();
+  }
+
+  function waitForNamedAgent(session) {
+    clearTimeout(session.rejoinTimer);
+    session.agentAttached = null;
+    session.agentWaiting = true;
+    session.rejoinName = session.qtty;
+    session.rejoinTimer = setTimeout(() => completeRejoin(session, false), 8000);
+  }
+
+  function sameAgentPaneAccount(host, pane) {
+    const account = pane.agentAccount || pane.resume;
+    return host.user === pane.user && (account ? host.resume.host === account.host && host.resume.key === account.key
+      : host.resume.host === pane.host);
+  }
+
+  function deferAgentReattach(session) {
+    session.agentReattach = true;
+    session.agentNotice = 'Waiting for the original agent on its host…';
+    session.agentView?.refresh();
+    refreshAgentHosts();
+  }
+
+  function reconcileAgentPanes(host, snapshot) {
+    if (!snapshot) return;
+    for (const pane of sessions) {
+      const agent = pane.agentPane;
+      if (!agent || !sameAgentPaneAccount(host, pane)) continue;
+      const item = snapshot.sessions.find(item => item.runtimeId === agent.runtimeId &&
+        (agent.id ? item.id === agent.id : pane.qtty && item.qtty === pane.qtty));
+      if (pane.agentAwaitIdentity && pane.state === 'online') {
+        if (item?.qtty && item.qtty === pane.qtty) {
+          agent.id = item.id;
+          bindAgentPane(pane, false);
+        } else {
+          setTimeout(() => {
+            if (pane.agentAwaitIdentity && canScanAgents(host)) void scanAgents(host);
+          }, 750);
+        }
+      } else if (pane.agentReattach && pane.state === 'offline' && canCaptureAgent(host, item)) {
+        forkTerminal(host, undefined, null, {id:item.id}, item.runtimeId, agent.snapshot, pane);
+      } else if (!agent.id && item && pane.agentAttached && pane.qtty === item.qtty) {
+        agent.id = item.id;
+        saveWorkspace();
+      }
+    }
+  }
+
   function agentTerminal(host, item) {
-    return host && item && sessions.find(session => canScanAgents(session) && sameAgentAccount(host, session)
-      && (session.capturedAgent?.id === item.id && session.capturedAgent.resume === session.resume.id
-        || item.qtty && session.qtty === item.qtty));
+    if (!host || !item) return null;
+    const exact = sessions.find(session => !session.guest && session.agentPane?.id === item.id && sameAgentPaneAccount(host, session));
+    return exact || (item.qtty && sessions.find(session => !session.guest && session.qtty === item.qtty &&
+      session.resume && sameAgentPaneAccount(host, session)));
   }
 
   function canCaptureAgent(host, item) {
     return host?.agentWorkspace && (item?.qtty || host.agentCapture && (item?.tmux || item?.terminalSource === 'screen') ||
       host.agentGnome && item?.terminalSource === 'gnome-x11');
+  }
+
+  function reopenAgentPane(session) {
+    if (session.state !== 'offline' || resumeSavedAgent(session)) return;
+    const owner = agentHosts().find(host => sameAgentPaneAccount(host, session));
+    const item = agentSnapshot(owner)?.sessions.find(agent => agent.id === session.agentPane.id);
+    if (canCaptureAgent(owner, item)) {
+      forkTerminal(owner, undefined, null, {id:item.id}, item.runtimeId, session.agentPane.snapshot, session);
+    } else {
+      if (owner && session.agentPane.id && !session.qtty) { deferAgentReattach(session); return; }
+      openConnect(session.qtty || session.quickPane ? session : null);
+      if (session.quickPane && storedQuickWorkspace()?.value.count) void launchQuickWorkspace();
+    }
   }
 
   function agentStatusPane(target) {
@@ -31797,10 +32024,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
             delete pane.pendingDesktopSource;
             rememberPanePreference(pane, 'desktop', false);
           }
-          enableAgentChat(pane, target.runtimeId);
+          const snapshot = !observation.qtty && Boolean(observation.tmux || observation.terminalSource === 'gnome-x11');
+          prepareAgentPane(pane, {id:target.id, runtimeId:target.runtimeId, chat:pane.agentPane?.chat ?? true, snapshot}, owner.resume);
+          if (pane.state === 'online' && !pane.agentAttached && observation.qtty && pane.qtty === observation.qtty) {
+            bindAgentPane(pane, false);
+          }
           if (position) dockSession(pane, position.target, position.axis, position.first);
           else setActive(pane);
           pane.agentView?.switchView(true, !mobile.matches || keyboardOpen);
+          if (pane.state === 'offline') reopenAgentPane(pane);
           return;
         }
         if (canCaptureAgent(owner, observation)) {
@@ -31852,6 +32084,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (controller.signal.aborted || session.resume !== resume) return;
       state.error = result.error;
       state.inventory = result.inventory;
+      reconcileAgentPanes(session, result.inventory);
       if (state.error === 'AUTH_REQUIRED' && !state.retried) {
         state.retried = true;
         setTimeout(() => {
@@ -31866,19 +32099,18 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     }
   }
 
-  function enableAgentChat(session, runtimeId, dedicated = false) {
-    const resumeId = session.resume?.id;
-    if (!runtimeId || !resumeId) return;
-    const attachment = dedicated || session.capturedAgent?.resume === resumeId;
-    const name = session.qtty;
-    let revision = session.qttyRevision;
+  function enableAgentChat(session, runtimeId) {
+    const pane = session.agentPane;
     const matches = () => {
-      if (session.resume?.id !== resumeId) return false;
-      if (!attachment) return Boolean(name && session.qtty === name && session.qttyRevision === revision);
-      if (!revision && session.qtty) revision = session.qttyRevision;
-      return !revision || Boolean(session.qtty && session.qttyRevision === revision);
+      const attachment = session.agentAttached;
+      if (session.agentPane !== pane || !attachment || session.resume?.id !== attachment.resume) return false;
+      if (!attachment.qtty && session.qtty) {
+        attachment.qtty = session.qtty;
+        attachment.revision = session.qttyRevision;
+      }
+      return !attachment.qtty || session.qtty === attachment.qtty && session.qttyRevision === attachment.revision;
     };
-    if (session.agentView?.runtimeId === runtimeId && session.agentView.matches()) return;
+    if (session.agentView?.pane === pane) return;
     session.agentView?.dispose();
     const {panel, term} = session;
     const toggle = document.createElement('button');
@@ -31898,7 +32130,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     log.className = 'agent-chat-log';
     log.setAttribute('aria-label', 'Live agent conversation');
     log.tabIndex = 0;
-    const writable = () => matches() && !session.startingAgent && !session.ended && session.state === 'online' &&
+    const reconnect = document.createElement('button');
+    reconnect.className = 'agent-compose-button agent-chat-reconnect';
+    reconnect.type = 'button';
+    reconnect.textContent = 'Reconnect to agent';
+    reconnect.addEventListener('click', () => reopenAgentPane(session));
+    const writable = () => matches() && !session.agentWaiting && !session.startingAgent && !session.ended && session.state === 'online' &&
       session.socket?.readyState === WebSocket.OPEN;
     const terminalSubmit = agentWire.createAgentTerminalSubmit({
       terminal:term,
@@ -31947,7 +32184,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }
     });
     const {form, prompt} = composer;
-    view.append(log, form);
+    view.append(log, reconnect, form);
     if (picker) view.append(picker.dialog);
     panel.querySelector('.pane-body').append(view);
 
@@ -31956,10 +32193,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (view.hidden || !panel.isConnected) return;
       const connected = writable();
       if (!connected) terminalSubmit.close();
-      composer.update(connected, session.fileAccess, connected ? '' : session.startingAgent
-        ? 'Waiting for the agent terminal to open.' : 'The attached agent terminal is unavailable.');
+      reconnect.hidden = session.state !== 'offline';
+      composer.update(connected, session.fileAccess, connected ? '' : session.agentNotice ||
+        (session.state === 'connecting' || session.state === 'reconnecting' || session.agentWaiting
+          ? 'Waiting for the agent session…' : 'The attached agent terminal is unavailable.'));
       picker?.update();
-      if (picker?.dialog.open) return;
+      if (picker?.dialog.open || !matches() || session.agentWaiting) return;
       const messages = agentWire.agentTerminalMessages(term.buffer.active, runtimeId);
       const signature = JSON.stringify(messages);
       if (signature === rendered) return;
@@ -32012,19 +32251,24 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         render();
       }, 80);
     };
-    const switchView = (open, focus = true) => {
-      if (!open && !session.qtty) return;
+    const switchView = (open, focus = true, persist = true) => {
+      if (!open && !session.qtty) open = true;
       view.hidden = !open;
       panel.toggleAttribute('data-agent-chat', open);
       toggle.setAttribute('aria-pressed', String(open));
       toggle.title = open ? 'Switch to terminal' : 'Switch to chat';
       toggle.replaceChildren(controlIcon(open ? 'terminal' : 'agent-chat'));
+      if (persist && pane.chat !== open) {
+        pane.chat = open;
+        if (session.quickPane) rememberPanePreference(session, 'agentChat', open);
+        else saveWorkspace();
+      }
       render();
       if (open && focus) (writable() ? prompt : log).focus({preventScroll:true});
-      if (!open) { terminalSubmit.close(); picker?.close(); composer.hide(); term.focus(); }
+      if (!open) { terminalSubmit.close(); picker?.close(); composer.hide(); if (focus) term.focus(); }
     };
     const output = term.onWriteParsed(refresh);
-    session.agentView = {runtimeId, matches, refresh, switchView, view,
+    session.agentView = {pane, runtimeId, matches, refresh, switchView, view,
       attachFiles:composer.uploadItems,
       focus:() => (writable() ? prompt : log).focus({preventScroll:true}),
       dispose() {
@@ -34845,6 +35089,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     const view = intake;
+    if (view.reuse?.agentPane && (destination.host !== view.reuse.host || user !== view.reuse.user ||
+        (view.reuse.agentAccount && destination.token !== view.reuse.agentAccount.key))) {
+      reportConnectError('Sign in to the agent’s original host and SSH account.');
+      return;
+    }
     const anonymousChat = !user;
     user ||= 'guest';
     view.saveQuick = !anonymousChat && $('quick-remember').checked;
@@ -34949,6 +35198,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
             view.reconnectPassword = null;
           }
           if (!view.saveQuick) rememberRecent(recentLink, user);
+        }
+        if (session.agentPane && session.qtty) {
+          session.agentVerifiedFork = false;
+          waitForNamedAgent(session);
         }
         restoreDesktopView(session);
         updateStatus();
@@ -35422,7 +35675,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     clearSharePin();
     closeShare(shareView?.flow);
     showStats(false);
-    for (const session of sessions) endSocket(session);
+    try { sessionStorage.setItem(activeAgentCheckpoint, active?.agentSlot || ''); } catch (_) {}
+    for (const session of sessions) {
+      const preserve = Boolean(session.agentPane && session.agentSlot && !session.quickPane && session.resume && !session.ended);
+      if (preserve) saveAgentResume(session);
+      endSocket(session, preserve);
+    }
     if (intake?.pending) undoAttempt(intake);
     if (intake) intake.savedRelay = null;
     endpoint.value = '';
@@ -35466,7 +35724,17 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   updateViewport();
   addEventListener('hashchange', () => consumeInviteLink() || consumeRelayLink());
   const restoredPanes = restoreWorkspace();
-  if (!consumeInviteLink() && !consumeRelayLink(restoredPanes)) openConnect(restoredPanes[0] || null, false);
+  if (!consumeInviteLink() && !consumeRelayLink(restoredPanes)) {
+    const agents = ['reload', 'back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type)
+      ? restoredPanes.filter(resumeSavedAgent) : [];
+    let activeSlot;
+    try { activeSlot = sessionStorage.getItem(activeAgentCheckpoint); } catch (_) {}
+    if (agents.length) setActive(agents.find(pane => pane.agentSlot === activeSlot) || agents.at(-1));
+    else openConnect(restoredPanes[0]?.agentPane && !restoredPanes[0].qtty ? null : restoredPanes[0] || null, false);
+  }
+  addEventListener('pageshow', event => {
+    if (event.persisted) for (const session of sessions) resumeSavedAgent(session);
+  });
 })();
 </script>
 </body></html>
