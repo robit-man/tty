@@ -11,6 +11,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - name: Check out canonical agent protocol
+        uses: actions/checkout@v5
+        with:
+          repository: robit-man/quick-tunnel
+          ref: 7d8d923f07688307a523ad0f6922d72a90223308
+          path: .companion/quick-tunnel
+          sparse-checkout: protocols/agent-control-v1
+          persist-credentials: false
+      - name: Verify shared agent protocol
+        run: diff -r protocols/agent-control-v1 .companion/quick-tunnel/protocols/agent-control-v1
       - uses: actions/setup-node@v6
         with:
           node-version: '24.23.0'
