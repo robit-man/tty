@@ -29,7 +29,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     if (!process.env.TTY_LIVE) await page.route(site, route => route.fulfill({body:pageHTML, contentType:'text/html'}));
     await page.addInitScript(({supported, desktop, fixture}) => {
-      const state = window.agentFixture = {requests:[], terminalKeys:[], desktopSelections:[]};
+      const state = window.agentFixture = {requests:[], terminalKeys:[], desktopRequests:[], forks:[]};
       class Socket {
         readyState = WebSocket.CONNECTING;
 
@@ -59,27 +59,8 @@ try {
               ...(supported ? {agent_control_v1:true} : {}), desktop});
             this.reply(new TextEncoder().encode('\x1b]5379;qtty;fixture\x07').buffer);
           }
-          if (request.type === 'fork' && desktop) {
-            this.reply({type:'ready', v:1, session:'b'.repeat(32), resume:'B'.repeat(43), desktop:true});
-          }
-          if (request.type === 'desktop' && desktop) {
-            this.reply({type:'desktop-ready', backend:'x11', control:true, sources:[
-              {id:'desktop', title:'Full desktop'}, {id:'71', title:'Pi terminal'}
-            ]});
-          }
-          if (request.type === 'desktop-select' && desktop) {
-            state.desktopSelections.push(request.source);
-            this.reply({type:'desktop-selected', source:request.source});
-          }
-          if (request.type === 'desktop-frame' && desktop) {
-            const canvas = document.createElement('canvas');
-            canvas.width = 400;
-            canvas.height = 240;
-            const jpeg = atob(canvas.toDataURL('image/jpeg').split(',')[1]);
-            const bytes = Uint8Array.from(jpeg, character => character.charCodeAt(0)).buffer;
-            this.reply({type:'desktop-frame', bytes:bytes.byteLength});
-            this.reply(bytes);
-          }
+          if (request.type === 'fork') state.forks.push(request);
+          if (request.type.startsWith('desktop')) state.desktopRequests.push(request);
           if (request.type === 'ping') this.reply({type:'pong', in:0});
           if (request.type === 'agent-control') {
             state.requests.push(request);
@@ -155,19 +136,12 @@ try {
       assert.equal(await page.locator('#panes .terminal-panel').count(), 1);
       const pi = list.getByRole('button', {name:/Pi in .*pi-project, open agent/});
       await dragToWorkspace(await pi.locator('.agent-folder').boundingBox(), await main.boundingBox());
-      if (desktop) {
-        const remote = page.locator('#terminal-2');
-        await remote.getByText('Choose the terminal window for this agent.').waitFor();
-        assert.deepEqual(await page.evaluate(() => window.agentFixture.desktopSelections), []);
-        await remote.getByRole('button', {name:'Pi terminal', exact:true}).click();
-        await remote.locator('.desktop-screen').waitFor();
-        assert.deepEqual(await page.evaluate(() => window.agentFixture.desktopSelections), ['71']);
-        assert.deepEqual(errors, []);
-        await page.close();
-        continue;
-      }
       const status = page.locator('#terminal-2');
       await status.getByRole('status').getByText('Running', {exact:true}).waitFor();
+      await status.getByText('This running process has no attachable terminal.', {exact:false}).waitFor();
+      const operations = await page.evaluate(() => ({desktop:window.agentFixture.desktopRequests, forks:window.agentFixture.forks}));
+      assert.deepEqual(operations, {desktop:[], forks:[]});
+      assert.equal(await status.locator('.desktop-screen, .desktop-source-menu').count(), 0);
       assert.equal(await page.locator('#panes > .pane-split[data-axis="row"]').count(), 1);
       assert.equal(await status.locator('.agent-status-view').getByText(/pi-project/).count(), 1);
       assert.equal(await status.locator('.terminal-with-padding').isVisible(), false);
