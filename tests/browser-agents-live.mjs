@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createCipheriv, pbkdf2Sync, randomBytes} from 'node:crypto';
+import {createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -24,8 +24,10 @@ fixture.result.sessions.push(
 async function testSavedAgentWorkspace() {
   const passphrase = 'agent fixture amber forest passphrase';
   const salt = randomBytes(32), iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', pbkdf2Sync(passphrase, salt, 600000, 32, 'sha256'), iv);
-  cipher.setAAD(Buffer.from('tty passkey workspace v1'));
+  const key = pbkdf2Sync(passphrase, salt, 600000, 32, 'sha256');
+  const aad = Buffer.from('tty passkey workspace v1');
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(aad);
   const hostKey = 'SHA256:' + 'B'.repeat(43);
   const parentSession = 'a'.repeat(32), agentSession = 'b'.repeat(32);
   const parentSecret = 'C'.repeat(43), agentSecret = 'D'.repeat(43);
@@ -35,6 +37,15 @@ async function testSavedAgentWorkspace() {
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final(), cipher.getAuthTag()]);
   const vault = JSON.stringify({version:2, count:1, salt:salt.toString('base64'), iv:iv.toString('base64'), data:ciphertext.toString('base64')});
   const page = await browser.newPage({viewport:{width:960, height:800}});
+  const traffic = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('test-agent-vault-traffic') || '[]'));
+  async function readSavedPanes() {
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tty-passkey-workspace')));
+    const body = Buffer.from(saved.data, 'base64');
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(saved.iv, 'base64'));
+    decipher.setAAD(aad);
+    decipher.setAuthTag(body.subarray(-16));
+    return JSON.parse(Buffer.concat([decipher.update(body.subarray(0, -16)), decipher.final()]));
+  }
   try {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -87,13 +98,29 @@ async function testSavedAgentWorkspace() {
       await page.locator('#unlock-workspace').click();
       await page.locator('#connect-dialog').waitFor({state:'hidden'});
     };
-    const traffic = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('test-agent-vault-traffic') || '[]'));
     await page.goto(site);
     await unlock();
+    await page.evaluate(() => new Promise(resolve => {
+      void navigator.locks.request('tty-passkey-workspace', () => new Promise(release => {
+        window.releaseTestSave = release;
+        resolve();
+      }));
+    }));
     await page.getByTitle('Codex · ' + tmux.cwd, {exact:true}).click();
     const chat = page.locator('.terminal-panel[data-active="true"] .agent-chat-view');
+    await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('test-agent-vault-traffic')).some(([type]) => type === 'fork'));
+    await chat.getByText('Waiting for the agent session…').waitFor({timeout:3000});
+    await assert.rejects(chat.getByText('Exact restored conversation').waitFor({timeout:600}), {name:'TimeoutError'});
+    assert(await chat.getByLabel('Agent message').isDisabled());
+    assert.equal(await chat.getByText('Exact restored conversation').count(), 0);
+    assert.equal((await readSavedPanes()).panes.length, 1);
+    await page.evaluate(() => window.releaseTestSave());
     await chat.getByText('Exact restored conversation').waitFor();
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem('tty-passkey-workspace')).count === 2);
+    const saved = await readSavedPanes();
+    assert.equal(saved.panes.length, 2);
+    const savedAgent = saved.panes.find(item => item.id === saved.active);
+    assert.equal(savedAgent.agent.id, tmux.id);
+    assert.deepEqual(savedAgent.resume, {id:agentSession, secret:agentSecret, agentFork:true});
     assert.deepEqual(await traffic(), [['resume', parentSession], ['fork', parentSession]]);
 
     await page.reload();
@@ -119,6 +146,10 @@ async function testSavedAgentWorkspace() {
       JSON.parse(localStorage.getItem('tty-workspace') || '[]'))}));
     assert.deepEqual((await traffic()).slice(-3), [['resume', parentSession], ['resume', agentSession], ['fork', parentSession]]);
     assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error('Saved agent workspace', await traffic(), await page.locator('.terminal-panel[data-active="true"] .agent-chat-view')
+      .evaluateAll(views => views.map(view => ({hidden:view.hidden, status:view.querySelector('.agent-chat-compose [role="status"]')?.textContent}))));
+    throw error;
   } finally {
     await page.close();
   }

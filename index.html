@@ -29730,6 +29730,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     const data = state.data = {profiles, panes, layout, active:active?.quickPane?.id ?? null};
     quickWrite = quickWrite.then(() => withWorkspaceLock(() => writeQuickWorkspace(state, data)))
       .catch(problem => { live(problem.message || 'Could not save the workspace.'); });
+    return quickWrite;
   }
 
   function scheduleQuickSave() {
@@ -29761,6 +29762,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       clearTimeout(session.agentIdentityTimer);
       session.agentAwaitIdentity = false;
       session.agentAttached = null;
+      session.agentSaving = null;
       session.agentAccount = null;
       session.agentView?.dispose();
       session.agentView = null;
@@ -31633,6 +31635,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     clearTimeout(session.agentIdentityTimer);
     session.agentAttached = null;
     session.agentWaiting = false;
+    session.agentSaving = null;
     session.agentAwaitIdentity = false;
     session.agentReattach = false;
     if (!preserveAgent) forgetAgentResume(session);
@@ -31860,10 +31863,19 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.agentAwaitIdentity = false;
     session.agentReattach = false;
     session.agentNotice = '';
+    const savedResume = session.quickPane?.resume?.id;
     captureQuickResume(session);
     saveAgentResume(session);
     saveWorkspace();
-    if (session.quickPane) saveQuickWorkspace();
+    if (session.quickPane && savedResume !== resume.id && session.quickPane.resume?.id === resume.id) {
+      // An immediate reload must find the attachment in the encrypted workspace.
+      const saved = session.agentSaving = saveQuickWorkspace();
+      saved?.then(() => {
+        if (session.agentSaving !== saved) return;
+        session.agentSaving = null;
+        session.agentView?.refresh();
+      });
+    }
     session.agentView?.refresh();
   }
 
@@ -32135,7 +32147,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     reconnect.type = 'button';
     reconnect.textContent = 'Reconnect to agent';
     reconnect.addEventListener('click', () => reopenAgentPane(session));
-    const writable = () => matches() && !session.agentWaiting && !session.startingAgent && !session.ended && session.state === 'online' &&
+    const writable = () => matches() && !session.agentWaiting && !session.agentSaving && !session.startingAgent && !session.ended && session.state === 'online' &&
       session.socket?.readyState === WebSocket.OPEN;
     const terminalSubmit = agentWire.createAgentTerminalSubmit({
       terminal:term,
@@ -32195,10 +32207,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (!connected) terminalSubmit.close();
       reconnect.hidden = session.state !== 'offline';
       composer.update(connected, session.fileAccess, connected ? '' : session.agentNotice ||
-        (session.state === 'connecting' || session.state === 'reconnecting' || session.agentWaiting
+        (session.state === 'connecting' || session.state === 'reconnecting' || session.agentWaiting || session.agentSaving
           ? 'Waiting for the agent session…' : 'The attached agent terminal is unavailable.'));
       picker?.update();
-      if (picker?.dialog.open || !matches() || session.agentWaiting) return;
+      if (picker?.dialog.open || !matches() || session.agentWaiting || session.agentSaving) return;
       const messages = agentWire.agentTerminalMessages(term.buffer.active, runtimeId);
       const signature = JSON.stringify(messages);
       if (signature === rendered) return;
