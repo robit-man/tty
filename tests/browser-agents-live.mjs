@@ -187,6 +187,10 @@ try {
       }
 
       const send = main.getByRole('button', {name:'Send', exact:true});
+      const agentOutput = output => page.evaluate(text => {
+        window.agentFixture.terminal.reply(new TextEncoder().encode(text).buffer);
+      }, output);
+      const sent = suffix => page.waitForFunction(value => window.agentFixture.terminalKeys.join('').endsWith(value), suffix);
       await prompt.fill('first line\nsecond line');
       assert.equal(await composer.getAttribute('data-multiline'), 'true');
       await main.getByRole('button', {name:'Expand message box'}).click();
@@ -202,8 +206,14 @@ try {
       assert.equal(await prompt.inputValue(), '@agent ');
       await prompt.fill('queued for the attached qtty');
       await prompt.press('Enter');
+      await sent('queued for the attached qtty');
+      assert.equal(await prompt.inputValue(), 'queued for the attached qtty');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
-        'fixture-input-after-dockqueued for the attached qtty\r');
+        'fixture-input-after-dockqueued for the attached qtty');
+      await agentOutput('queued for the attached qtty');
+      await sent('queued for the attached qtty\r');
+      await page.waitForFunction(() => document.querySelector('.agent-compose-input').value === '');
+      await agentOutput('\r\n\x1b[?2004h');
 
       const speak = text => page.evaluate(text => {
         const result = [{transcript:text}];
@@ -217,32 +227,61 @@ try {
       await prompt.fill('');
       await main.getByRole('button', {name:'Start voice mode'}).click();
       await speak('voice message');
+      await sent('\x1b[200~voice message\x1b[201~\r');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
-        'fixture-input-after-dockqueued for the attached qtty\rvoice message\r');
+        'fixture-input-after-dockqueued for the attached qtty\r\x1b[200~voice message\x1b[201~\r');
       await main.getByRole('button', {name:'End voice mode'}).click();
 
-      await page.evaluate(() => window.agentFixture.terminal.reply(new TextEncoder().encode('Assistant: fixture answer\r\n').buffer));
-      await main.getByRole('button', {name:'Reply to the agent'}).last().click();
+      await agentOutput('Assistant: fixture answer\r\n');
+      await main.locator('article[data-role="assistant"]').filter({hasText:'fixture answer'})
+        .getByRole('button', {name:'Reply to the agent'}).click();
       await prompt.fill('follow-up');
       await send.click();
+      const followUp = '\x1b[200~Replying to: "fixture answer"\rfollow-up\x1b[201~\r';
+      await sent(followUp);
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
-        'fixture-input-after-dockqueued for the attached qtty\rvoice message\rReplying to: "fixture answer" follow-up\r');
+        'fixture-input-after-dockqueued for the attached qtty\r\x1b[200~voice message\x1b[201~\r' + followUp);
 
-      const agentOutput = output => page.evaluate(text => {
-        window.agentFixture.terminal.reply(new TextEncoder().encode(text).buffer);
-      }, output);
-      const sent = suffix => page.waitForFunction(value => window.agentFixture.terminalKeys.join('').endsWith(value), suffix);
+      await prompt.fill('multiline');
+      await prompt.press('End');
+      await prompt.press('Shift+Enter');
+      await prompt.press('x');
+      assert.equal(await prompt.inputValue(), 'multiline\nx');
+      await prompt.press('Enter');
+      await sent('\x1b[200~multiline\rx\x1b[201~\r');
+
+      await prompt.fill('@co');
+      await main.getByRole('option', {name:'@codex'}).waitFor();
+      await prompt.press('Enter');
+      await sent('\x1b[200~@co\x1b[201~\r');
+
+      await prompt.fill('Mobile soft keyboard');
+      await prompt.evaluate(input => input.dispatchEvent(new InputEvent('beforeinput', {
+        inputType:'insertLineBreak', cancelable:true, bubbles:true
+      })));
+      const softSend = '\x1b[200~Mobile soft keyboard\x1b[201~\r';
+      await sent(softSend);
+
+      await prompt.fill('Keep this draft separate from output');
+      await agentOutput('\x1b[2J\x1b[H› Historical question\r\n▸ Explored files · ran 1 command\r\n'
+        + '• Live answer belongs in Chat\r\n\r\n› Draft still in the terminal');
+      await main.locator('article[data-role="assistant"]').getByText('Live answer belongs in Chat').waitFor();
+      assert.equal(await main.locator('article[data-role="user"]').getByText('Historical question').count(), 1);
+      assert.equal(await main.locator('article[data-role="user"]').getByText(/Explored files|Draft still/).count(), 0);
+      assert.equal(await prompt.inputValue(), 'Keep this draft separate from output');
+      await agentOutput('\r\n');
+
       const model = main.getByRole('button', {name:'Model', exact:true});
       const dialog = main.getByRole('dialog', {name:'Model picker'});
       await prompt.fill('Unsent browser draft');
       await model.click();
       await dialog.waitFor();
       assert(await composer.isVisible());
-      await sent('follow-up\r/model');
+      await sent(softSend + '/model');
       await page.keyboard.press('Enter');
-      await sent('follow-up\r/model');
+      await sent(softSend + '/model');
       await agentOutput('\x1b[2J\x1b[H› /model');
-      await sent('follow-up\r/model\r');
+      await sent(softSend + '/model\r');
       await agentOutput('\x1b[2J\x1b[HSelect Model and Effort\r\n\r\n› 1. Installed model A (current)  Fast model\r\n  2. Installed model B\r\n  enter select · esc back');
       await dialog.getByRole('button', {name:/Installed model A/}).waitFor();
       assert.equal(await dialog.getByRole('button', {name:/Installed model A/}).getAttribute('aria-current'), 'true');

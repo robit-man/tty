@@ -55,7 +55,7 @@ for (const [name, install] of [
 };`],
   ['tty-workspace-sso', 'window.TTYWorkspaceSSO = createWorkspaceSSO();'],
   ['tty-file-browser', 'window.TTYFileBrowser = {fileBreadcrumbs, fileEntry, fileMatches, compareFiles};'],
-  ['tty-agent-wire', 'window.TTYAgentWire = {agentRuntimeNames, fetchAgentInventory, fetchAgentOptions, agentHelpOptions, agentTerminalMessages};'],
+  ['tty-agent-wire', 'window.TTYAgentWire = {agentRuntimeNames, fetchAgentInventory, fetchAgentOptions, agentHelpOptions, agentTerminalMessages, createAgentTerminalSubmit};'],
   ['tty-agent-composer', 'window.TTYAgentComposer = {createAgentComposer, createAgentModelPicker, agentModelScreen};'],
   ['tty-desktop', 'window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);']
 ]) {

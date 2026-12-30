@@ -23016,19 +23016,111 @@ const terminalMarkers = {
   hermes: {user:/^\s*●\s+(?:You:\s+)?(.*)$/, assistant:/^\s*◆ Hermes:\s*(.*)$/}
 };
 
+const emptyAgentPrompt = /^\s*[›❯>»➜→●◆]?\s*$/u;
+
+function cursorText(buffer) {
+  return buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true, 0, buffer.cursorX);
+}
+
+function agentDraftAtCursor(buffer, value, prefix = '') {
+  const compact = text => text.replace(/\s+/gu, '');
+  const match = compact(prefix + value);
+  if (!match || !Number.isInteger(buffer.cursorX) || !Number.isInteger(buffer.cursorY)) return false;
+  const cursor = buffer.baseY + buffer.cursorY;
+  let beforeCursor = '';
+  for (let index = cursor; index >= buffer.baseY; index--) {
+    const line = buffer.getLine(index);
+    if (!line) break;
+    const part = line.translateToString(true, 0, index === cursor ? buffer.cursorX : undefined);
+    if (index < cursor && !part.trim()) break;
+    beforeCursor = compact(part) + beforeCursor;
+    if (beforeCursor.length >= match.length) return beforeCursor === match;
+  }
+  return false;
+}
+
+function createAgentTerminalSubmit({terminal, writable, write}) {
+  let staged;
+  let settle;
+
+  return {
+    async submit(text) {
+      if (!writable()) return 'The attached agent terminal is unavailable.';
+      if (staged && staged.text !== text) return 'Check the terminal’s previous draft before sending a different message.';
+      const prefix = staged?.prefix ?? cursorText(terminal.buffer.active);
+      if (!staged && (prefix === undefined || !emptyAgentPrompt.test(prefix))) {
+        return 'The terminal already has input at its cursor. Finish that input before sending this draft.';
+      }
+      if (!staged && terminal.modes.bracketedPasteMode) {
+        // One write preserves the paste boundary even when the PTY coalesces
+        // input. A plain Return outside that boundary is a separate key event.
+        write('\x1b[200~' + text.replace(/\n/g, '\r') + '\x1b[201~\r');
+        return '';
+      }
+      if (/[\n\t]/.test(text)) return 'This terminal does not advertise paste support for newlines and tabs.';
+      if (settle) return 'Waiting for the terminal to display the draft.';
+      const echoed = await new Promise(resolve => {
+        function finish(result) {
+          clearTimeout(timeout);
+          output.dispose();
+          settle = null;
+          resolve(result);
+        }
+        const check = () => {
+          if (!writable()) finish(false);
+          else if (agentDraftAtCursor(terminal.buffer.active, text, prefix)) finish(true);
+        };
+        const output = terminal.onWriteParsed(check);
+        const timeout = setTimeout(() => finish(false), 4500);
+        settle = () => finish(false);
+        if (!staged) {
+          staged = {text, prefix};
+          write(text);
+        }
+        check();
+      });
+      if (!echoed || !writable() || !agentDraftAtCursor(terminal.buffer.active, text, prefix)) {
+        return 'The terminal did not confirm the draft. The message is still here.';
+      }
+      write('\r');
+      staged = undefined;
+      return '';
+    },
+    close() { settle?.(); }
+  };
+}
+
 function agentTerminalMessages(buffer, runtimeId) {
   const messages = [];
   const lines = [];
   const markers = Object.hasOwn(terminalMarkers, runtimeId) ? terminalMarkers[runtimeId] : null;
   const end = buffer.length;
+  const cursor = buffer.baseY + buffer.cursorY;
+  let promptStart = -1;
   for (let index = Math.max(0, end - 500); index < end; index++) {
     const line = buffer.getLine(index);
     if (!line) continue;
-    const text = line.translateToString(!buffer.getLine(index + 1)?.isWrapped);
-    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
-    else lines.push(text);
+    const wrapped = buffer.getLine(index + 1)?.isWrapped;
+    const text = line.translateToString(!wrapped);
+    if (line.isWrapped && lines.length) {
+      lines.at(-1).text += text;
+      lines.at(-1).end = index;
+    } else lines.push({text, start:index, end:index});
   }
-  for (const original of lines) {
+  if (markers && Number.isInteger(cursor)) {
+    // A live prompt is also drawn with the user marker. Cursor movement or a
+    // multiline edit can leave the cursor several rows below that marker.
+    for (let index = lines.findLastIndex(line => line.start <= cursor); index >= 0; index--) {
+      const {text, start, end: last} = lines[index];
+      if (markers.user.test(text) || /^\s*[›❯]\s*$/.test(text)) {
+        promptStart = start;
+        break;
+      }
+      if (markers.assistant.test(text) || !text.trim() && last < cursor || last < buffer.baseY) break;
+    }
+  }
+  for (const {text:original, start} of lines) {
+    if (promptStart >= 0 && start >= promptStart && start <= cursor) continue;
     if (runtimeId === 'hermes' && /^\s*╭─+\s*☤\s+Hermes.*╮\s*$/.test(original)) {
       messages.push({role:'assistant', text:''});
       continue;
@@ -23046,9 +23138,9 @@ function agentTerminalMessages(buffer, runtimeId) {
     } else if (assistant) {
       const action = /^(?:(?:Ran|Running|Explored|Called|Edited)\b|\w+\()/.test(assistant[1]);
       messages.push({role:action ? 'tool' : 'assistant', text:assistant[1]});
-    } else if (!line.trim() && !messages.length) {
+    } else if (!line.trim() && (!messages.length || messages.at(-1).role === 'user')) {
       continue;
-    } else if (messages.length) {
+    } else if (messages.length && messages.at(-1).role !== 'user') {
       const current = messages.at(-1);
       current.text += (current.text ? '\n' : '') + line;
     } else {
@@ -23057,7 +23149,7 @@ function agentTerminalMessages(buffer, runtimeId) {
   }
   return messages.map(message => ({...message, text:message.text.trimEnd()})).filter(message => message.text);
 }
-window.TTYAgentWire = {agentRuntimeNames, fetchAgentInventory, fetchAgentOptions, agentHelpOptions, agentTerminalMessages};
+window.TTYAgentWire = {agentRuntimeNames, fetchAgentInventory, fetchAgentOptions, agentHelpOptions, agentTerminalMessages, createAgentTerminalSubmit};
 })();
 </script>
 <script id="tty-file-browser-transport">
@@ -23199,6 +23291,9 @@ function createAgentComposer({id, runtimeId, icon, submit, interrupt, model, att
   const paths = new Map();
   let reply = null;
   let connected = false;
+  let sending = false;
+  let allowLineBreak = false;
+  let softReturn;
   let canAttach = false;
   let expanded = false;
   let multiline = false;
@@ -23227,6 +23322,7 @@ function createAgentComposer({id, runtimeId, icon, submit, interrupt, model, att
   filePicker.multiple = filePicker.hidden = true;
   prompt.rows = 1;
   prompt.maxLength = 12000;
+  prompt.enterKeyHint = 'send';
   prompt.placeholder = 'Message the agent…';
   prompt.setAttribute('aria-label', 'Agent message');
   prompt.setAttribute('role', 'combobox');
@@ -23270,13 +23366,15 @@ function createAgentComposer({id, runtimeId, icon, submit, interrupt, model, att
 
   function controls() {
     prompt.disabled = !connected;
-    uploadButton.disabled = pathButton.disabled = !canAttach || paths.size >= 8;
-    for (const control of [menuButton, stop, modelButton]) control.disabled = !connected;
-    send.disabled = !connected || !draftReady();
+    prompt.readOnly = sending;
+    uploadButton.disabled = pathButton.disabled = sending || !canAttach || paths.size >= 8;
+    menuButton.disabled = modelButton.disabled = sending || !connected;
+    stop.disabled = !connected;
+    send.disabled = sending || !connected || !draftReady();
     send.hidden = Boolean(Recognition && (!draftReady() || voiceMode));
     voice.hidden = !Recognition || (!voiceMode && draftReady());
-    mic.disabled = !connected || voiceMode;
-    voice.disabled = !connected || Boolean(recognition && !voiceMode);
+    mic.disabled = sending || !connected || voiceMode;
+    voice.disabled = !connected || (!voiceMode && (sending || Boolean(recognition)));
   }
 
   function mentionAtCaret() {
@@ -23346,17 +23444,32 @@ function createAgentComposer({id, runtimeId, icon, submit, interrupt, model, att
     controls();
   }
 
-  function deliver() {
-    if (!connected || !draftReady()) return;
-    const error = submit(prompt.value, [...paths.keys()], reply);
+  async function deliver() {
+    if (!connected || sending || !draftReady()) return;
+    const text = prompt.value;
+    const selectedPaths = [...paths.keys()];
+    const selectedReply = reply;
+    sending = true;
+    notice.textContent = 'Sending to the terminal…';
+    controls();
+    let error;
+    try {
+      error = await submit(text, selectedPaths, selectedReply);
+    } catch (_) {
+      error = 'The terminal did not confirm the draft. The message is still here.';
+    } finally {
+      sending = false;
+      controls();
+    }
     if (error) {
       notice.textContent = error;
       return;
     }
     notice.textContent = '';
-    paths.clear();
-    reply = null;
-    prompt.value = '';
+    for (const path of selectedPaths) paths.delete(path);
+    if (reply === selectedReply) reply = null;
+    if (prompt.value === text) prompt.value = '';
+    else if (prompt.value.startsWith(text + ' ')) prompt.value = prompt.value.slice(text.length + 1);
     showDetails();
     changeDraft();
     if (!voiceMode) prompt.focus({preventScroll:true});
@@ -23464,15 +23577,27 @@ function createAgentComposer({id, runtimeId, icon, submit, interrupt, model, att
     resize();
     prompt.focus({preventScroll:true});
   }, {signal});
-  prompt.addEventListener('input', changeDraft, {signal});
+  prompt.addEventListener('input', event => {
+    if (softReturn && event.inputType === softReturn.type) {
+      const {text, start, end} = softReturn;
+      softReturn = undefined;
+      prompt.value = text;
+      prompt.setSelectionRange(start, end);
+      void deliver();
+    } else {
+      softReturn = undefined;
+      changeDraft();
+    }
+  }, {signal});
   for (const type of ['focus', 'select', 'focusout']) prompt.addEventListener(type, () => queueMicrotask(showMentions), {signal});
   prompt.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
+    allowLineBreak = event.key === 'Enter' && event.shiftKey;
     if (options.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
       event.preventDefault();
       selected = (selected + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length;
       showMentions();
-    } else if (options.length && ['Tab', 'Enter'].includes(event.key) && !event.shiftKey) {
+    } else if (options.length && event.key === 'Tab' && !event.shiftKey) {
       event.preventDefault();
       completeMention(options[selected]);
     } else if (event.key === 'Escape' && options.length) {
@@ -23485,6 +23610,19 @@ function createAgentComposer({id, runtimeId, icon, submit, interrupt, model, att
       deliver();
     }
   }, {signal});
+  prompt.addEventListener('beforeinput', event => {
+    if (event.isComposing || !['insertLineBreak', 'insertParagraph'].includes(event.inputType)) return;
+    const shifted = allowLineBreak;
+    allowLineBreak = false;
+    if (shifted) return;
+    if (!event.cancelable) {
+      softReturn = {type:event.inputType, text:prompt.value, start:prompt.selectionStart, end:prompt.selectionEnd};
+      return;
+    }
+    event.preventDefault();
+    void deliver();
+  }, {signal});
+  prompt.addEventListener('keyup', () => { allowLineBreak = false; softReturn = undefined; }, {signal});
   form.addEventListener('submit', event => { event.preventDefault(); deliver(); }, {signal});
   form.addEventListener('paste', event => {
     const files = [...(event.clipboardData?.files || [])].slice(0, 8 - paths.size);
@@ -31762,6 +31900,11 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     log.tabIndex = 0;
     const writable = () => matches() && !session.startingAgent && !session.ended && session.state === 'online' &&
       session.socket?.readyState === WebSocket.OPEN;
+    const terminalSubmit = agentWire.createAgentTerminalSubmit({
+      terminal:term,
+      writable:() => writable() && !view.hidden,
+      write:value => writeBytes(session, encoder.encode(value))
+    });
     const supportedModel = runtimeId === 'codex' || runtimeId === 'claude-code';
     const attach = (trigger, files = null) => {
       if (!writable() || !session.fileAccess) return;
@@ -31794,16 +31937,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       } : null,
       submit(input, paths, reply) {
         if (!writable() || picker?.dialog.open) return 'The attached agent terminal is unavailable.';
-        const clean = value => value.replace(/\r\n?/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
-        const message = clean(input).trim();
-        if (message.includes('\n') && !term.modes.bracketedPasteMode) return 'The remote terminal currently accepts one line at a time.';
+        const clean = value => value.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+        const message = clean(input);
         const context = [reply && 'Replying to: ' + JSON.stringify(clean(reply.text).slice(0, 1600)),
-          paths.length && 'Host paths: ' + paths.map(path => JSON.stringify(clean(path))).join(', '), message].filter(Boolean);
+          paths.length && 'Host paths: ' + paths.map(path => JSON.stringify(clean(path))).join(', '), message.trim() && message].filter(Boolean);
         if (!context.length) return 'Enter a message or attach a host path.';
         clearModifiers();
-        term.paste(context.join(term.modes.bracketedPasteMode ? '\n' : ' '));
-        writeBytes(session, encoder.encode('\r'));
-        return '';
+        return terminalSubmit.submit(context.join(term.modes.bracketedPasteMode ? '\n' : ' '));
       }
     });
     const {form, prompt} = composer;
@@ -31815,6 +31955,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       toggle.hidden = !session.qtty || !matches() || session.ended;
       if (view.hidden || !panel.isConnected) return;
       const connected = writable();
+      if (!connected) terminalSubmit.close();
       composer.update(connected, session.fileAccess, connected ? '' : session.startingAgent
         ? 'Waiting for the agent terminal to open.' : 'The attached agent terminal is unavailable.');
       picker?.update();
@@ -31861,6 +32002,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (!visiblePanes.has(session)) {
         composer.hide();
         picker?.close();
+        terminalSubmit.close();
         return;
       }
       toggle.hidden = !session.qtty || !matches() || session.ended;
@@ -31879,7 +32021,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       toggle.replaceChildren(controlIcon(open ? 'terminal' : 'agent-chat'));
       render();
       if (open && focus) (writable() ? prompt : log).focus({preventScroll:true});
-      if (!open) { picker?.close(); composer.hide(); term.focus(); }
+      if (!open) { terminalSubmit.close(); picker?.close(); composer.hide(); term.focus(); }
     };
     const output = term.onWriteParsed(refresh);
     session.agentView = {runtimeId, matches, refresh, switchView, view,
@@ -31887,6 +32029,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       focus:() => (writable() ? prompt : log).focus({preventScroll:true}),
       dispose() {
         output.dispose();
+        terminalSubmit.close();
         picker?.close();
         composer.dispose();
         clearTimeout(timer);

@@ -42,6 +42,9 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
   const paths = new Map();
   let reply = null;
   let connected = false;
+  let sending = false;
+  let allowLineBreak = false;
+  let softReturn;
   let canAttach = false;
   let expanded = false;
   let multiline = false;
@@ -70,6 +73,7 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
   filePicker.multiple = filePicker.hidden = true;
   prompt.rows = 1;
   prompt.maxLength = 12000;
+  prompt.enterKeyHint = 'send';
   prompt.placeholder = 'Message the agent…';
   prompt.setAttribute('aria-label', 'Agent message');
   prompt.setAttribute('role', 'combobox');
@@ -113,13 +117,15 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
 
   function controls() {
     prompt.disabled = !connected;
-    uploadButton.disabled = pathButton.disabled = !canAttach || paths.size >= 8;
-    for (const control of [menuButton, stop, modelButton]) control.disabled = !connected;
-    send.disabled = !connected || !draftReady();
+    prompt.readOnly = sending;
+    uploadButton.disabled = pathButton.disabled = sending || !canAttach || paths.size >= 8;
+    menuButton.disabled = modelButton.disabled = sending || !connected;
+    stop.disabled = !connected;
+    send.disabled = sending || !connected || !draftReady();
     send.hidden = Boolean(Recognition && (!draftReady() || voiceMode));
     voice.hidden = !Recognition || (!voiceMode && draftReady());
-    mic.disabled = !connected || voiceMode;
-    voice.disabled = !connected || Boolean(recognition && !voiceMode);
+    mic.disabled = sending || !connected || voiceMode;
+    voice.disabled = !connected || (!voiceMode && (sending || Boolean(recognition)));
   }
 
   function mentionAtCaret() {
@@ -189,17 +195,32 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
     controls();
   }
 
-  function deliver() {
-    if (!connected || !draftReady()) return;
-    const error = submit(prompt.value, [...paths.keys()], reply);
+  async function deliver() {
+    if (!connected || sending || !draftReady()) return;
+    const text = prompt.value;
+    const selectedPaths = [...paths.keys()];
+    const selectedReply = reply;
+    sending = true;
+    notice.textContent = 'Sending to the terminal…';
+    controls();
+    let error;
+    try {
+      error = await submit(text, selectedPaths, selectedReply);
+    } catch (_) {
+      error = 'The terminal did not confirm the draft. The message is still here.';
+    } finally {
+      sending = false;
+      controls();
+    }
     if (error) {
       notice.textContent = error;
       return;
     }
     notice.textContent = '';
-    paths.clear();
-    reply = null;
-    prompt.value = '';
+    for (const path of selectedPaths) paths.delete(path);
+    if (reply === selectedReply) reply = null;
+    if (prompt.value === text) prompt.value = '';
+    else if (prompt.value.startsWith(text + ' ')) prompt.value = prompt.value.slice(text.length + 1);
     showDetails();
     changeDraft();
     if (!voiceMode) prompt.focus({preventScroll:true});
@@ -307,15 +328,27 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
     resize();
     prompt.focus({preventScroll:true});
   }, {signal});
-  prompt.addEventListener('input', changeDraft, {signal});
+  prompt.addEventListener('input', event => {
+    if (softReturn && event.inputType === softReturn.type) {
+      const {text, start, end} = softReturn;
+      softReturn = undefined;
+      prompt.value = text;
+      prompt.setSelectionRange(start, end);
+      void deliver();
+    } else {
+      softReturn = undefined;
+      changeDraft();
+    }
+  }, {signal});
   for (const type of ['focus', 'select', 'focusout']) prompt.addEventListener(type, () => queueMicrotask(showMentions), {signal});
   prompt.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
+    allowLineBreak = event.key === 'Enter' && event.shiftKey;
     if (options.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
       event.preventDefault();
       selected = (selected + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length;
       showMentions();
-    } else if (options.length && ['Tab', 'Enter'].includes(event.key) && !event.shiftKey) {
+    } else if (options.length && event.key === 'Tab' && !event.shiftKey) {
       event.preventDefault();
       completeMention(options[selected]);
     } else if (event.key === 'Escape' && options.length) {
@@ -328,6 +361,19 @@ export function createAgentComposer({id, runtimeId, icon, submit, interrupt, mod
       deliver();
     }
   }, {signal});
+  prompt.addEventListener('beforeinput', event => {
+    if (event.isComposing || !['insertLineBreak', 'insertParagraph'].includes(event.inputType)) return;
+    const shifted = allowLineBreak;
+    allowLineBreak = false;
+    if (shifted) return;
+    if (!event.cancelable) {
+      softReturn = {type:event.inputType, text:prompt.value, start:prompt.selectionStart, end:prompt.selectionEnd};
+      return;
+    }
+    event.preventDefault();
+    void deliver();
+  }, {signal});
+  prompt.addEventListener('keyup', () => { allowLineBreak = false; softReturn = undefined; }, {signal});
   form.addEventListener('submit', event => { event.preventDefault(); deliver(); }, {signal});
   form.addEventListener('paste', event => {
     const files = [...(event.clipboardData?.files || [])].slice(0, 8 - paths.size);

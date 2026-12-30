@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import xterm from '@xterm/headless';
 import {agentModelScreen} from '../shared/tty-agent-composer.mjs';
 import {
-  agentHelpOptions, agentInventoryRequest, agentTerminalMessages, decodeAgentInventory, fetchAgentInventory
+  agentDraftAtCursor, agentHelpOptions, agentInventoryRequest, agentTerminalMessages, createAgentTerminalSubmit,
+  decodeAgentInventory, fetchAgentInventory
 } from '../shared/tty-agent-wire.mjs';
 
 const protocol = new URL('../protocols/agent-control-v1/', import.meta.url);
@@ -138,6 +140,81 @@ test('groups visible terminal turns and preserves wrapped output', () => {
     {role:'user', text:'Explain this'}, {role:'assistant', text:'First part second part'},
     {role:'tool', text:'Ran a check'}
   ]);
+});
+
+const writeScreen = (terminal, text) => new Promise(resolve => terminal.write(text, resolve));
+const terminalInput = terminal => ({
+  get buffer() { return terminal.buffer; },
+  get modes() { return terminal.modes; },
+  onWriteParsed:listener => terminal._core.onWriteParsed(listener)
+});
+
+test('separates editable prompts and unexplained output from historical user messages', async t => {
+  const terminal = new xterm.Terminal({cols:55, rows:20, allowProposedApi:true});
+  t.after(() => terminal.dispose());
+  await writeScreen(terminal, '› Previously submitted  \r\n'
+    + '   \r\n▸ Explored files · ran 1 command\r\n'
+    + '• Agent reply\r\n  Hard-wrapped reply continuation\r\n\r\n› Unsent text');
+  assert.deepEqual(agentTerminalMessages(terminal.buffer.active, 'codex'), [
+    {role:'user', text:'Previously submitted'},
+    {role:'output', text:'▸ Explored files · ran 1 command'},
+    {role:'assistant', text:'Agent reply\n  Hard-wrapped reply continuation'}
+  ]);
+});
+
+test('sends one bracketed multiline paste with Return outside the paste', async t => {
+  const terminal = new xterm.Terminal({allowProposedApi:true});
+  t.after(() => terminal.dispose());
+  await writeScreen(terminal, '\x1b[?2004h› ');
+  const sent = [];
+  const input = createAgentTerminalSubmit({terminal:terminalInput(terminal), writable:() => true, write:value => sent.push(value)});
+  assert.equal(await input.submit('first line\n\tsecond line  '), '');
+  assert.deepEqual(sent, ['\x1b[200~first line\r\tsecond line  \x1b[201~\r']);
+});
+
+test('waits for the whole draft at the live cursor before sending one Return in a copied viewport', async t => {
+  const terminal = new xterm.Terminal({allowProposedApi:true, cols:16, rows:10});
+  t.after(() => terminal.dispose());
+  await writeScreen(terminal, '› ');
+  const draft = 'a wrapped message with exact input';
+  const sent = [];
+  const input = createAgentTerminalSubmit({terminal:terminalInput(terminal), writable:() => true, write:value => sent.push(value)});
+  t.after(() => input.close());
+  const delivery = input.submit(draft);
+  assert.deepEqual(sent, [draft]);
+  await writeScreen(terminal, 'partly rendered');
+  assert.deepEqual(sent, [draft]);
+  await writeScreen(terminal, '\x1b[2J\x1b[H› old ' + draft);
+  assert.equal(agentDraftAtCursor(terminal.buffer.active, draft, '› '), false);
+  assert.deepEqual(sent, [draft]);
+  await writeScreen(terminal, '\x1b[2J\x1b[H› ' + draft);
+  assert.equal(await delivery, '');
+  assert.deepEqual(sent, [draft, '\r']);
+  await writeScreen(terminal, '\r\nAssistant: acknowledged');
+  assert.deepEqual(sent, [draft, '\r']);
+});
+
+test('preserves the draft after a lost attachment and never pastes it twice', async t => {
+  const terminal = new xterm.Terminal({allowProposedApi:true});
+  t.after(() => terminal.dispose());
+  await writeScreen(terminal, '❯ previous native draft');
+  const sent = [];
+  let online = true;
+  const input = createAgentTerminalSubmit({terminal:terminalInput(terminal), writable:() => online, write:value => sent.push(value)});
+  t.after(() => input.close());
+  assert.match(await input.submit('browser draft'), /already has input/);
+  assert.deepEqual(sent, []);
+  await writeScreen(terminal, '\x1b[2J\x1b[H❯ ');
+  const delivery = input.submit('browser draft');
+  online = false;
+  input.close();
+  assert.match(await delivery, /still here/);
+  online = true;
+  assert.match(await input.submit('a different draft'), /previous draft/);
+  const retry = input.submit('browser draft');
+  await writeScreen(terminal, '\x1b[2J\x1b[H❯ browser draft');
+  assert.equal(await retry, '');
+  assert.deepEqual(sent, ['browser draft', '\r']);
 });
 
 test('groups FreeHand markers and Hermes response panels', () => {
