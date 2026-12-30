@@ -100,3 +100,15 @@ test('groups visible terminal turns and preserves wrapped output', () => {
     {role:'tool', text:'Ran a check'}
   ]);
 });
+
+test('groups FreeHand markers and Hermes response panels', () => {
+  const parse = (runtime, lines) => agentTerminalMessages({
+    length:lines.length, getLine:index => index < lines.length
+      ? {isWrapped:false, translateToString:() => lines[index]} : null
+  }, runtime);
+  const conversation = [{role:'user', text:'A question'}, {role:'assistant', text:'An answer'}];
+  assert.deepEqual(parse('freehand', [' › A question', ' ● An answer']), conversation);
+  assert.deepEqual(parse('hermes', ['● A question', '╭─☤ Hermes─╮', '│ An answer │', '╰──────────╯']), conversation);
+  assert.deepEqual(parse('omnius', ['You: A question', 'Assistant: An answer']), conversation);
+  assert.deepEqual(parse('pi', ['Unlabeled live output']), [{role:'output', text:'Unlabeled live output'}]);
+});

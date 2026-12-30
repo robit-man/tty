@@ -149,9 +149,17 @@ export function agentHelpOptions(help) {
   }));
 }
 
+const terminalMarkers = {
+  codex: {user:/^\s*›\s+(.*)$/, assistant:/^\s*•\s+(.*)$/},
+  'claude-code': {user:/^\s*❯\s+(.*)$/, assistant:/^\s*⏺\s+(.*)$/},
+  freehand: {user:/^\s*›\s+(.*)$/, assistant:/^\s*●\s+(.*)$/},
+  hermes: {user:/^\s*●\s+(?:You:\s+)?(.*)$/, assistant:/^\s*◆ Hermes:\s*(.*)$/}
+};
+
 export function agentTerminalMessages(buffer, runtimeId) {
   const messages = [];
   const lines = [];
+  const markers = Object.hasOwn(terminalMarkers, runtimeId) ? terminalMarkers[runtimeId] : null;
   const end = buffer.length;
   for (let index = Math.max(0, end - 500); index < end; index++) {
     const line = buffer.getLine(index);
@@ -161,12 +169,15 @@ export function agentTerminalMessages(buffer, runtimeId) {
     else lines.push(text);
   }
   for (const original of lines) {
+    if (runtimeId === 'hermes' && /^\s*╭─+\s*☤\s+Hermes.*╮\s*$/.test(original)) {
+      messages.push({role:'assistant', text:''});
+      continue;
+    }
     if (/^\s*[─━═┌┐└┘╭╮╰╯╔╗╚╝┏┓┗┛]{3,}\s*$/.test(original)) continue;
     const line = original.replace(/^\s*[│┃║] ?|\s*[│┃║]\s*$/g, '');
     const role = line.match(/^\s*(User|You|Assistant|Agent|Tool):\s*(.*)$/i);
-    const userPrompt = runtimeId === 'claude-code' || runtimeId === 'codex' ? line.match(/^\s*[❯›]\s+(.*)$/) : null;
-    const assistant = runtimeId === 'codex' ? line.match(/^\s*•\s+(.*)$/)
-      : runtimeId === 'claude-code' ? line.match(/^\s*⏺\s+(.*)$/) : null;
+    const userPrompt = markers?.user.exec(line);
+    const assistant = markers?.assistant.exec(line);
     if (role) {
       const kind = role[1].toLowerCase();
       messages.push({role:kind === 'you' ? 'user' : kind === 'agent' ? 'assistant' : kind, text:role[2]});
@@ -178,7 +189,8 @@ export function agentTerminalMessages(buffer, runtimeId) {
     } else if (!line.trim() && !messages.length) {
       continue;
     } else if (messages.length) {
-      messages.at(-1).text += '\n' + line;
+      const current = messages.at(-1);
+      current.text += (current.text ? '\n' : '') + line;
     } else {
       messages.push({role:'output', text:line});
     }
