@@ -196,6 +196,7 @@ button:not(:disabled):active { transform: scale(.96); }
 }
 #session-sidebar {
   --rail-width: 134px;
+  --rail-inset: 7px 5px;
   inline-size: 0;
   flex: none;
   overflow: hidden;
@@ -204,7 +205,6 @@ button:not(:disabled):active { transform: scale(.96); }
 .sidebar-content {
   inline-size: var(--rail-width);
   block-size: 100%;
-  padding: 3px 5px 10px 7px;
   background: var(--panel);
   border-inline-end: 1px solid var(--edge);
   overflow: auto;
@@ -214,6 +214,8 @@ button:not(:disabled):active { transform: scale(.96); }
 }
 #app[data-sidebar-open="true"] #session-sidebar { inline-size: var(--rail-width); }
 #app[data-sidebar-open="true"] .sidebar-content { transform: translateX(0); }
+.sidebar-sessions, #sidebar-agents { padding-inline: var(--rail-inset); }
+.sidebar-sessions { padding-block-start: 3px; }
 .tab-row {
   display: flex;
   inline-size: 100%;
@@ -231,7 +233,7 @@ button:not(:disabled):active { transform: scale(.96); }
 #app[data-dragging="true"] .tab-row[data-dragged="true"] { opacity: .45; }
 #sidebar-agents {
   margin: 6px 0 0;
-  padding: 5px 0 0;
+  padding-block: 5px 10px;
   border-block-start: 1px solid var(--edge);
   list-style: none;
 }
@@ -271,7 +273,8 @@ button.agent-row:focus-visible { outline-offset: -2px; }
   display: grid;
   place-items: center;
   block-size: 34px;
-  margin-block-start: 6px;
+  margin-block: 6px 10px;
+  margin-inline: var(--rail-inset);
   border: 1px dashed var(--edge-strong);
   border-radius: 8px;
   color: var(--muted);
@@ -765,8 +768,7 @@ dialog::backdrop { background: transparent; }
   gap: var(--gap);
 }
 @media (max-width: 560px) {
-  #session-sidebar { --rail-width: 114px; }
-  .sidebar-content { padding-inline: 4px 3px; }
+  #session-sidebar { --rail-width: 114px; --rail-inset: 4px 3px; }
   .tab-select { padding: 7px 6px; font-size: .6875rem; }
   .tab-close { inline-size: 25px; }
   .terminal-with-padding { padding-inline-start: 5px; }
@@ -1753,11 +1755,13 @@ SOFTWARE.
   <main id="workspace" aria-label="Terminal workspace">
     <aside id="session-sidebar" aria-label="Sessions" inert>
       <div class="sidebar-content">
-        <div id="tabs" role="tablist" aria-label="SSH sessions" aria-orientation="vertical"></div>
-        <button id="add-sidebar-session" class="tab-row sidebar-add" type="button" aria-label="New session"
-            aria-haspopup="dialog" aria-controls="connect-dialog" title="New session">
-          <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
-        </button>
+        <div class="sidebar-sessions">
+          <div id="tabs" role="tablist" aria-label="SSH sessions" aria-orientation="vertical"></div>
+          <button id="add-sidebar-session" class="tab-row sidebar-add" type="button" aria-label="New session"
+              aria-haspopup="dialog" aria-controls="connect-dialog" title="New session">
+            <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#icon-plus" /></svg>
+          </button>
+        </div>
         <ul id="sidebar-agents" aria-label="Running agent sessions" hidden></ul>
         <div id="sidebar-trash" aria-hidden="true" title="Drop here to close the session" hidden>
           <svg class="control-icon" viewBox="0 0 16 16"><use href="#icon-trash" /></svg>

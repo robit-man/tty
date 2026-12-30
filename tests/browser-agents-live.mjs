@@ -84,6 +84,22 @@ try {
     if (supported) {
       await list.waitFor();
       assert.equal(await list.getByRole('listitem').count(), 4);
+      for (const width of [960, 390]) {
+        await page.setViewportSize({width, height:844});
+        const edges = await list.evaluate(agents => {
+          const sidebar = agents.parentElement;
+          const divider = agents.getBoundingClientRect();
+          const add = sidebar.querySelector('.sidebar-sessions > #add-sidebar-session').getBoundingClientRect();
+          const row = agents.querySelector('.agent-row').getBoundingClientRect();
+          return {
+            fullWidth: divider.left === sidebar.getBoundingClientRect().left && divider.width === sidebar.clientWidth,
+            border: getComputedStyle(agents).borderTopWidth,
+            rowsAligned: row.left === add.left && row.right === add.right,
+            inset: row.left - divider.left
+          };
+        });
+        assert.deepEqual(edges, {fullWidth:true, border:'1px', rowsAligned:true, inset:width < 560 ? 4 : 7});
+      }
       assert.equal(await list.locator('.agent-folder').first().textContent(), 'tty-agent-fixture');
       assert.equal(await list.locator('.agent-prefix').first().textContent(), '…/projects/');
       assert.equal(await list.locator('use[href="#agent-mark-pi"]').count(), 1);
