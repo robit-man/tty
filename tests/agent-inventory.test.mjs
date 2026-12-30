@@ -172,6 +172,26 @@ test('reads Omnius models without treating status, filter, or catalog metadata a
     {selected:true, text:'tty-fixture-beta'}, {selected:false, text:'tty-fixture-alpha'},
     {selected:false, text:'tty-fixture-gamma'}
   ]);
+
+  const wide = modelScreen([
+    ['┌────                ────┐', 'CTX TOK.................................               ~0/--'],
+    ['│ Select Model           │', 'CTX LOAD..................................     [........] --'],
+    ['│ Filter…                │', 'STATE...........................................       READY'],
+    ['   ▶ tty-fixture-alpha', '+ SESSION / AGENTS'],
+    ['     1B  1w ago', '+ FILES / FOLDERS'],
+    ['     tty-fixture-beta', '›'],
+    ['     1B  1w ago', ''],
+    ['     tty-fixture-gamma', ''],
+    ['     1B  1w ago', ''],
+    ['│ ↑ ↓ select · Enter     │', ''],
+    ['│ confirm · Esc return   │', ''],
+    ['└────                ────┘', '']
+  ].map(([modal, sidebar]) => ' '.repeat(70) + modal.padEnd(34) + sidebar), 72, 2).menu;
+  assert.equal(wide.heading, 'Select Model');
+  assert.deepEqual(wide.options, [
+    {selected:true, text:'tty-fixture-alpha'}, {selected:false, text:'tty-fixture-beta'},
+    {selected:false, text:'tty-fixture-gamma'}
+  ]);
 });
 
 test('agent inventory protocol and fixture digests match the tracked manifest', () => {

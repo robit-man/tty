@@ -455,21 +455,41 @@ function searchModelMenu(buffer, cursorRow, bottom) {
   return null;
 }
 
+function framedModelMenu(buffer, rows) {
+  const bottom = buffer.baseY + rows;
+  for (let index = buffer.baseY; index < bottom; index++) {
+    const text = buffer.getLine(index)?.translateToString(true) || '';
+    const title = /^(\s*)([│┃║])\s*(\S.*?)\s+\2/.exec(text);
+    if (!title || !modelHeading.test(title[3])) continue;
+    const left = title[1].length;
+    const right = title[0].length - 1;
+    let end = index + 1;
+    for (; end < bottom; end++) {
+      const edge = buffer.getLine(end)?.translateToString(false, left, left + 1);
+      if (edge === '└' || edge === '╰') break;
+    }
+    if (end < bottom) return {start:index, end, left:left + 1, right};
+  }
+  return null;
+}
+
 export function agentModelScreen(buffer, rows, modelCommand = '/model') {
   const lines = [];
   const physicalRows = [];
   let atCursor = '';
   const cursorRow = buffer.baseY + buffer.cursorY;
+  const frame = framedModelMenu(buffer, rows);
   for (let index = buffer.baseY; index < buffer.baseY + rows; index++) {
     const line = buffer.getLine(index);
     if (!line) continue;
     const raw = line.translateToString(!buffer.getLine(index + 1)?.isWrapped);
-    const text = raw.replace(terminalBorder, '');
-    const wrapped = line.isWrapped && !promptPrefix.test(raw);
+    const wrapped = !frame && line.isWrapped && !promptPrefix.test(raw);
     if (index === cursorRow) {
       atCursor = (wrapped ? lines.at(-1) || '' : '') + line.translateToString(false, 0, buffer.cursorX);
       atCursor = atCursor.replace(terminalBorder, '').trim().replace(/^[›❯>»➜→●◆]\s*/, '').trim();
     }
+    if (frame && (index < frame.start || index >= frame.end)) continue;
+    const text = (frame ? line.translateToString(true, frame.left, frame.right) : raw).replace(terminalBorder, '');
     if (/^\s*[│┃║]\s*$/.test(raw) && index !== cursorRow) continue;
     if (wrapped && lines.length) lines[lines.length - 1] += text;
     else { lines.push(text); physicalRows.push(index); }
