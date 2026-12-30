@@ -188,6 +188,11 @@ In a local pane’s sharing menu, expand **Browser peer key**, copy it, and enab
 
 Choose which pane to share and send the invite. Give the requester the PIN separately and confirm View and Write permissions when they join. **Stop accepting requests** takes the peer offline, and **Rotate key** replaces its address. Use the connected peer list to end a share already in progress.
 
+## Agent inventory preview
+
+Compatible Linux Quick Tunnel hosts expose read-only candidate inventory in the session sidebar.
+See [Agent inventory](docs/agent-inventory.md) for supported observations and local verification.
+
 ## Build and test
 
 Run `npm ci` and `npm test` from the checkout. After editing `shared/tty-share.mjs`, run `npm run build` to embed the transport in the standalone page. Deploy the relay with `npx wrangler deploy --config relay/wrangler.toml` using your Cloudflare account. The root `wrangler.toml` configures the existing TTY site Worker and the service binding used by the API. Cloudflare Workers Builds deploys it from main, or run `npx wrangler deploy` from the root to deploy manually. Other HTTPS hosts only need `index.html`.

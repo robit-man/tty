@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {agentInventoryRequest, decodeAgentInventory, fetchAgentInventory} from '../shared/tty-agent-wire.mjs';
+
+const protocol = new URL('../protocols/agent-control-v1/', import.meta.url);
+const fixture = JSON.parse(readFileSync(new URL('fixtures.json', protocol), 'utf8'));
+const requestId = fixture.request.requestId;
+const parseReply = response => decodeAgentInventory(JSON.stringify(response), requestId);
+
+test('agent inventory protocol and fixture digests match the tracked manifest', () => {
+  const manifest = readFileSync(new URL('SHA256SUMS', protocol), 'utf8').trim();
+  for (const line of manifest.split('\n')) {
+    const [digest, filename] = line.split(/\s+/);
+    assert.equal(createHash('sha256').update(readFileSync(new URL(filename, protocol))).digest('hex'), digest);
+  }
+});
+
+test('matches the host request and accepts versioned replies for the same request', () => {
+  const {session:id, resume:secret} = fixture.request;
+  assert.deepEqual(agentInventoryRequest({id, secret}, requestId), fixture.request);
+  assert.deepEqual(parseReply(fixture.success), {inventory:fixture.success.result});
+  assert.deepEqual(parseReply(fixture.failure), {error:'AUTH_REQUIRED'});
+  assert.equal(parseReply({...fixture.success, requestId:'a'.repeat(32)}), null);
+  assert.equal(parseReply({...fixture.success, v:2}), null);
+  assert.throws(() => agentInventoryRequest({id, secret:'bad'}, requestId));
+});
+
+test('rejects unsafe paths, unsupported fields, duplicates and oversized snapshots', () => {
+  for (const fields of fixture.invalidObservationFields) {
+    const reply = structuredClone(fixture.success);
+    Object.assign(reply.result.sessions[0], fields);
+    assert.equal(parseReply(reply), null);
+  }
+  const reply = structuredClone(fixture.success);
+  reply.result.sessions.push(reply.result.sessions[0]);
+  assert.equal(parseReply(reply), null);
+  assert.equal(decodeAgentInventory(' '.repeat(12001), requestId), null);
+  assert.equal(parseReply({...fixture.failure, error:{code:'toString', message:'invalid'}}), null);
+});
+
+test('reads inventory over a separate host-only socket and releases it after a reply or abort', async () => {
+  const connection = {id:fixture.request.session, secret:fixture.request.resume, host:'relay.fixture', key:'fixture'};
+  const sockets = [];
+  class Socket {
+    constructor(...args) {
+      this.args = args;
+      sockets.push(this);
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(payload) {
+      const request = JSON.parse(payload);
+      assert.equal(request.method, 'agent.inventory.get');
+      assert.equal(request.resume, connection.secret);
+      this.onmessage({data:JSON.stringify({...fixture.success, requestId:request.requestId})});
+    }
+    close() { this.closed = true; }
+  }
+
+  const signals = new AbortController();
+  const {inventory} = await fetchAgentInventory(Socket, connection, 'existing-carrier', signals.signal);
+  assert.deepEqual(inventory, fixture.success.result);
+  assert.deepEqual(sockets[0].args, ['relay.fixture', 'fixture', false, 'existing-carrier', true]);
+  assert.equal(sockets[0].closed, true);
+
+  const cancelled = fetchAgentInventory(Socket, connection, null, signals.signal);
+  signals.abort();
+  await assert.rejects(cancelled, {name:'AbortError'});
+  assert.equal(sockets[1].closed, true);
+});
