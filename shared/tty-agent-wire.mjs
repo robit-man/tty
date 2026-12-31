@@ -159,7 +159,7 @@ const terminalMarkers = {
   hermes: {user:/^\s*●\s+(?:You:\s+)?(.*)$/, assistant:/^\s*◆ Hermes:\s*(.*)$/}
 };
 
-const emptyAgentPrompt = /^\s*[›❯>»➜→●◆]?\s*$/u;
+const emptyAgentPrompt = /^\s*(?:[│┃║▏]\s*)?[›❯>»➜→●◆]?\s*$/u;
 
 function cursorText(buffer) {
   return buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true, 0, buffer.cursorX);

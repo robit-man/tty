@@ -17,8 +17,9 @@ const [codex, tmux] = fixture.result.sessions;
 codex.cwd = '/home/fixture/work/projects/tty-agent-fixture/src';
 codex.worktree = '/home/fixture/work/projects/tty-agent-fixture';
 fixture.result.sessions.push(
-  {id:'e'.repeat(32), runtimeId:'pi', cwd:'/home/fixture/projects/pi-project', status:'live', confidence:'unverified'},
-  {...tmux, id:'f'.repeat(32), runtimeId:'omnius', cwd:'/home/fixture/projects/omnius-project'}
+  {...tmux, id:'e'.repeat(32), runtimeId:'pi', cwd:'/home/fixture/projects/pi-project'},
+  {...tmux, id:'f'.repeat(32), runtimeId:'omnius', cwd:'/home/fixture/projects/omnius-project'},
+  {id:'1'.repeat(32), runtimeId:'hermes', cwd:'/home/fixture/projects/background-worker', status:'live', confidence:'unverified'}
 );
 
 async function testSavedAgentWorkspace() {
@@ -242,7 +243,8 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     if (!process.env.TTY_LIVE) await page.route(site, route => route.fulfill({body:pageHTML, contentType:'text/html'}));
     await page.addInitScript(({supported, desktop, fixture}) => {
-      const state = window.agentFixture = {requests:[], terminalKeys:[], desktopRequests:[], forks:[]};
+      const state = window.agentFixture = {requests:[], terminalKeys:[], agentKeys:[], desktopRequests:[], forks:[], attached:[]};
+      const capabilities = {agent_control_v1:true, agent_workspace_v1:true, agent_capture_v1:true};
       window.SpeechRecognition = class {
         start() { state.voice = this; }
         abort() { if (state.voice === this) state.voice = null; }
@@ -265,7 +267,7 @@ try {
 
         send(raw) {
           if (typeof raw !== 'string') {
-            state.terminalKeys.push(new TextDecoder().decode(raw));
+            (this.agent ? state.agentKeys : state.terminalKeys).push(new TextDecoder().decode(raw));
             return;
           }
           const request = JSON.parse(raw);
@@ -273,10 +275,19 @@ try {
             state.terminal = this;
             if (supported && request.agent_control_v1 !== true) throw new Error('Agent capability was not offered.');
             this.reply({type:'ready', v:1, session:'a'.repeat(32), resume:'A'.repeat(43),
-              ...(supported ? {agent_control_v1:true} : {}), desktop});
+              ...(supported ? capabilities : {}), desktop});
             this.reply(new TextEncoder().encode('\x1b]5379;qtty;fixture\x07').buffer);
           }
-          if (request.type === 'fork') state.forks.push(request);
+          if (request.type === 'fork') {
+            state.forks.push(request);
+            state.attached.push(this);
+            const item = fixture.result.sessions.find(item => item.id === request.agent?.id);
+            this.agent = item?.runtimeId;
+            this.reply({type:'ready', v:1, session:request.agent.id, resume:'B'.repeat(43), ...capabilities});
+            const text = `Assistant: ${this.agent} live Chat\r\n\r\n`;
+            const viewport = this.agent === 'pi' ? '\x1b]5379;snapshot;120;94\x07' + text + '\x1b[94;1H┃ ' : text;
+            this.reply(new TextEncoder().encode(viewport).buffer);
+          }
           if (request.type.startsWith('desktop')) state.desktopRequests.push(request);
           if (request.type === 'ping') this.reply({type:'pong', in:0});
           if (request.type === 'agent-control') {
@@ -306,6 +317,7 @@ try {
     if (supported) {
       await list.waitFor();
       assert.equal(await list.getByRole('listitem').count(), 4);
+      assert.equal(await list.getByRole('button', {name:/background-worker/}).count(), 0);
       for (const width of [960, 390]) {
         await page.setViewportSize({width, height:844});
         const edges = await list.evaluate(agents => {
@@ -334,7 +346,7 @@ try {
       assert(textBox.x + textBox.width <= iconBox.x);
       assert(await icon.locator('use').evaluate(use => use.getBBox().width > 0));
       const requests = await page.evaluate(() => window.agentFixture.requests);
-      assert(requests.length > 0 && requests.every(request => request.method === 'agent.inventory.get'));
+      assert(requests.length > 0 && requests.every(request => request.method === 'agent.capture.inventory'));
       assert(requests.every(request => request.session === 'a'.repeat(32) && request.resume === 'A'.repeat(43)));
       await codexRow.press('Enter');
       const main = page.locator('#terminal-1');
@@ -360,21 +372,27 @@ try {
       assert.equal(await page.locator('#panes .terminal-panel').count(), 1);
       const pi = list.getByRole('button', {name:/Pi in .*pi-project, open agent/});
       await dragToWorkspace(await pi.locator('.agent-folder').boundingBox(), await main.boundingBox());
-      const status = page.locator('#terminal-2');
-      await status.getByRole('status').getByText('Running', {exact:true}).waitFor();
-      await status.getByText('This running process has no attachable terminal.', {exact:false}).waitFor();
+      const attached = page.locator('#terminal-2');
+      await attached.getByLabel('Live agent conversation').getByText('pi live Chat').waitFor();
+      const piPrompt = attached.getByLabel('Agent message');
+      await piPrompt.fill('message for Pi');
+      await piPrompt.press('Enter');
+      await page.waitForFunction(() => window.agentFixture.agentKeys.join('') === 'message for Pi');
+      await page.evaluate(() => window.agentFixture.attached[0].reply(new TextEncoder().encode(
+        '\x1b[94;1H┃ message for Pi').buffer));
+      await page.waitForFunction(() => window.agentFixture.agentKeys.join('') === 'message for Pi\r');
+      assert.equal(await piPrompt.inputValue(), '');
       const operations = await page.evaluate(() => ({desktop:window.agentFixture.desktopRequests, forks:window.agentFixture.forks}));
-      assert.deepEqual(operations, {desktop:[], forks:[]});
-      assert.equal(await status.locator('.desktop-screen, .desktop-source-menu').count(), 0);
+      assert.deepEqual(operations.desktop, []);
+      assert.deepEqual(operations.forks.map(fork => fork.agent), [{id:'e'.repeat(32)}]);
+      assert.equal(await attached.locator('.desktop-screen, .desktop-source-menu').count(), 0);
       assert.equal(await page.locator('#panes > .pane-split[data-axis="row"]').count(), 1);
-      assert.equal(await status.locator('.agent-status-view').getByText(/pi-project/).count(), 1);
-      assert.equal(await status.locator('.terminal-with-padding').isVisible(), false);
       assert.equal(await page.locator('#panes .terminal-panel').count(), 2);
 
-      await dragToWorkspace(await icon.boundingBox(), await status.boundingBox());
+      await dragToWorkspace(await icon.boundingBox(), await attached.boundingBox());
       await composer.waitFor();
       await mode.click();
-      assert((await main.boundingBox()).x > (await status.boundingBox()).x);
+      assert((await main.boundingBox()).x > (await attached.boundingBox()).x);
       await page.keyboard.type('-after-dock');
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')), 'fixture-input-after-dock');
       await codexRow.press('Enter');
@@ -389,7 +407,7 @@ try {
         await touch('touchMove', [{x:destination.x + destination.width * .7, y:destination.y + destination.height * .1}]);
         await page.locator('.dock-target[data-highlight="true"]').waitFor();
         await touch('touchEnd', []);
-        await page.locator('#terminal-3 .agent-status-view').getByText(/omnius-project/).waitFor();
+        await page.locator('#terminal-3').getByLabel('Live agent conversation').getByText('omnius live Chat').waitFor();
       }
 
       if (desktop) {
@@ -561,9 +579,11 @@ try {
       assert(await prompt.isDisabled());
       assert(await send.isDisabled());
 
-      await page.evaluate(() => window.agentFixture.terminal.close());
+      await page.evaluate(() => {
+        window.agentFixture.terminal.close();
+        for (const socket of window.agentFixture.attached) socket.close();
+      });
       await list.waitFor({state:'hidden'});
-      await status.getByRole('status').getByText('Host disconnected', {exact:true}).waitFor();
     } else {
       await list.waitFor({state:'hidden'});
       assert.deepEqual(await page.evaluate(() => window.agentFixture.requests), []);
