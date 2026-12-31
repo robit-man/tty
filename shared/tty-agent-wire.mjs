@@ -165,24 +165,26 @@ function cursorText(buffer) {
   return buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true, 0, buffer.cursorX);
 }
 
-export function agentDraftAtCursor(buffer, value, prefix = '') {
+export function agentDraftAtCursor(buffer, value, prefix = '', pasted = false) {
   const compact = text => text.replace(/\s+/gu, '');
   const match = compact(prefix + value);
   if (!match || !Number.isInteger(buffer.cursorX) || !Number.isInteger(buffer.cursorY)) return false;
+  // Some editors collapse a long paste to a length receipt at the caret.
+  if (pasted && cursorText(buffer) === prefix + '[Pasted Content ' + Array.from(value).length + ' chars]') return true;
   const cursor = buffer.baseY + buffer.cursorY;
   let beforeCursor = '';
   for (let index = cursor; index >= buffer.baseY; index--) {
     const line = buffer.getLine(index);
     if (!line) break;
     const part = line.translateToString(true, 0, index === cursor ? buffer.cursorX : undefined);
-    if (index < cursor && !part.trim()) break;
+    if (index < cursor && !part.trim() && !value.includes('\n')) break;
     beforeCursor = compact(part) + beforeCursor;
     if (beforeCursor.length >= match.length) return beforeCursor === match;
   }
   return false;
 }
 
-export function createAgentTerminalSubmit({terminal, writable, write}) {
+export function createAgentTerminalSubmit({terminal, writable, write, nativePaste = () => false}) {
   let staged;
   let settle;
 
@@ -200,8 +202,10 @@ export function createAgentTerminalSubmit({terminal, writable, write}) {
         write('\x1b[200~' + text.replace(/\n/g, '\r') + '\x1b[201~\r');
         return '';
       }
-      if (/[\n\t]/.test(text)) return 'This terminal does not advertise paste support for newlines and tabs.';
+      const paste = /[\n\t]/.test(text);
+      if (paste && !nativePaste()) return 'This terminal does not advertise paste support for newlines and tabs.';
       if (settle) return 'Waiting for the terminal to display the draft.';
+      const confirmed = () => writable() && agentDraftAtCursor(terminal.buffer.active, text, prefix, paste);
       const echoed = await new Promise(resolve => {
         function finish(result) {
           clearTimeout(timeout);
@@ -211,18 +215,18 @@ export function createAgentTerminalSubmit({terminal, writable, write}) {
         }
         const check = () => {
           if (!writable()) finish(false);
-          else if (agentDraftAtCursor(terminal.buffer.active, text, prefix)) finish(true);
+          else if (confirmed()) finish(true);
         };
         const output = terminal.onWriteParsed(check);
         const timeout = setTimeout(() => finish(false), 4500);
         settle = () => finish(false);
         if (!staged) {
           staged = {text, prefix};
-          write(text);
+          write(paste ? '\x1b[200~' + text + '\x1b[201~' : text);
         }
         check();
       });
-      if (!echoed || !writable() || !agentDraftAtCursor(terminal.buffer.active, text, prefix)) {
+      if (!echoed || !confirmed()) {
         return 'The terminal did not confirm the draft. The message is still here.';
       }
       write('\r');
@@ -233,13 +237,14 @@ export function createAgentTerminalSubmit({terminal, writable, write}) {
   };
 }
 
-export function agentTerminalMessages(buffer, runtimeId) {
+export function agentTerminalMessages(buffer, runtimeId, transcript) {
   const messages = [];
   const lines = [];
   const markers = Object.hasOwn(terminalMarkers, runtimeId) ? terminalMarkers[runtimeId] : null;
   const end = buffer.length;
   const cursor = buffer.baseY + buffer.cursorY;
   let promptStart = -1;
+  let margin = 0;
   for (let index = Math.max(0, end - 500); index < end; index++) {
     const line = buffer.getLine(index);
     if (!line) continue;
@@ -250,20 +255,24 @@ export function agentTerminalMessages(buffer, runtimeId) {
       lines.at(-1).end = index;
     } else lines.push({text, start:index, end:index});
   }
-  if (markers && Number.isInteger(cursor)) {
+  if (Number.isInteger(cursor)) {
     // A live prompt is also drawn with the user marker. Cursor movement or a
     // multiline edit can leave the cursor several rows below that marker.
     for (let index = lines.findLastIndex(line => line.start <= cursor); index >= 0; index--) {
       const {text, start, end: last} = lines[index];
-      if (markers.user.test(text) || /^\s*[›❯]\s*$/.test(text)) {
+      const prompt = text.replace(/^\s*[│┃║▏] ?/, '');
+      if (markers?.user.test(prompt) || /^\s*[›❯]\s*$/.test(prompt) ||
+          (!markers && last >= cursor && emptyAgentPrompt.test(cursorText(buffer)) && /[›❯>»➜→●◆│┃║▏]/u.test(text))) {
         promptStart = start;
         break;
       }
-      if (markers.assistant.test(text) || !text.trim() && last < cursor || last < buffer.baseY) break;
+      if (markers?.assistant.test(prompt) || !text.trim() && last < cursor || last < buffer.baseY) break;
     }
   }
   for (const {text:original, start} of lines) {
-    if (promptStart >= 0 && start >= promptStart && start <= cursor) continue;
+    // The editable region includes the status bar and shortcuts below the caret.
+    if (promptStart >= 0 && start >= promptStart) break;
+    if (runtimeId === 'codex' && /^\s*▸?\s*Worked for [\d <hms]+[·•]\s*\d{1,2}:\d{2}(?:\s*[AP]M)?\s*$/i.test(original)) continue;
     if (runtimeId === 'hermes' && /^\s*╭─+\s*☤\s+Hermes.*╮\s*$/.test(original)) {
       messages.push({role:'assistant', text:''});
       continue;
@@ -274,21 +283,37 @@ export function agentTerminalMessages(buffer, runtimeId) {
     const userPrompt = markers?.user.exec(line);
     const assistant = markers?.assistant.exec(line);
     if (role) {
+      margin = 0;
       const kind = role[1].toLowerCase();
       messages.push({role:kind === 'you' ? 'user' : kind === 'agent' ? 'assistant' : kind, text:role[2]});
     } else if (userPrompt) {
+      margin = 0;
       if (userPrompt[1].trim()) messages.push({role:'user', text:userPrompt[1]});
     } else if (assistant) {
+      margin = line.length - assistant[1].length;
       const action = /^(?:(?:Ran|Running|Explored|Called|Edited)\b|\w+\()/.test(assistant[1]);
       messages.push({role:action ? 'tool' : 'assistant', text:assistant[1]});
+    } else if (markers && /^\s*▸\s+/.test(line) && messages.at(-1)?.role === 'assistant') {
+      margin = 0;
+      messages.push({role:'tool', text:line.trimStart()});
     } else if (!line.trim() && (!messages.length || messages.at(-1).role === 'user')) {
       continue;
     } else if (messages.length && messages.at(-1).role !== 'user') {
       const current = messages.at(-1);
-      current.text += (current.text ? '\n' : '') + line;
+      const continuation = margin && line.startsWith(' '.repeat(margin)) ? line.slice(margin) : line;
+      current.text += (current.text ? '\n' : '') + continuation;
     } else {
       messages.push({role:'output', text:line});
     }
   }
-  return messages.map(message => ({...message, text:message.text.trimEnd()})).filter(message => message.text);
+  const visible = messages.map(message => ({...message, text:message.text.trimEnd()})).filter(message => message.text);
+  if (!transcript?.length) return visible;
+  // Persisted turns retain their original whitespace. Only append live turns
+  // after the last matching entry while the harness is still writing its log.
+  const last = transcript.at(-1);
+  const compact = text => text.replace(/\s+/gu, '');
+  const prefix = compact(last.text).slice(0, 96);
+  const anchor = visible.findLastIndex(({role, text}) => role === last.role && compact(text).startsWith(prefix));
+  if (anchor < 0) return transcript;
+  return [...transcript, ...visible.slice(anchor + 1).filter(message => message.role === 'user' || message.role === 'assistant')];
 }

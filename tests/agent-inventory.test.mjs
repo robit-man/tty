@@ -300,7 +300,7 @@ test('separates editable prompts and unexplained output from historical user mes
   assert.deepEqual(agentTerminalMessages(terminal.buffer.active, 'codex'), [
     {role:'user', text:'Previously submitted'},
     {role:'output', text:'▸ Explored files · ran 1 command'},
-    {role:'assistant', text:'Agent reply\n  Hard-wrapped reply continuation'}
+    {role:'assistant', text:'Agent reply\nHard-wrapped reply continuation'}
   ]);
 });
 
@@ -312,6 +312,46 @@ test('sends one bracketed multiline paste with Return outside the paste', async 
   const input = createAgentTerminalSubmit({terminal:terminalInput(terminal), writable:() => true, write:value => sent.push(value)});
   assert.equal(await input.submit('first line\n\tsecond line  '), '');
   assert.deepEqual(sent, ['\x1b[200~first line\r\tsecond line  \x1b[201~\r']);
+});
+
+test('stages native multiline paste until the terminal confirms the whole draft or its length', async t => {
+  const terminal = new xterm.Terminal({allowProposedApi:true, cols:80, rows:12});
+  t.after(() => terminal.dispose());
+  const sent = [];
+  const input = createAgentTerminalSubmit({terminal:terminalInput(terminal), writable:() => true,
+    nativePaste:() => true, write:value => sent.push(value)});
+  t.after(() => input.close());
+  await writeScreen(terminal, '› ');
+  const text = 'first line\n\tsecond line\n\nlast line';
+  const delivery = input.submit(text);
+  assert.deepEqual(sent, ['\x1b[200~' + text + '\x1b[201~']);
+  await writeScreen(terminal, '[Pasted Content 1 chars]');
+  assert.equal(sent.length, 1);
+  await writeScreen(terminal, '\x1b[2J\x1b[H› first line\r\n  second line\r\n\r\n  last line');
+  assert.equal(await delivery, '');
+  assert.equal(sent.at(-1), '\r');
+  await writeScreen(terminal, '\x1b[2J\x1b[H› ');
+  const long = text.repeat(100);
+  const pending = input.submit(long);
+  await writeScreen(terminal, `[Pasted Content ${long.length} chars]`);
+  assert.equal(await pending, '');
+  assert.deepEqual(sent.slice(2), ['\x1b[200~' + long + '\x1b[201~', '\r']);
+});
+
+test('terminal chrome ends at the live prompt and JSON messages keep their original layout', async t => {
+  const terminal = new xterm.Terminal({allowProposedApi:true, cols:120, rows:15});
+  t.after(() => terminal.dispose());
+  await writeScreen(terminal, '› Previous question\r\n• Last answer\r\n  wrapped prose\r\n'
+    + '  Worked for <1s • 17:20\r\n\r\n› Ask Codex to do anything\r\n'
+    + '  GPT-6.2 Sol xhigh · ~/Projects/tty · Main [default]\r\n'
+    + '  ← for agents · ? for shortcuts   ⚠ 4 warnings · f2 to view\x1b[6;3H');
+  const buffer = terminal.buffer.active;
+  assert.deepEqual(agentTerminalMessages(buffer, 'codex'), [
+    {role:'user', text:'Previous question'}, {role:'assistant', text:'Last answer\nwrapped prose'}
+  ]);
+  const history = [{role:'user', text:'Previous question'},
+    {role:'assistant', text:'Last answer wrapped prose\n\n```js\n    example()\n```'}];
+  assert.deepEqual(agentTerminalMessages(buffer, 'codex', history), history);
 });
 
 test('waits for the whole draft at the live cursor before sending one Return in a copied viewport', async t => {
