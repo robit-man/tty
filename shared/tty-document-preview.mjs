@@ -2,28 +2,45 @@ import MarkdownIt from 'markdown-it';
 import Papa from 'papaparse';
 import hljs from 'highlight.js/lib/common';
 
-const markdown = new MarkdownIt({
-  html:false,
-  linkify:true,
-  highlight:(source, language) => language && hljs.getLanguage(language)
-    ? hljs.highlight(source, {language, ignoreIllegals:true}).value : ''
-});
-const allowLink = markdown.validateLink;
 const embeddedImage = /^data:image\/(png|jpeg|gif|webp|avif);base64,/i;
-markdown.validateLink = url => allowLink(url) && (/^(https?:\/\/|mailto:|#)/i.test(url) || embeddedImage.test(url));
-const renderToken = markdown.renderer.renderToken.bind(markdown.renderer);
-markdown.renderer.rules.link_open = (tokens, index, options) => {
-  const token = tokens[index];
-  token.attrSet('target', '_blank');
-  token.attrSet('rel', 'noopener noreferrer');
-  return renderToken(tokens, index, options);
-};
-const renderImage = markdown.renderer.rules.image;
-markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
-  const token = tokens[index];
-  if (embeddedImage.test(token.attrGet('src') || '')) return renderImage(tokens, index, options, env, renderer);
-  return '<span class="file-preview-image-label">' + markdown.utils.escapeHtml(token.content) + '</span>';
-};
+
+function createMarkdown(chat = false) {
+  const markdown = new MarkdownIt({
+    html:false,
+    linkify:true,
+    breaks:chat,
+    highlight:(source, language) => (!chat || source.length <= 16000) && language && hljs.getLanguage(language)
+      ? hljs.highlight(source, {language, ignoreIllegals:true}).value : ''
+  });
+  const allowLink = markdown.validateLink;
+  markdown.validateLink = url => allowLink(url) && (/^(https?:\/\/|mailto:|#)/i.test(url) || !chat && embeddedImage.test(url));
+  markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+    const token = tokens[index];
+    token.attrSet('target', '_blank');
+    token.attrSet('rel', 'noopener noreferrer');
+    return renderer.renderToken(tokens, index, options);
+  };
+  const renderImage = markdown.renderer.rules.image;
+  markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
+    const token = tokens[index];
+    if (!chat && embeddedImage.test(token.attrGet('src') || '')) return renderImage(tokens, index, options, env, renderer);
+    return '<span class="file-preview-image-label">' + markdown.utils.escapeHtml(token.content) + '</span>';
+  };
+  return markdown;
+}
+
+const markdown = createMarkdown();
+const chatMarkdown = createMarkdown(true);
+
+export function renderChatMarkdown(container, source) {
+  const tokens = chatMarkdown.parse(source, {});
+  for (const token of tokens) {
+    // Markdown adds a final newline to a code block. Keep the original indentation.
+    if (token.type === 'fence' || token.type === 'code_block') token.content = token.content.replace(/\n$/, '');
+  }
+  container.innerHTML = chatMarkdown.renderer.render(tokens, chatMarkdown.options, {});
+  for (const pre of container.querySelectorAll('pre')) pre.className = 'agent-chat-code';
+}
 
 export function renderMarkdown(container, source) {
   const article = document.createElement('article');

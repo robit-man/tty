@@ -8,6 +8,7 @@ import {PLYLoader} from 'three/addons/loaders/PLYLoader.js';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {renderMarkdown, renderPagedDocument, renderTable} from './tty-document-preview.mjs';
+export {renderChatMarkdown} from './tty-document-preview.mjs';
 
 hljs.registerLanguage('dockerfile', dockerfile);
 

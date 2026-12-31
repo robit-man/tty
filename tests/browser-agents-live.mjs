@@ -129,7 +129,7 @@ async function testSavedAgentWorkspace() {
     const size = await page.locator('#pane-font-value').textContent();
     const chatFont = () => chat.getByLabel('Agent message').evaluate(input => getComputedStyle(input).fontSize);
     assert.equal(await chatFont(), size.replace(' ', ''));
-    assert.equal(await chat.locator('.agent-chat-message pre').first().evaluate(pre => getComputedStyle(pre).fontSize), await chatFont());
+    assert.equal(await chat.locator('.agent-chat-message p').first().evaluate(p => getComputedStyle(p).fontSize), await chatFont());
 
     await page.reload();
     await page.locator('#connect-dialog').waitFor();
@@ -464,12 +464,12 @@ try {
         'fixture-input-after-dockqueued for the attached qtty\r\x1b[200~voice message\x1b[201~\r');
       await main.getByRole('button', {name:'End voice mode'}).click();
 
-      await agentOutput('Assistant: fixture answer\r\n');
+      await agentOutput('Assistant: **fixture answer**\r\n');
       await main.locator('article[data-role="assistant"]').filter({hasText:'fixture answer'})
         .getByRole('button', {name:'Reply to the agent'}).click();
       await prompt.fill('follow-up');
       await send.click();
-      const followUp = '\x1b[200~Replying to: "fixture answer"\rfollow-up\x1b[201~\r';
+      const followUp = '\x1b[200~Replying to: "**fixture answer**"\rfollow-up\x1b[201~\r';
       await sent(followUp);
       assert.equal(await page.evaluate(() => window.agentFixture.terminalKeys.join('')),
         'fixture-input-after-dockqueued for the attached qtty\r\x1b[200~voice message\x1b[201~\r' + followUp);
@@ -569,6 +569,30 @@ try {
       assert(await prompt.evaluate(input => document.activeElement === input));
       assert.equal(await mode.getAttribute('aria-pressed'), 'true');
       assert.equal(await main.locator('.agent-chat-log').getByText(/Installed model [AB]/).count(), 0);
+
+      const markdown = '**TTY now sends multiline drafts.** [Open TTY](https://tty.pointblankllc.com/)\n\n'
+        + 'Quick Tunnel is on `latest`.\n\n- One\n- Two\n\n| Platform | Build |\n| --- | --- |\n| Linux | 2.13.7 |\n\n'
+        + '![Remote](https://preview-external.invalid/image.png) [Bad](javascript:alert(1)) <img src=x onerror=alert(1)>';
+      const history = [{role:'user', text:'*Render this*'}, {role:'assistant', text:markdown}];
+      await agentOutput('\x1b]5379;transcript;' + JSON.stringify(history) + '\x07');
+      const answer = log.locator('article[data-role="assistant"]');
+      await answer.getByRole('link', {name:'Open TTY'}).waitFor();
+      assert.equal(await log.locator('article[data-role="user"] em').textContent(), 'Render this');
+      assert.equal(await answer.locator('strong').textContent(), 'TTY now sends multiline drafts.');
+      assert.equal(await answer.locator('code').textContent(), 'latest');
+      assert.equal(await answer.locator('li').count(), 2);
+      assert.equal(await answer.locator('td').last().textContent(), '2.13.7');
+      assert.equal(await answer.locator('img, script, [onerror]').count(), 0);
+      assert.equal(await answer.locator('a').count(), 1);
+      assert.equal(await answer.locator('a').getAttribute('href'), 'https://tty.pointblankllc.com/');
+      assert.equal(await answer.locator('a').getAttribute('rel'), 'noopener noreferrer');
+      assert.equal(await answer.locator('a').getAttribute('target'), '_blank');
+      assert.equal(await prompt.inputValue(), 'Unsent browser draft');
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+        configurable:true, value:{writeText:async text => { window.copiedMessage = text; }}
+      }));
+      await answer.getByRole('button', {name:'Copy message'}).click();
+      assert.equal(await page.evaluate(() => window.copiedMessage), markdown);
 
       await prompt.fill('Draft preserved after disconnect');
       await model.click();
