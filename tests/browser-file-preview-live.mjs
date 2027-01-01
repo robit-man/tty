@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url';
 const {chromium, firefox, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT));
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const mobile = process.env.TTY_TEST_MOBILE === '1';
+const directory = '/projects/yearly-archive/client-accounts/approved-deliverables/previous-revisions/preview';
 const engine = process.env.TTY_WEBKIT ? webkit : process.env.TTY_FIREFOX ? firefox : chromium;
 const browser = await engine.launch({executablePath:process.env.TTY_WEBKIT || process.env.TTY_FIREFOX || process.env.TTY_CHROMIUM,
   ...(engine === chromium ? {args:['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']} : {})});
@@ -18,7 +19,7 @@ try {
     if (request.url().includes('preview-external.invalid')) external.push(request.url());
   });
   if (!process.env.TTY_LIVE) await page.route(site, route => route.fulfill({path:resolve('index.html'), contentType:'text/html'}));
-  await page.addInitScript(() => {
+  await page.addInitScript(directory => {
     const encode = text => new TextEncoder().encode(text).buffer;
     const canvas = document.createElement('canvas');
     canvas.width = 1800;
@@ -129,14 +130,17 @@ try {
       }
       send(data) {
         const request = JSON.parse(data);
-        const ref = btoa('/preview');
+        const ref = btoa(directory);
         if (request.type === 'hello') this.reply({type:'ready', v:1, session:'1'.repeat(32), resume:'A'.repeat(43), files:true});
         if (request.type === 'ping') this.reply({type:'pong', in:0});
         if (request.type === 'files') this.reply({type:'files-ready', cwd:ref, folders:true});
         if (request.type === 'list') {
-          this.reply({type:'directory', path:'/preview', ref, parent:btoa('/')});
-          for (const [name, body] of samples) {
-            this.reply({type:'entry', entry:{kind:'file', name, ref:btoa('/preview/' + name), size:body.byteLength}});
+          const path = atob(request.ref);
+          this.reply({type:'directory', path, ref:request.ref, parent:btoa(path.slice(0, path.lastIndexOf('/')) || '/')});
+          if (path === directory) {
+            for (const [name, body] of samples) {
+              this.reply({type:'entry', entry:{kind:'file', name, ref:btoa(path + '/' + name), size:body.byteLength}});
+            }
           }
           this.reply({type:'done'});
         }
@@ -156,7 +160,7 @@ try {
       }
     }
     Object.defineProperty(window, 'TTYTerminalSocket', {get:() => FixtureSocket, set() {}});
-  });
+  }, directory);
 
   await page.goto(site);
   await page.locator('#endpoint').fill(site + '#tty=v3.' + 'a'.repeat(64) + '.' + 'A'.repeat(43));
@@ -171,11 +175,63 @@ try {
   const row = name => dialog.locator('#files-list').getByRole('button', {name, exact:true});
   const assertInside = async (inner, outer) => {
     const [child, parent] = await Promise.all([inner.boundingBox(), outer.boundingBox()]);
-    assert(child && parent && child.width > 0 && child.height > 0, 'Expected a visible preview');
+    assert(child && parent && child.width > 0 && child.height > 0, 'Expected a visible element');
     assert(child.x >= parent.x - 1 && child.x + child.width <= parent.x + parent.width + 1 &&
       child.y >= parent.y - 1 && child.y + child.height <= parent.y + parent.height + 1,
-    JSON.stringify({preview:child, bounds:parent}));
+    JSON.stringify({element:child, bounds:parent}));
   };
+  if (mobile) {
+    const portrait = page.viewportSize();
+    await page.setViewportSize({width:272, height:portrait.height});
+    const breadcrumbs = dialog.getByRole('navigation', {name:'Folder path'});
+    const current = dialog.locator('#files-breadcrumbs [aria-current="location"]');
+    await current.getByText('preview', {exact:true}).waitFor();
+    const navbar = dialog.locator('#files-navbar');
+    const closeFiles = dialog.getByRole('button', {name:'Close file explorer'});
+    await assertInside(closeFiles, window);
+    await assertInside(breadcrumbs, navbar);
+    const {width:navWidth} = await navbar.boundingBox();
+    const {width:crumbWidth} = await breadcrumbs.boundingBox();
+    assert(crumbWidth >= navWidth - 12, 'Breadcrumbs should have their own row');
+    const before = await breadcrumbs.evaluate(nav => {
+      nav.scrollLeft = nav.scrollWidth;
+      return nav.scrollLeft;
+    });
+    assert(before > 0, 'The folder path should scroll inside its row');
+    await assertInside(current, breadcrumbs);
+    if (engine === chromium) {
+      const cdp = await page.context().newCDPSession(page);
+      const {x, y, width, height} = await breadcrumbs.boundingBox();
+      const point = offset => [{x:x + width * offset, y:y + height / 2}];
+      try {
+        await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:point(.2)});
+        for (const offset of [.3, .4, .5, .6, .7, .8]) {
+          await cdp.send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:point(offset)});
+        }
+        await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+        await page.waitForFunction(previous => document.getElementById('files-breadcrumbs').scrollLeft < previous - 20, before);
+      } finally {
+        await cdp.detach();
+      }
+    }
+    await breadcrumbs.getByRole('button', {name:'projects', exact:true}).click();
+    await current.getByText('projects', {exact:true}).waitFor();
+    await dialog.getByRole('button', {name:'Back', exact:true}).click();
+    await current.getByText('preview', {exact:true}).waitFor();
+    const searchToggle = dialog.getByRole('button', {name:'Search files', exact:true});
+    await searchToggle.click();
+    const search = dialog.getByRole('search', {name:'Find files'});
+    await search.getByLabel('Modified', {exact:true}).selectOption('range');
+    await assertInside(search.getByLabel('Through', {exact:true}), search);
+    await assertInside(breadcrumbs, navbar);
+    await searchToggle.click();
+    const options = dialog.getByLabel('View options');
+    await options.click();
+    await assertInside(dialog.locator('.files-options'), window);
+    await options.click();
+    await page.setViewportSize(portrait);
+    console.log('PASS deep breadcrumbs scroll inside the mobile explorer with search and folder navigation');
+  }
   const open = async name => {
     if (mobile) await row(name).tap();
     else if (await pane.isVisible()) await row(name).click();

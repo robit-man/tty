@@ -1426,10 +1426,12 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 .files-breadcrumbs {
   display: flex;
   align-items: center;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-inline-size: 0;
   overflow-x: auto;
-  scrollbar-width: none;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  touch-action: pan-x;
   border-radius: 7px;
   background: var(--surface);
   padding-inline: 3px;
@@ -1446,7 +1448,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 .files-breadcrumbs button { max-inline-size: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-breadcrumbs button[aria-current], .files-places button[aria-current] { color: var(--text); background: var(--surface); }
 .files-breadcrumbs button:hover, .files-places button:hover, .files-columns button:hover { background: var(--hover); }
-.files-breadcrumbs span { color: var(--muted); padding-inline: 1px; }
+.files-breadcrumbs span { flex: none; color: var(--muted); padding-inline: 1px; }
 .files-browser .icon-button:focus-visible, .files-breadcrumbs button:focus-visible, .files-places button:focus-visible {
   outline-offset: -2px;
 }
@@ -1615,8 +1617,12 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   .files-columns, .file-row { grid-template-columns: minmax(0, 1fr) 62px minmax(94px, .35fr); }
 }
 @container files-browser (max-width: 430px) {
-  .files-navbar { gap: 2px; padding-inline: 5px; }
+  .files-navbar { position: relative; flex-wrap: wrap; gap: 4px 2px; padding-inline: 5px; }
   .files-navbar .icon-button, #files-view-options > summary { inline-size: 28px; }
+  #files-close { margin-inline-start: auto; }
+  .files-breadcrumbs { order: 1; flex: 1 0 100%; }
+  #files-view-options { position: static; }
+  .files-options { inset: 100% 5px auto auto; max-inline-size: calc(100% - 10px); }
   .files-columns, .file-row { gap: 4px; padding-inline: 4px; }
   .files-toolbar { padding-inline: 5px; }
 }
