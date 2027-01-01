@@ -7,8 +7,9 @@ import {resolve} from 'node:path';
 const {chromium, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT).href);
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM, args:['--no-sandbox']});
+const touch = Boolean(process.env.TTY_TEST_MOBILE);
 try {
-  const page = await browser.newPage(process.env.TTY_TEST_MOBILE ? devices['iPhone 15'] : {viewport:{width:1280, height:780}});
+  const page = await browser.newPage(touch ? devices['iPhone 15'] : {viewport:{width:1280, height:780}});
   const errors = [];
   let filePickers = 0;
   page.on('filechooser', () => filePickers++);
@@ -22,10 +23,12 @@ try {
     window.uploads = [];
     window.folderUploads = [];
     window.downloads = [];
+    window.agentLaunches = [];
     Object.defineProperty(document, 'fullscreenEnabled', {value:false});
     Object.defineProperty(window, 'showSaveFilePicker', {value:undefined});
     const ready = () => ({
-      type:'ready', v:1, session:String(++terminalCount).repeat(32), resume:'A'.repeat(43), files:true, desktop:true
+      type:'ready', v:1, session:String(++terminalCount).repeat(32), resume:'A'.repeat(43), files:true, desktop:true,
+      agent_control_v1:true, agent_workspace_v1:true
     });
     class FixtureSocket {
       readyState = WebSocket.CONNECTING;
@@ -61,6 +64,15 @@ try {
         }
         const request = JSON.parse(data);
         if (request.type === 'hello' || request.type === 'fork') this.reply(ready());
+        if (request.type === 'fork' && request.agent) {
+          window.agentLaunches.push(request.agent);
+          this.reply(new TextEncoder().encode('\x1b]5379;qtty;agent-fixture\x07').buffer);
+        }
+        if (request.type === 'agent-control') {
+          const result = request.method === 'agent.launch.options' ? {help:'Usage: codex [OPTIONS]'}
+            : {sessions:[], runtimes:[{runtimeId:'codex', state:'unverified'}], observedAt:1, partial:false};
+          this.reply({type:'agent-response', v:1, requestId:request.requestId, ok:true, result});
+        }
         if (request.type === 'ping') this.reply({type:'pong', in:0});
         if (request.type === 'files') {
           if (window.fileConnectionFailures > 0) {
@@ -464,7 +476,66 @@ try {
   } finally {
     await rm(folder, {recursive:true, force:true});
   }
+  const launchPicker = async () => {
+    await page.getByRole('button', {name:'Launch agent', exact:true}).click();
+    await page.getByLabel('Framework').selectOption('codex');
+    await page.getByRole('button', {name:'Choose folder'}).click();
+    await dialog.getByRole('button', {name:'target', exact:true}).waitFor();
+  };
+  const activate = button => touch ? button.tap({position:{x:16,y:16}}) : button.dblclick();
+  const showActions = async button => {
+    if (!touch) return button.click({button:'right'});
+    await button.scrollIntoViewIfNeeded();
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const {x,y,width,height} = await button.boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x:x+width/2, y:y+height/2}]});
+      await menu.waitFor({timeout:1800});
+    } finally {
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+      await cdp.detach();
+    }
+  };
+  const currentFolder = name => dialog.getByRole('navigation', {name:'Folder path'})
+    .getByRole('button', {name, exact:true}).and(dialog.locator('[aria-current="location"]')).waitFor();
+  await launchPicker();
+  if (touch) {
+    // Exercise a compatibility click with the touch pointer known only from pointerdown.
+    await target().evaluate(button => button.addEventListener('click', event => {
+      Object.defineProperty(event, 'pointerType', {value:undefined});
+    }, {capture:true, once:true}));
+    const {x,y,width,height} = await target().boundingBox();
+    const tap = () => page.touchscreen.tap(x+width/2, y+height/2);
+    await tap();
+    await tap();
+  } else await activate(target());
+  await currentFolder('target');
+  await activate(rows.getByRole('button', {name:'deep', exact:true}));
+  await currentFolder('deep');
+  await dialog.getByRole('button', {name:'Close file explorer'}).click();
+  await dialog.waitFor({state:'hidden'});
+
+  await launchPicker();
+  await dialog.getByRole('button', {name:'Expand target', exact:true}).click();
+  const deep = rows.getByRole('button', {name:'deep', exact:true});
+  await showActions(deep);
+  await menu.getByRole('menuitem', {name:'Open folder', exact:true}).click();
+  await currentFolder('deep');
+  await dialog.getByRole('button', {name:'Close file explorer'}).click();
+  await dialog.waitFor({state:'hidden'});
+
+  await launchPicker();
+  await dialog.getByRole('button', {name:'Expand target', exact:true}).click();
+  const launchFolder = await deep.getAttribute('title');
+  await showActions(deep);
+  await menu.getByRole('menuitem', {name:'Launch agent here', exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.waitForFunction(() => window.agentLaunches.length === 1);
+  const launch = await page.evaluate(() => window.agentLaunches[0]);
+  assert.equal(atob(launch.folder), launchFolder);
+  assert.equal(launch.runtimeId, 'codex');
   assert.deepEqual(errors, []);
+  console.log('PASS agent folder navigation and launch from ' + (touch ? 'touch hold' : 'right-click') + ' menu.');
   console.log('PASS Chromium file and folder context actions, toolbar ZIP download, nested uploads, and background transfers.');
 } finally {
   await browser.close();

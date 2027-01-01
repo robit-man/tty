@@ -1530,6 +1530,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
 .files-columns [data-direction]::after { content: ' ↑'; }
 .files-columns [data-direction="descending"]::after { content: ' ↓'; }
 .file-row { min-block-size: 32px; border-radius: 5px; user-select: none; }
+#files-dialog[data-agent-launch] .file-row { touch-action: manipulation; -webkit-touch-callout: none; }
 .file-row:hover, .file-row[data-selected] { background: var(--surface); }
 .file-row[data-selected] { background: #293c51; }
 .file-label { display: flex; align-items: center; min-inline-size: 0; padding-inline-start: var(--file-indent, 0); }
@@ -34627,16 +34628,21 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   function showFileMenu(view, item, trigger, point) {
     if (view !== filesView || !trigger.isConnected || view.op || view.socket?.readyState !== WebSocket.OPEN) return;
     const folder = item.kind === 'folder';
-    const actions = [
+    const actions = view.launch ? [
+      ['Open folder', () => listFiles(view, item.ref)],
+      ['Launch agent here', () => launchAgentInFolder(view, item.ref)]
+    ] : [
       [folder ? 'Zip and download' : 'Download', () => saveRemoteFile(view, item)],
       [folder ? 'Upload' : 'Upload to folder', () => uploadToItem(view, item)]
     ];
-    if (folder || item.kind === 'link') actions.push(['Open', () => listFiles(view, item.ref)]);
-    if (!folder) actions.push(['Preview', () => showFilePreview(view, item)]);
-    if (item.parent !== view.location.ref && !$('files-search-panel').hidden) {
-      actions.push(['Open containing folder', () => listFiles(view, item.parent)]);
+    if (!view.launch) {
+      if (folder || item.kind === 'link') actions.push(['Open', () => listFiles(view, item.ref)]);
+      if (!folder) actions.push(['Preview', () => showFilePreview(view, item)]);
+      if (item.parent !== view.location.ref && !$('files-search-panel').hidden) {
+        actions.push(['Open containing folder', () => listFiles(view, item.parent)]);
+      }
+      actions.push(['Info', () => showFilePreview(view, item, 'info')]);
     }
-    actions.push(['Info', () => showFilePreview(view, item, 'info')]);
     filesMenu.replaceChildren(...actions.map(([text, action]) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -34692,8 +34698,18 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     view.attachment([{name:item.name, path:item.path}]);
   }
 
+  async function launchAgentInFolder(view, folder) {
+    if (!view?.launch || view !== filesView || !folder || $('files-launch-here').disabled) return;
+    const parent = view.session;
+    const target = active || parent;
+    // Finish restoring the dialog's focus before the new terminal takes it.
+    await closeFiles();
+    forkTerminal(parent, {target, axis:mobile.matches ? 'column' : 'row', first:false}, null,
+      {...view.launch, folder});
+  }
+
   function wireFileRow(view, item, row, button, expand) {
-    if (view.launch || view.attachment && !view.dropped) {
+    if (view.attachment && !view.dropped) {
       button.addEventListener('click', event => {
         if (view.op) return;
         selectFile(view, item, button);
@@ -34708,35 +34724,46 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       });
       return;
     }
+    let pointerType;
     let press = null;
     let suppress = 0;
-    const cancel = () => {
-      if (press) clearTimeout(press.timer);
+    const cancel = event => {
+      if (!press || event.pointerId !== press.pointer) return;
+      clearTimeout(press.timer);
+      if (press.opened) suppress = performance.now() + 900;
       press = null;
     };
     const menu = point => {
+      if (view !== filesView || view.op) return;
       selectFile(view, item, button);
       showFileMenu(view, item, button, point);
     };
+    const openMenu = point => {
+      if (press) {
+        clearTimeout(press.timer);
+        press.opened = true;
+      }
+      suppress = performance.now() + 900;
+      menu(point);
+    };
     row.addEventListener('pointerdown', event => {
-      if (event.pointerType === 'mouse' || event.target === expand) return;
-      const {clientX:x, clientY:y} = event;
-      press = {x, y, timer:setTimeout(() => {
+      if (!event.isPrimary) return;
+      pointerType = event.pointerType;
+      suppress = 0;
+      if (pointerType === 'mouse' || event.button !== 0 || expand.contains(event.target)) return;
+      const {pointerId:pointer, clientX:x, clientY:y} = event;
+      press = {pointer, x, y, opened:false, timer:setTimeout(() => {
         if (!row.isConnected || view.op) return;
-        suppress = performance.now() + 900;
-        menu({clientX:x, clientY:y});
+        openMenu({clientX:x, clientY:y});
       }, 480)};
     });
     row.addEventListener('pointermove', event => {
-      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
+      if (press?.pointer === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel(event);
     });
     for (const event of ['pointerup', 'pointerleave', 'pointercancel']) row.addEventListener(event, cancel);
     row.addEventListener('contextmenu', event => {
       event.preventDefault();
-      cancel();
-      if (view !== filesView || view.op) return;
-      suppress = performance.now() + 900;
-      menu(event);
+      if (!press?.opened && performance.now() >= suppress) openMenu(event);
     });
     button.addEventListener('keydown', event => {
       if (view.op) return;
@@ -34750,17 +34777,29 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         openFileItem(view, item);
       }
     });
-    button.addEventListener('click', event => {
-      if (performance.now() < suppress || view.op) return;
+    const activate = view.launch ? row : button;
+    activate.addEventListener('click', event => {
+      if (performance.now() < suppress || view.op || expand.contains(event.target)) return;
+      // Some browsers synthesize a MouseEvent for a tap.
+      const fromTouch = (event.detail ? pointerType || event.pointerType : event.pointerType) === 'touch';
+      if (view.launch && fromTouch) {
+        const {clientX:x, clientY:y} = event;
+        const previous = view.folderTap;
+        const time = performance.now();
+        // A second tap in the same spot can land on a different row after navigation.
+        if (previous && time - previous.time < 330 && Math.hypot(x - previous.x, y - previous.y) <= 12) return;
+        view.folderTap = {x, y, time};
+      }
       selectFile(view, item, button);
-      if (event.pointerType === 'touch') openFileItem(view, item);
+      if (fromTouch) openFileItem(view, item);
       else if (view.preview) {
         const {mode, item:previous} = view.preview;
         if (previous.ref !== item.ref) showFilePreview(view, item, previous.kind === 'folder' ? 'preview' : mode);
       }
     });
-    button.addEventListener('dblclick', () => {
-      if (performance.now() >= suppress) openFileItem(view, item);
+    activate.addEventListener('dblclick', event => {
+      if (view.launch && pointerType === 'touch') return;
+      if (performance.now() >= suppress && !expand.contains(event.target)) openFileItem(view, item);
     });
   }
 
@@ -34969,6 +35008,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     filesView = view;
     toggleFileSearch(false);
     updateFileAppearance();
+    filesDialog.toggleAttribute('data-agent-launch', Boolean(launch));
     $('files-title').textContent = launch ? 'Choose a folder for ' + agentWire.agentRuntimeNames[launch.runtimeId]
       : dropped ? 'Upload dropped files' : attachment ? 'Attach a host path' : 'Files';
     $('files-drop-controls').hidden = $('files-drop-summary').hidden = !dropped;
@@ -35094,16 +35134,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('files-attach-path').addEventListener('click', () => {
       if (filesView && !$('files-attach-path').disabled) attachFileItem(filesView, filesView.selection);
     });
-    $('files-launch-here').addEventListener('click', async () => {
+    $('files-launch-here').addEventListener('click', () => {
       const view = filesView;
-      if (!view?.launch || $('files-launch-here').disabled) return;
-      const folder = view.selection?.ref || view.location.ref;
-      const parent = view.session;
-      const target = active || parent;
-      // Finish restoring the dialog's focus before the new terminal takes it.
-      await closeFiles();
-      forkTerminal(parent, {target, axis:mobile.matches ? 'column' : 'row', first:false}, null,
-        {...view.launch, folder});
+      void launchAgentInFolder(view, view?.selection?.ref || view?.location?.ref);
     });
     const visitHistory = step => {
       const view = filesView;
