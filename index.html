@@ -30516,7 +30516,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       if (!session.quickPane && quickWorkspace?.data.profiles.some(entry => entry.id === profile)) {
         session.quickPane = {id:crypto.randomUUID(), profile, desktop:false};
       }
-      const chat = reuse?.agentPane?.chat ?? true;
+      // A launch owns a new QTTY terminal. An inventory ID attaches to a running agent.
+      const chat = reuse?.agentPane?.chat ?? Boolean(agent.id);
       prepareAgentPane(session, {id:agent.id ?? null, runtimeId, chat, snapshot:snapshotSource}, parent.resume);
       session.agentNotice = '';
       session.agentWaiting = true;
@@ -32671,7 +32672,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       }, 80);
     };
     const switchView = (open, focus = true, persist = true) => {
-      if (!open && !session.qtty) open = true;
+      // A new launch receives its QTTY name with the first terminal output.
+      if (!open && !session.qtty && pane.id) open = true;
       view.hidden = !open;
       panel.toggleAttribute('data-agent-chat', open);
       toggle.setAttribute('aria-pressed', String(open));
@@ -33480,7 +33482,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       return;
     }
     view.socket?.close();
-    hideDialog(filesDialog).then(() => view.trigger.focus({preventScroll: true}));
+    return hideDialog(filesDialog).then(() => view.trigger.focus({preventScroll: true}));
   }
 
   function sendFiles(view, value) {
@@ -35091,13 +35093,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     $('files-attach-path').addEventListener('click', () => {
       if (filesView && !$('files-attach-path').disabled) attachFileItem(filesView, filesView.selection);
     });
-    $('files-launch-here').addEventListener('click', () => {
+    $('files-launch-here').addEventListener('click', async () => {
       const view = filesView;
       if (!view?.launch || $('files-launch-here').disabled) return;
       const folder = view.selection?.ref || view.location.ref;
       const parent = view.session;
       const target = active || parent;
-      closeFiles();
+      // Finish restoring the dialog's focus before the new terminal takes it.
+      await closeFiles();
       forkTerminal(parent, {target, axis:mobile.matches ? 'column' : 'row', first:false}, null,
         {...view.launch, folder});
     });

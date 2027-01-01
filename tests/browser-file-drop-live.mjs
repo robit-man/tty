@@ -247,7 +247,7 @@ try {
   await transfer.waitFor({state:'hidden'});
   assert.match(await ring(2).getAttribute('aria-label'), /Upload progress for session 2/);
   assert.equal(await ring(1).count(), 0);
-  assert(await ring(2).evaluate(button => button.nextElementSibling?.classList.contains('tab-mode')));
+  assert(await ring(2).evaluate(button => Boolean(button.previousElementSibling?.querySelector('.tab-mode'))));
   await ring(2).click();
   await transfer.getByText('0 B / 7 B', {exact:true}).waitFor();
   await transfer.getByRole('button', {name:'Continue in background'}).click();
