@@ -338,6 +338,33 @@ test('stages native multiline paste until the terminal confirms the whole draft 
   assert.deepEqual(sent.slice(2), ['\x1b[200~' + long + '\x1b[201~', '\r']);
 });
 
+test('confirms a multiline draft with a gutter, tab, or right-aligned action', async t => {
+  const terminal = new xterm.Terminal({allowProposedApi:true, cols:84, rows:12});
+  t.after(() => terminal.dispose());
+  const text = 'first line\n\tsecond line\n\nlast line';
+  const check = async (screen, prefix, draft = text) => {
+    await writeScreen(terminal, '\x1b[2J\x1b[H' + screen);
+    return agentDraftAtCursor(terminal.buffer.active, draft, prefix, true);
+  };
+  assert(await check('┃ [Pasted ~4 lines]', '┃ '));
+  assert(!await check('┃ [Pasted ~3 lines]', '┃ '));
+  assert(await check('› first line\r\n  ^Isecond line\r\n\r\n  last line', '› '));
+  assert(await check('┃ first line\r\n┃ second line\r\n┃\r\n┃ last line', '┃ '));
+  const screen = '❯ first line             ENHANCE\r\n    second line\r\n  last line';
+  assert(await check(screen, '❯ '));
+  assert(!await check(screen, '❯ ', text + ' more'));
+});
+
+test('keeps the Omnius toolbar and editor out of the visible conversation', async t => {
+  const terminal = new xterm.Terminal({allowProposedApi:true, cols:84, rows:12});
+  t.after(() => terminal.dispose());
+  await writeScreen(terminal, '■ OMNIUS\r\n  New session ×    + NEW SESSIONS\r\n'
+    + '╎ Question\r\nAnswer\r\n❯ Draft    ENHANCE\r\n  remaining text\r\nF1 HELP\x1b[6;17H');
+  assert.deepEqual(agentTerminalMessages(terminal.buffer.active, 'omnius'), [
+    {role:'user', text:'Question'}, {role:'assistant', text:'Answer'}
+  ]);
+});
+
 test('terminal chrome ends at the live prompt and JSON messages keep their original layout', async t => {
   const terminal = new xterm.Terminal({allowProposedApi:true, cols:120, rows:15});
   t.after(() => terminal.dispose());

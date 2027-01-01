@@ -170,7 +170,13 @@ export function agentDraftAtCursor(buffer, value, prefix = '', pasted = false) {
   const match = compact(prefix + value);
   if (!match || !Number.isInteger(buffer.cursorX) || !Number.isInteger(buffer.cursorY)) return false;
   // Some editors collapse a long paste to a length receipt at the caret.
-  if (pasted && cursorText(buffer) === prefix + '[Pasted Content ' + Array.from(value).length + ' chars]') return true;
+  if (pasted) {
+    const caret = cursorText(buffer)?.trim();
+    const receipt = caret?.startsWith(prefix.trim()) ? caret.slice(prefix.trim().length).trim() : '';
+    if (receipt === '[Pasted Content ' + Array.from(value).length + ' chars]') return true;
+    const lines = /^\[pasted ~?(\d+) lines?\]$/i.exec(receipt);
+    if (lines && Number(lines[1]) === value.split('\n').length) return true;
+  }
   const cursor = buffer.baseY + buffer.cursorY;
   let beforeCursor = '';
   for (let index = cursor; index >= buffer.baseY; index--) {
@@ -178,7 +184,16 @@ export function agentDraftAtCursor(buffer, value, prefix = '', pasted = false) {
     if (!line) break;
     const part = line.translateToString(true, 0, index === cursor ? buffer.cursorX : undefined);
     if (index < cursor && !part.trim() && !value.includes('\n')) break;
-    beforeCursor = compact(part) + beforeCursor;
+    // Some line editors display a literal tab as caret notation.
+    const visible = compact(value.includes('\t') ? part.replaceAll('^I', '\t') : part);
+    if (visible + beforeCursor === match) return true;
+    // A multiline editor can draw a right-aligned action on its first row.
+    // Only ignore it when the remaining rows still match the entire draft.
+    if (index < cursor && prefix.trim() && visible.startsWith(compact(prefix))) {
+      const content = part.replace(/\s{2,}\S+\s*$/, '');
+      if (compact(content) + beforeCursor === match) return true;
+    }
+    beforeCursor = (/[│┃║▏]/u.test(prefix) ? visible.replace(/^[│┃║▏]/u, '') : visible) + beforeCursor;
     if (beforeCursor.length >= match.length) return beforeCursor === match;
   }
   return false;
@@ -255,13 +270,14 @@ export function agentTerminalMessages(buffer, runtimeId, transcript) {
       lines.at(-1).end = index;
     } else lines.push({text, start:index, end:index});
   }
+  const omnius = runtimeId === 'omnius' && lines.some(({text}) => /^(?:╎ |\s*■?\s*OMNIUS\s+\d)/.test(text));
   if (Number.isInteger(cursor)) {
     // A live prompt is also drawn with the user marker. Cursor movement or a
     // multiline edit can leave the cursor several rows below that marker.
     for (let index = lines.findLastIndex(line => line.start <= cursor); index >= 0; index--) {
       const {text, start, end: last} = lines[index];
       const prompt = text.replace(/^\s*[│┃║▏] ?/, '');
-      if (markers?.user.test(prompt) || /^\s*[›❯]\s*$/.test(prompt) ||
+      if (markers?.user.test(prompt) || /^\s*[›❯]\s*$/.test(prompt) || omnius && /^❯ /.test(prompt) ||
           (!markers && last >= cursor && emptyAgentPrompt.test(cursorText(buffer)) && /[›❯>»➜→●◆│┃║▏]/u.test(text))) {
         promptStart = start;
         break;
@@ -272,6 +288,22 @@ export function agentTerminalMessages(buffer, runtimeId, transcript) {
   for (const {text:original, start} of lines) {
     // The editable region includes the status bar and shortcuts below the caret.
     if (promptStart >= 0 && start >= promptStart) break;
+    if (omnius) {
+      // Omnius marks authored prompts with a left rail. The banner and tab
+      // strip precede the first prompt, and the response is plain text.
+      if (/^╎ /.test(original)) {
+        const text = original.slice(2).trimEnd();
+        if (messages.at(-1)?.role === 'user') messages.at(-1).text += '\n' + text;
+        else messages.push({role:'user', text});
+      } else if (messages.length && original.trim()) {
+        if (messages.at(-1).role === 'user') messages.push({role:'assistant', text:''});
+        const reply = messages.at(-1);
+        reply.text += (reply.text ? '\n' : '') + original.trimEnd();
+      }
+      continue;
+    }
+    if (runtimeId === 'freehand' && !messages.length && !markers.user.test(original) && !markers.assistant.test(original)) continue;
+    if (runtimeId === 'opencode' && !messages.length && /^\s*[▄█▀ ]+$/.test(original)) continue;
     if (runtimeId === 'codex' && /^\s*▸?\s*Worked for [\d <hms]+[·•]\s*\d{1,2}:\d{2}(?:\s*[AP]M)?\s*$/i.test(original)) continue;
     if (runtimeId === 'hermes' && /^\s*╭─+\s*☤\s+Hermes.*╮\s*$/.test(original)) {
       messages.push({role:'assistant', text:''});

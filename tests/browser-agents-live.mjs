@@ -19,6 +19,7 @@ codex.worktree = '/home/fixture/work/projects/tty-agent-fixture';
 fixture.result.sessions.push(
   {...tmux, id:'e'.repeat(32), runtimeId:'pi', cwd:'/home/fixture/projects/pi-project'},
   {...tmux, id:'f'.repeat(32), runtimeId:'omnius', cwd:'/home/fixture/projects/omnius-project'},
+  {...tmux, id:'2'.repeat(32), runtimeId:'hermes', cwd:'/home/fixture/projects/hermes-project'},
   {id:'1'.repeat(32), runtimeId:'hermes', cwd:'/home/fixture/projects/background-worker', status:'live', confidence:'unverified'}
 );
 
@@ -281,6 +282,7 @@ try {
           if (request.type === 'fork') {
             state.forks.push(request);
             state.attached.push(this);
+            this.viewport = {cols:request.cols, rows:request.rows};
             const item = fixture.result.sessions.find(item => item.id === request.agent?.id);
             this.agent = item?.runtimeId;
             this.reply({type:'ready', v:1, session:request.agent.id, resume:'B'.repeat(43), ...capabilities});
@@ -289,6 +291,7 @@ try {
             this.reply(new TextEncoder().encode(viewport).buffer);
           }
           if (request.type.startsWith('desktop')) state.desktopRequests.push(request);
+          if (request.type === 'resize') this.viewport = {cols:request.cols, rows:request.rows};
           if (request.type === 'ping') this.reply({type:'pong', in:0});
           if (request.type === 'agent-control') {
             state.requests.push(request);
@@ -316,7 +319,7 @@ try {
     const list = page.locator('.sidebar-content > #sidebar-agents');
     if (supported) {
       await list.waitFor();
-      assert.equal(await list.getByRole('listitem').count(), 4);
+      assert.equal(await list.getByRole('listitem').count(), 5);
       assert.equal(await list.getByRole('button', {name:/background-worker/}).count(), 0);
       for (const width of [960, 390]) {
         await page.setViewportSize({width, height:844});
@@ -339,6 +342,14 @@ try {
       assert(await list.locator('.agent-prefix').first().evaluate(element => element.scrollWidth > element.clientWidth));
       assert.equal(await list.locator('use[href="#agent-mark-pi"]').count(), 1);
       assert.equal(await list.locator('use[href="#agent-mark-omnius"]').count(), 1);
+      const hermes = list.locator('use[href="#agent-mark-hermes"]');
+      const offset = await hermes.evaluate(use => {
+        const glyph = use.getBBox();
+        const icon = use.ownerSVGElement;
+        return Math.hypot(glyph.x + glyph.width / 2 - icon.clientWidth / 2,
+          glyph.y + glyph.height / 2 - icon.clientHeight / 2);
+      });
+      assert(offset < 1.5, 'The Hermes mark must be centered within its icon');
       assert.equal(await page.getByRole('button', {name:'Agents', exact:true}).count(), 0);
       const codexRow = list.getByTitle('Codex · ' + codex.worktree, {exact:true});
       const icon = codexRow.locator('.agent-mark');
@@ -408,6 +419,21 @@ try {
         await page.locator('.dock-target[data-highlight="true"]').waitFor();
         await touch('touchEnd', []);
         await page.locator('#terminal-3').getByLabel('Live agent conversation').getByText('omnius live Chat').waitFor();
+        const mobileChat = page.locator('#terminal-3');
+        const divider = mobileChat.locator('..').getByRole('separator', {name:'Resize terminal panes'});
+        const before = await mobileChat.boundingBox();
+        const sibling = await main.boundingBox();
+        assert(before.y + before.height <= sibling.y + 1, 'The active Chat must stay above its sibling');
+        const viewport = await page.evaluate(() => window.agentFixture.attached.at(-1).viewport);
+        assert(viewport.cols >= 80 && viewport.rows >= 24, 'A narrow Chat must retain a usable terminal viewport');
+        const grip = await divider.boundingBox();
+        const point = {x:grip.x + grip.width / 2, y:grip.y + grip.height / 2};
+        await touch('touchStart', [point]);
+        await touch('touchMove', [{...point, y:point.y + 45}]);
+        await touch('touchEnd', []);
+        const after = await mobileChat.boundingBox();
+        assert(after.height > before.height + 30, 'Touch resizing must change the Chat height');
+        assert(after.y + after.height <= (await main.boundingBox()).y + 1);
       }
 
       if (desktop) {
