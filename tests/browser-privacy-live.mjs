@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -38,6 +39,7 @@ try {
   await owner.getByText('NATIVE_BROKER_SSH_READY',{exact:true}).waitFor({timeout:30000});
   await owner.getByRole('button',{name:/Open desktop for terminal pane/}).click();
   await owner.locator('.desktop-screen').waitFor({timeout:30000});
+  await openDesktopMenu(owner, 'Pane actions');
   await owner.getByRole('button',{name:/Desktop sharing for pane/}).click();
   await owner.locator('#share-qr[src]').waitFor({timeout:30000});
   assert.equal(await owner.locator('#browser-peer-settings').isVisible(),false);

@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -92,6 +93,7 @@ try {
       await desktopButton.click();
       await canvas.waitFor();
     }, async () => {
+      await openDesktopMenu(panel, 'Session tools');
       await page.getByRole('button', {name:/Return to terminal pane/}).click();
       await viewport.waitFor({state:'detached'});
     });
@@ -106,6 +108,7 @@ try {
     return Number(/^X=(\d+)$/m.exec(output)[1]);
   };
   if (process.env.TTY_TEST_DISPLAY) {
+    await openDesktopMenu(panel, 'Desktop controls');
     await clickSource(sources);
     await menu.getByRole('button', {name:/Display LEFT/}).waitFor();
     await clickSource(menu.getByRole('button', {name:/Display RIGHT/}));
@@ -126,6 +129,7 @@ try {
     assert(mouseLocation() >= 512, 'Remote pointer was sent to the wrong display.');
     console.log('PASS selected the right display, cropped pixels, and mapped pointer into its X11 region');
   }
+  await openDesktopMenu(panel, 'Desktop controls');
   await clickSource(sources);
   await menu.getByRole('button', {name:'Orange application', exact:true}).waitFor();
   await page.waitForTimeout(250);
@@ -133,6 +137,7 @@ try {
   await clickSource(menu.getByRole('button', {name:'Blue application', exact:true}));
   await menu.waitFor({state:'hidden'});
   assert.match(await sources.textContent(), /Blue application/);
+  await openDesktopMenu(panel, 'Desktop controls');
   await clickSource(sources);
   await menu.getByRole('button', {name:'Blue application', pressed:true}).waitFor();
   await page.keyboard.press('Escape');
@@ -145,6 +150,7 @@ try {
 
   const contents = async () => events ? readFile(events, 'utf8').catch(() => '') : '';
   let offset = (await contents()).length;
+  await openDesktopMenu(panel, 'Desktop controls');
   await mode.click();
   assert.equal(await mode.getAttribute('aria-label'), 'Viewport mode: Cover');
   assert.deepEqual(await viewport.boundingBox(), before);
@@ -155,6 +161,7 @@ try {
     await page.mouse.move(rect.x + rect.width - 10, rect.y + rect.height - 10);
     assert.notEqual(await canvas.evaluate(el => el.style.transform), first);
   }
+  await openDesktopMenu(panel, 'Desktop controls');
   await mode.click();
   assert.equal(await mode.getAttribute('aria-label'), 'Viewport mode: Fit');
   const targetPoint = await canvas.evaluate(el => {
@@ -220,6 +227,7 @@ try {
       assert((await canvas.boundingBox()).width > rect.width * 1.5);
       assert.deepEqual(await viewport.boundingBox(), before);
       assert.doesNotMatch((await contents()).slice(beforePinch), /button/);
+      await openDesktopMenu(panel, 'Desktop controls');
       await mode.click();
       await mode.click();
 
@@ -235,11 +243,14 @@ try {
       await viewport.tap({position:targetPoint});
       await page.waitForTimeout(150);
       assert.equal(mouseLocation(), x1);
+      await openDesktopMenu(panel, 'Desktop controls');
       await panel.getByRole('button', {name:'Touch mode: Relative'}).click();
       console.log('PASS long-press right click, staggered scroll, pinch zoom, and relative input');
     }
+    await openDesktopMenu(panel, 'Desktop controls');
     await panel.locator('.desktop-right').click();
     await viewport.tap({position:targetPoint});
+    await openDesktopMenu(panel, 'Desktop controls');
     await panel.locator('.desktop-keyboard').click();
     await page.keyboard.insertText('m');
   } else {
@@ -263,6 +274,7 @@ try {
     if (!mobile) assert.match(observed, /blue drag/);
     assert.doesNotMatch(observed, /orange/);
     offset = (await contents()).length;
+    await openDesktopMenu(panel, 'Desktop controls');
     await control.click();
     if (mobile) await viewport.tap({position:targetPoint});
     else await viewport.click({position:targetPoint});
@@ -276,6 +288,7 @@ try {
     assert.equal(await canvas.evaluate(el => el.width), 450);
     console.log('PASS returned to Relay and retained the selected application');
   }
+  await openDesktopMenu(panel, 'Session tools');
   await page.getByRole('button', {name:/Return to terminal pane/}).click();
   await viewport.waitFor({state:'detached'});
   await page.locator('.xterm-helper-textarea').focus();

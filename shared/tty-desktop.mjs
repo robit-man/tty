@@ -345,10 +345,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   let shareRevision = 0, latestFrame = null;
   const audio = desktopAudio($('audio'), $('microphone'), $('audio-status'), () => view.peer, send);
   const listeners = new AbortController();
-  const observer = new ResizeObserver(() => {
-    layout();
-    positionSourceMenu();
-  });
+  const observer = new ResizeObserver(layout);
   const fingers = new Map();
   const sourceItems = new Map();
   let selectedSource = '';
@@ -851,13 +848,6 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       typeof entry?.id === 'string' && typeof entry.title === 'string') : [];
   }
 
-  function positionSourceMenu() {
-    if (sourceMenu.hidden) return;
-    const bounds = surface.getBoundingClientRect();
-    const anchor = sources.getBoundingClientRect().left - bounds.left;
-    sourceMenu.style.left = Math.max(4, Math.min(anchor, bounds.width - sourceMenu.offsetWidth - 4)) + 'px';
-  }
-
   function closeSourceMenu() {
     sourceMenu.hidden = true;
     sources.setAttribute('aria-expanded', 'false');
@@ -915,7 +905,6 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
       if (item.textContent !== source.title) item.textContent = source.title;
       item.setAttribute('aria-pressed', String(source.id === selectedSource));
     }
-    positionSourceMenu();
   }
 
   function requestFrame(peer, wait = 25) {
@@ -2117,6 +2106,8 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   field.addEventListener('keydown', handleShortcut, true);
   // A pane control can hold focus while fullscreen capture is still active.
   session.panel.addEventListener('keydown', event => {
+    // Menu controls use the browser's keyboard navigation even while capturing shortcuts.
+    if (!event.ctrlKey && !event.altKey && !event.metaKey && event.target.closest?.('.pane-bar')) return;
     if (shortcutsCaptured && !event.defaultPrevented &&
         !event.target.closest?.('input, textarea, select, [contenteditable]')) handleShortcut(event);
   }, {signal:listeners.signal});
@@ -2253,7 +2244,6 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
     sourceItems.get(selectedSource)?.focus({preventScroll:true});
     if (!peer.guacamole) send(peer, {type:'desktop-list'});
   });
-  actions.addEventListener('scroll', positionSourceMenu);
   sourceMenu.addEventListener('keydown', event => {
     const directions = {ArrowDown:1, ArrowUp:-1, Home:0, End:0};
     if (!Object.hasOwn(directions, event.key)) return;
@@ -2456,6 +2446,9 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   session.desktopButton.setAttribute('aria-label', 'Return to terminal pane ' + session.id);
   session.desktopButton.title = 'Return to terminal';
   session.setTabMode?.('desktop');
+  actions.closest?.('[popover]')?.addEventListener('beforetoggle', event => {
+    if (event.newState === 'closed') closeSourceMenu();
+  }, {signal:listeners.signal});
   sources.disabled = control.disabled = right.disabled = keyboard.disabled = true;
   status.textContent = 'Opening desktop…';
   observer.observe(viewport);

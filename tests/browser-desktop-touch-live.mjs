@@ -14,7 +14,7 @@ const browser = await engine.launch({
 });
 
 try {
-  const page = await browser.newPage(devices['iPhone 15']);
+  const page = await browser.newPage({...devices['iPhone 15'], isMobile:engine !== firefox});
   if (!process.env.TTY_LIVE) {
     await page.route(site, route => route.fulfill({path:resolve('index.html'), contentType:'text/html'}));
   }
@@ -90,6 +90,38 @@ try {
   await page.locator('#connect-dialog').waitFor({state:'hidden'});
   await page.getByRole('button', {name:/Open desktop for terminal pane/}).tap();
   await page.locator('.desktop-screen').waitFor();
+  const panel = page.locator('.terminal-panel[data-desktop]');
+  const bar = panel.locator('.pane-bar');
+  assert.equal(await bar.getByRole('button', {name:/^(Pane actions|Session tools|Desktop controls)$/}).count(), 3);
+  const paneActions = bar.getByRole('button', {name:'Pane actions'});
+  const tools = bar.getByRole('button', {name:'Session tools'});
+  const controls = bar.getByRole('button', {name:'Desktop controls'});
+  const menu = name => bar.getByRole('group', {name, exact:true});
+  assert.equal(await bar.locator(':popover-open').count(), 0);
+  await paneActions.tap();
+  await menu('Pane actions').getByRole('button', {name:/Close terminal pane/}).waitFor();
+  await menu('Pane actions').getByRole('button', {name:/Minimize session/}).waitFor();
+  await menu('Pane actions').getByRole('button', {name:/Desktop sharing/}).waitFor();
+  await tools.tap();
+  await menu('Pane actions').waitFor({state:'hidden'});
+  await menu('Session tools').getByRole('button', {name:/Return to terminal pane/}).waitFor();
+  await menu('Session tools').getByRole('button', {name:/Serial device/}).waitFor();
+  await menu('Session tools').getByRole('button', {name:/Browse files/}).waitFor();
+  await controls.tap();
+  await menu('Session tools').waitFor({state:'hidden'});
+  await menu('Desktop controls').getByRole('button', {name:'Desktop keyboard'}).waitFor();
+  await menu('Desktop controls').getByRole('button', {name:/Change desktop source/}).tap();
+  await menu('Desktop controls').getByRole('button', {name:'Full desktop', exact:true}).tap();
+  await page.keyboard.press('Escape');
+  await menu('Desktop controls').waitFor({state:'hidden'});
+  await paneActions.tap();
+  await menu('Pane actions').getByRole('button', {name:/Fill window/}).tap();
+  await panel.locator('.pane-pull-tab').tap();
+  await paneActions.tap();
+  await menu('Pane actions').getByRole('button', {name:/Restore pane/}).tap();
+  assert.equal(await panel.getAttribute('data-full-window'), null);
+  assert.equal(await bar.locator(':popover-open').count(), 0);
+  console.log('PASS three compact desktop menus, display picker, and full-window restore on touch');
   await page.evaluate(() => window.showMobileToolbar());
   const viewport = page.locator('.desktop-viewport');
   const box = await viewport.boundingBox();

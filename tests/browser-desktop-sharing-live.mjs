@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -27,6 +28,9 @@ async function page() {
 }
 async function invite(owner, receive = false) {
   if (!await owner.locator('#share-dialog').isVisible()) {
+    if (await owner.getByRole('button', {name:'Pane actions', exact:true}).isVisible()) {
+      await openDesktopMenu(owner, 'Pane actions');
+    }
     await owner.getByRole('button', {name:/sharing for pane/}).click();
   }
   if (receive) await owner.locator('#share-receive').click();
@@ -41,7 +45,10 @@ async function invite(owner, receive = false) {
 }
 async function join(guest, {url, pin}, give = false) {
   if (!await guest.locator('#share-dialog').isVisible()) {
-    if (give) await guest.getByRole('button', {name:/sharing for pane/}).click();
+    if (give) {
+      await openDesktopMenu(guest, 'Pane actions');
+      await guest.getByRole('button', {name:/sharing for pane/}).click();
+    }
     else await guest.getByRole('button', {name:'Join share', exact:true}).click();
   }
   if (!await guest.locator('#share-connect-panel').isVisible()) await guest.locator('#share-connect-tab').click();
@@ -99,18 +106,21 @@ try {
   console.log('PASS view-only guest sees the remote desktop and cannot send desktop or terminal input');
 
   await owner.locator('#share-close').click();
+  await openDesktopMenu(owner, 'Desktop controls');
   await owner.locator('.desktop-control').click();
   assert.equal(await owner.locator('.desktop-control').getAttribute('aria-pressed'), 'false');
   const writer = await page();
   await join(writer, await invite(owner));
   await approve(owner, true);
   await color(writer, [32,64,128]);
+  await openDesktopMenu(writer, 'Desktop controls');
   await writer.locator('.desktop-control:not([disabled])').waitFor();
   const viewport = writer.locator('.desktop-viewport');
   await viewport.click();
   await writer.keyboard.press('KeyB');
   await waitEvent(event => event.kind === 'mouse' && event.buttons === 1);
   await waitEvent(event => event.kind === 'key' && event.code === 'KeyB' && event.down);
+  await openDesktopMenu(writer, 'Desktop controls');
   await writer.locator('.desktop-keyboard').click();
   await writer.locator('.desktop-typing').fill('DESKTOP_TEXT');
   await waitEvent(event => event.kind === 'text' && event.text.includes('DESKTOP_TEXT'));
@@ -119,6 +129,7 @@ try {
   await writeFile(fixture + '/desktop-change', 'change');
   await Promise.all([color(owner,[0,128,64]),color(viewer,[0,128,64]),color(writer,[0,128,64])]);
   await owner.locator('#share-close').click();
+  await openDesktopMenu(owner, 'Desktop controls');
   await owner.locator('.desktop-source').click();
   await owner.getByRole('button',{name:'Test window',exact:true}).click();
   await Promise.all([owner,viewer,writer].map(page => color(page,[128,32,64],[450,300])));
@@ -133,11 +144,15 @@ try {
   await color(receiver,[128,32,64],[450,300]);
   console.log('PASS reverse-direction offer shares the selected desktop');
 
-  if (!await owner.locator('#share-dialog').isVisible()) await owner.getByRole('button',{name:/Desktop sharing for pane/}).click();
+  if (!await owner.locator('#share-dialog').isVisible()) {
+    await openDesktopMenu(owner, 'Pane actions');
+    await owner.getByRole('button',{name:/Desktop sharing for pane/}).click();
+  }
   await owner.getByRole('button',{name:'End sharing with peer 2'}).click();
   await writer.locator('.desktop-status').filter({hasText:/sharing ended/i}).waitFor({timeout:10000});
   assert.equal(await writer.locator('.desktop-control').isDisabled(), true);
   await owner.locator('#share-close').click();
+  await openDesktopMenu(owner, 'Session tools');
   await owner.getByRole('button',{name:/Return to terminal pane/}).click();
   await viewer.locator('.desktop-status').filter({hasText:/sharing ended/i}).waitFor({timeout:10000});
   assert.equal(await viewer.locator('.terminal-panel[data-desktop]').count(), 1);

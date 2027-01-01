@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -180,6 +181,7 @@ try {
   const terminal = page.locator('.terminal-panel').nth(0);
   const desktopPane = page.locator('.terminal-panel').nth(1);
   const screen = page.locator('.desktop-viewport');
+  await openDesktopMenu(desktopPane, 'Desktop controls');
   await desktopPane.getByRole('button', {name:'Viewport mode: Fit'}).click();
   const cover = desktopPane.getByRole('button', {name:'Viewport mode: Cover'});
   assert.equal((await cover.textContent()).trim(), '');
@@ -296,6 +298,7 @@ try {
 
   const remote = desktopPane.getByRole('button', {name:/Browse files/});
   const target = () => rows.getByRole('button', {name:'target', exact:true});
+  await openDesktopMenu(desktopPane, 'Session tools');
   await remote.click();
   await dialog.getByText('existing.txt', {exact:true}).waitFor();
   await target().click({button:'right'});
@@ -315,6 +318,7 @@ try {
   await done.click();
   await transfer.waitFor({state:'hidden'});
 
+  await openDesktopMenu(desktopPane, 'Session tools');
   await remote.click();
   await dialog.getByRole('button', {name:'Expand target', exact:true}).click();
   const nested = dialog.getByRole('button', {name:'nested.txt', exact:true});
@@ -333,6 +337,7 @@ try {
   assert.equal((await uploads()).at(-1).ref, btoa('/pane/2/target'));
   await transfer.waitFor({state:'hidden'});
 
+  await openDesktopMenu(desktopPane, 'Session tools');
   await remote.click();
   await target().click({button:'right'});
   await menu.getByRole('menuitem', {name:'Zip and download', exact:true}).click();
@@ -367,11 +372,13 @@ try {
     await transfer.waitFor({state:'hidden'});
   }
 
+  await openDesktopMenu(desktopPane, 'Session tools');
   await remote.click();
   await dialog.getByRole('button', {name:'existing.txt', exact:true}).click({button:'right'});
   await menu.getByRole('menuitem', {name:'Download', exact:true}).click();
   await finishDownload('existing.txt');
 
+  await openDesktopMenu(desktopPane, 'Session tools');
   await remote.click();
   await target().dblclick();
   await path('/pane/2/target');
@@ -382,6 +389,7 @@ try {
     btoa('/pane/2/target'), btoa('/pane/2/existing.txt'), btoa('/pane/2/target')
   ]);
 
+  await openDesktopMenu(desktopPane, 'Session tools');
   await remote.click();
   const names = () => rows.locator('.file-title > span:first-child').allTextContents();
   await target().waitFor();
@@ -437,6 +445,7 @@ try {
   assert.deepEqual(await names(), ['existing.txt']);
   await dialog.getByRole('button', {name:'Close file explorer'}).click();
   await dialog.waitFor({state:'hidden'});
+  await openDesktopMenu(desktopPane, 'Session tools');
   await remote.click();
   await options.click();
   assert.equal(await dialog.getByLabel('Sort by').inputValue(), 'size');

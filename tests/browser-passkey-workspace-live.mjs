@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -252,10 +253,12 @@ try {
   if (restoreDesktop) {
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
     await page.locator('.desktop-screen').waitFor();
+    await openDesktopMenu(page.locator('.terminal-panel[data-desktop]'), 'Desktop controls');
     await page.locator('.desktop-source').click();
     await page.getByRole('button', {name:'Blue application', exact:true}).click();
     await desktopReady();
     const previousVault = await page.evaluate(key => localStorage.getItem(key), storageKey);
+    await openDesktopMenu(page.locator('.terminal-panel[data-desktop]'), 'Session tools');
     await desktopButton.click();
     await page.waitForFunction(([key, previous]) => localStorage.getItem(key) !== previous, [storageKey, previousVault]);
     const terminalVault = await page.evaluate(key => localStorage.getItem(key), storageKey);
@@ -336,6 +339,7 @@ try {
         await field.press('Enter');
       }
     }
+    await openDesktopMenu(page.locator('.terminal-panel[data-desktop]'), 'Desktop controls');
     await page.getByRole('button', {name:'Viewport mode: Fit'}).click();
     await page.getByRole('button', {name:'Desktop input: Control'}).click();
     await page.evaluate(() => window.interruptDesktop());
@@ -347,11 +351,13 @@ try {
     await page.waitForFunction(() => document.querySelector('#announcement').textContent.includes('reconnected'));
     await desktopReady();
     assert(await page.evaluate(() => window.retainedDesktop === document.querySelector('.desktop-screen')));
+    await openDesktopMenu(page.locator('.terminal-panel[data-desktop]'), 'Desktop controls');
     assert(await page.getByRole('button', {name:'Viewport mode: Cover'}).isVisible());
     assert(await page.getByRole('button', {name:'Desktop input: View only'}).isVisible());
     console.log('PASS desktop and SSH outages restored the selected window and retained the desktop pane and controls');
 
     await holdWorkspaceEncryption();
+    await openDesktopMenu(page.locator('.terminal-panel[data-desktop]'), 'Session tools');
     await desktopButton.click();
     await reloadAndUnlock();
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).waitFor();

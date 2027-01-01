@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
@@ -100,7 +101,7 @@ try {
     if (cdp) await permission('granted');
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
     await page.locator('.desktop-screen').waitFor();
-    const capture = page.getByRole('button', {name:'Capture browser shortcuts (fullscreen)', exact:true});
+    const capture = page.locator('.desktop-capture');
     const captured = () => page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'true');
     const released = () => page.waitForFunction(() => document.querySelector('.desktop-capture')?.getAttribute('aria-pressed') === 'false');
     const assertWindowed = async () => {
@@ -111,13 +112,17 @@ try {
     await page.locator('.desktop-viewport').click();
     await assertWindowed();
     const control = page.locator('.desktop-control');
+    await openDesktopMenu(page, 'Desktop controls');
     await control.click();
     await control.click();
     await assertWindowed();
+    await openDesktopMenu(page, 'Pane actions');
     await page.getByRole('button', {name:/Fill window with pane/}).click();
     await assertWindowed();
     await page.getByRole('button', {name:/Show controls for pane/}).click();
+    await openDesktopMenu(page, 'Pane actions');
     await page.getByRole('button', {name:/Restore pane/}).click();
+    await openDesktopMenu(page, 'Desktop controls');
     await capture.click();
     await captured();
     assert(await page.evaluate(() => document.fullscreenElement?.matches('[data-desktop]')));
@@ -129,6 +134,8 @@ try {
     press('ctrl+a', 'ctrl+w');
     await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyW'));
     // Focus is still inside the pane when one of its controls has focus.
+    await page.locator('.pane-pull-tab').click();
+    await openDesktopMenu(page, 'Desktop controls');
     await page.locator('.desktop-source').focus();
     press('ctrl+shift+n');
     await page.waitForFunction(() => window.input.desktop.some(entry => entry.code === 'KeyN'));
@@ -150,12 +157,14 @@ try {
     assert.equal(await page.evaluate(() => document.fullscreenElement), null);
 
     // Reopening a pane and clicking its content are windowed interactions.
+    await openDesktopMenu(page, 'Session tools');
     await page.getByRole('button', {name:/Return to terminal pane/}).click();
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).click();
     await page.locator('.desktop-screen').waitFor();
     await assertWindowed();
     await page.locator('.desktop-viewport').click();
     await assertWindowed();
+    await openDesktopMenu(page, 'Desktop controls');
     await capture.click();
     await captured();
     await page.evaluate(() => document.exitFullscreen());
@@ -163,6 +172,7 @@ try {
 
     // Toolbar Ctrl followed by a letter is safe even in windowed mode.
     await page.evaluate(() => { window.input.desktop.length = 0; });
+    await openDesktopMenu(page, 'Desktop controls');
     await page.getByRole('button', {name:'Desktop keyboard', exact:true}).click();
     await page.getByRole('button', {name:'Ctrl', exact:true}).click();
     await page.keyboard.insertText('w');
@@ -171,6 +181,7 @@ try {
       await page.evaluate(() => {
         navigator.keyboard.lock = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
       });
+      await openDesktopMenu(page, 'Desktop controls');
       await capture.click();
       await page.getByText('Browser shortcut capture is unavailable. Use Desktop keyboard for shortcuts.').waitFor();
       assert.equal(await capture.getAttribute('aria-pressed'), 'false');
@@ -203,6 +214,7 @@ try {
 
     await page.getByRole('button', {name:/Open desktop for terminal pane/}).tap();
     await page.locator('.desktop-screen').waitFor();
+    await openDesktopMenu(page, 'Desktop controls');
     await page.getByRole('button', {name:'Desktop keyboard', exact:true}).tap();
     const typing = page.locator('.desktop-typing');
     await tap('Ctrl');

@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
@@ -52,7 +53,10 @@ try {
       throw new Error('Desktop did not paint: ' + await panel.locator('.desktop-status').textContent(), {cause:error});
     });
   };
-  const shut = () => page.getByRole('button', {name:/Return to terminal pane/}).click();
+  const shut = async () => {
+    await openDesktopMenu(panel, 'Session tools');
+    await page.getByRole('button', {name:/Return to terminal pane/}).click();
+  };
   async function connect() {
     await page.locator('#endpoint').fill(link.href);
     await page.locator('#username').fill('roko');
@@ -62,6 +66,7 @@ try {
   await page.goto(site);
   await connect();
   await open();
+  await openDesktopMenu(panel, 'Desktop controls');
   await panel.locator('.desktop-source').click();
   await panel.getByRole('button', {name:'Blue application', exact:true}).click();
   await panel.locator('.desktop-screen').waitFor();
@@ -82,10 +87,12 @@ try {
   assert.equal(await panel.locator('.desktop-screen').evaluate(screen => screen.width), 450);
   console.log('PASS Chromium restored the selected X11 window after reopening, reconnecting and reloading.');
 
+  await openDesktopMenu(panel, 'Desktop controls');
   const playback = panel.getByRole('button', {name:'Remote audio'});
   const microphone = panel.getByRole('button', {name:'Share microphone'});
   assert.equal(await playback.getAttribute('aria-pressed'), 'false');
   assert.equal(await microphone.getAttribute('aria-pressed'), 'false');
+  await openDesktopMenu(panel, 'Desktop controls');
   await playback.click();
   const tone = Buffer.alloc(24000 * 4 * 2);
   for (let sample = 0; sample < tone.length / 4; sample++) {
@@ -101,6 +108,7 @@ try {
   } finally {
     output.kill();
   }
+  await openDesktopMenu(panel, 'Desktop controls');
   await playback.click();
   console.log('PASS remote PulseAudio samples reached the browser Web Audio output.');
 
@@ -109,6 +117,7 @@ try {
   const initial = new Set(sources());
   const defaultInput = () => execFileSync('pactl', ['get-default-source'], {encoding:'utf8'});
   const originalInput = defaultInput();
+  await openDesktopMenu(panel, 'Desktop controls');
   await microphone.click();
   await panel.getByText('Select TTY Microphone on the remote desktop.', {exact:true}).waitFor();
   const added = sources().filter(name => !initial.has(name));

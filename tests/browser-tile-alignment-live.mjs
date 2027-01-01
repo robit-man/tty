@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -39,7 +40,7 @@ try {
       send(payload) {
         if (typeof payload !== 'string') return;
         const message = JSON.parse(payload);
-        if (message.type === 'hello') {
+        if (message.type === 'hello' || message.type === 'fork') {
           this.reply({type:'ready', v:1, session:(++terminalCount).toString(16).padStart(32, '0'),
             resume:'A'.repeat(43), desktop:true});
         } else if (message.type === 'desktop') {
@@ -127,6 +128,7 @@ try {
   await page.setViewportSize({width:1320, height:780});
   await ratioMatches(first, 2);
   await ratioMatches(second, .5);
+  await openDesktopMenu(second, 'Desktop controls');
   await second.locator('.desktop-source').click();
   await second.getByRole('button', {name:'Square display', exact:true}).click();
   await ratioMatches(second, 1);
@@ -164,6 +166,24 @@ try {
   await ratioMatches(first, 2);
   await ratioMatches(second, 1);
   assert.equal(await page.locator('#terminal-3').getAttribute('data-screen-fit'), null);
+
+  const drop = await second.boundingBox();
+  await openDesktopMenu(first, 'Pane actions');
+  await first.getByRole('button', {name:/Fill window with pane/}).click();
+  await first.locator('.pane-pull-tab').click();
+  await openDesktopMenu(first, 'Desktop controls');
+  await first.locator('.desktop-source').click();
+  const source = first.getByRole('button', {name:'Square display', exact:true});
+  await source.waitFor();
+  const sourceBox = await source.boundingBox();
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(drop.x + drop.width / 2, drop.y + drop.height * .9, {steps:8});
+  await page.locator('.dock-target[data-highlight=true]').waitFor();
+  await page.mouse.up();
+  await page.locator('#terminal-4 .desktop-screen').waitFor();
+  assert.equal(await page.locator('#terminal-4 .desktop-source-label').textContent(), 'Square display');
+  assert.equal(await first.getAttribute('data-full-window'), null);
   assert.deepEqual(errors, []);
   console.log('PASS paired portrait and landscape tiles, live source and viewport size changes, tab hover, sidebar docking, and both one-pixel divider orientations with mouse and touch.');
 } finally {

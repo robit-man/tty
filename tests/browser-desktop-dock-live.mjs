@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -39,7 +40,10 @@ async function expectSource(page, index, name, size) {
 }
 async function source(panel, name, mobile = false) {
   const menu = panel.locator('.desktop-source-menu');
-  if (!await menu.isVisible()) await panel.locator('.desktop-source')[mobile ? 'tap' : 'click']();
+  if (!await menu.isVisible()) {
+    await openDesktopMenu(panel, 'Desktop controls');
+    await panel.locator('.desktop-source')[mobile ? 'tap' : 'click']();
+  }
   const item = menu.getByRole('button',{name,exact:true});
   await item.waitFor();
   return item;
@@ -66,6 +70,7 @@ try {
   assert.equal(await page.locator('#panes > .pane-split[data-axis=row] > .terminal-panel').count(),2);
   const right = await panels(page).nth(1).boundingBox();
   assert(Math.abs(preview.x-right.x-3)<3);
+  await openDesktopMenu(panels(page).nth(1), 'Session tools');
   await panels(page).nth(1).getByRole('button',{name:/Return to terminal pane/}).click();
   await panels(page).nth(1).getByRole('button',{name:/Open desktop for terminal pane/}).click();
   await expectSource(page,1,'Test window',[450,300]);
@@ -92,6 +97,7 @@ try {
 
   const maximized = panels(page).nth(2);
   const previous = await maximized.boundingBox();
+  await openDesktopMenu(maximized, 'Pane actions');
   await maximized.getByRole('button',{name:/Fill window with pane/}).click();
   await maximized.locator('.pane-pull-tab').click();
   const maximizedSource = await source(maximized,'Test window');

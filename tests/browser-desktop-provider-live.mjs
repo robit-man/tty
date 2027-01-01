@@ -1,3 +1,4 @@
+import {openDesktopMenu} from './desktop-menus-live.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -85,11 +86,13 @@ try {
   let offset = (await contents()).length;
   assert.equal(await control.getAttribute('aria-pressed'), 'true');
   if (process.env.TTY_TEST_XCLIP) await verifyClipboard(page, {provider:backend, browserClipboard:engine === chromium});
+  await openDesktopMenu(page, 'Desktop controls');
   await control.click();
   if (mobile) await viewport.tap({position});
   else await viewport.click({position});
   await page.waitForTimeout(200);
   assert.equal((await contents()).slice(offset), '');
+  await openDesktopMenu(page, 'Desktop controls');
   await control.click();
   if (mobile) await viewport.tap({position});
   else await viewport.click({position});
@@ -99,6 +102,7 @@ try {
   }
   assert.match((await contents()).slice(offset), /blue button 1/);
   if (mobile) {
+    await openDesktopMenu(page, 'Desktop controls');
     await page.locator('.desktop-keyboard').click();
     await page.keyboard.insertText('m');
   } else {
@@ -111,6 +115,7 @@ try {
   const observed = (await contents()).slice(offset);
   assert.match(observed, /blue button 1/);
   assert.match(observed, /blue key m/);
+  await openDesktopMenu(page, 'Session tools');
   await page.getByRole('button', {name:/Return to terminal pane/}).click();
   await viewport.waitFor({state:'detached'});
   await page.locator('.xterm-helper-textarea').focus();

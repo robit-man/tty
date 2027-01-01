@@ -181,6 +181,13 @@ async function testSavedAgentWorkspace() {
     await waitForRailWidth(260);
     assert((await longPath.boundingBox()).width > prefixWidth);
     assert.equal(await longPath.textContent(), '/home/fixture/work/projects/');
+    await dragRail(160);
+    await waitForRailWidth(160);
+    const [prefix, folder] = await longPath.locator('..').evaluate(path => [...path.children].map(part => ({
+      overflow:part.scrollWidth > part.clientWidth, direction:getComputedStyle(part).direction
+    })));
+    assert.deepEqual(prefix, {overflow:true, direction:'rtl'});
+    assert.deepEqual(folder, {overflow:false, direction:'rtl'});
 
     await dragRail(55);
     assert.equal(await rail.getAttribute('data-mode'), 'icons');
@@ -220,10 +227,10 @@ async function testSavedAgentWorkspace() {
     assert.equal(await rail.getAttribute('data-mode'), 'icons');
     await waitForRailWidth(46);
     await grip.press('ArrowRight');
-    await waitForRailWidth(260);
+    await waitForRailWidth(160);
     await arrow.click();
     await arrow.click();
-    await waitForRailWidth(260);
+    await waitForRailWidth(160);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error('Saved agent workspace', await traffic(), await page.locator('.terminal-panel[data-active="true"] .agent-chat-view')
