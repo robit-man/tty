@@ -83,12 +83,17 @@ try {
   await page.goto(site, {waitUntil:'domcontentloaded'});
   const link = new URL(site);
   link.hash = 'tty=v3.' + 'a'.repeat(64) + '.' + 'A'.repeat(43);
-  await page.locator('#endpoint').fill(link.href);
-  await page.locator('#username').fill('fixture');
-  await page.locator('#connect').evaluate(button => button.form.requestSubmit(button));
-  await page.getByText('Desktop touch fixture', {exact:true}).waitFor();
-  await page.locator('#connect-dialog').waitFor({state:'hidden'});
-  await page.getByRole('button', {name:/Open desktop for terminal pane/}).tap();
+  const terminal = () => page.locator('.terminal-panel[data-active="true"]');
+  const connect = async user => {
+    await page.locator('#endpoint').fill(link.href);
+    await page.locator('#username').fill(user);
+    await page.locator('#connect').evaluate(button => button.form.requestSubmit(button));
+    await terminal().getByText('Desktop touch fixture', {exact:true}).waitFor();
+    await page.locator('#connect-dialog').waitFor({state:'hidden'});
+  };
+  const showDesktop = () => terminal().getByRole('button', {name:/Open desktop for terminal pane/}).tap();
+  await connect('fixture');
+  await showDesktop();
   await page.locator('.desktop-screen').waitFor();
   const panel = page.locator('.terminal-panel[data-desktop]');
   const bar = panel.locator('.pane-bar');
@@ -96,6 +101,7 @@ try {
   const paneActions = bar.getByRole('button', {name:'Pane actions'});
   const tools = bar.getByRole('button', {name:'Session tools'});
   const controls = bar.getByRole('button', {name:'Desktop controls'});
+  assert.equal(await controls.evaluate(button => getComputedStyle(button, '::after').content), 'none');
   const menu = name => bar.getByRole('group', {name, exact:true});
   assert.equal(await bar.locator(':popover-open').count(), 0);
   await paneActions.tap();
@@ -210,6 +216,74 @@ try {
 
   assert.deepEqual(errors, []);
   console.log('PASS double tap and hold becomes click and drag with real touch events');
+
+  await page.reload();
+  await terminal().locator('.desktop-screen').waitFor();
+  await controls.tap();
+  const keyboard = menu('Desktop controls').getByRole('button', {name:'Desktop keyboard', exact:true});
+  await page.waitForFunction(() => {
+    const button = document.querySelector('.pane-action-popover:popover-open .desktop-keyboard');
+    if (!button) return false;
+    const {x,y,width,height} = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+  const center = async locator => {
+    const {x,y,width,height} = await locator.boundingBox();
+    return {x:Math.round(x + width / 2), y:Math.round(y + height / 2)};
+  };
+  await keyboard.click({trial:true});
+  const start = await center(keyboard);
+  const cdp = engine === chromium ? await page.context().newCDPSession(page) : null;
+  const pinGesture = cdp ? (type, point) => cdp.send('Input.dispatchTouchEvent', {
+    type:{down:'touchStart', move:'touchMove', up:'touchEnd'}[type], touchPoints:point ? [point] : []
+  }) : (type, point) => type === 'up' ? page.mouse.up() : type === 'move'
+    ? page.mouse.move(point.x, point.y) : page.mouse.move(point.x, point.y).then(() => page.mouse.down());
+  await pinGesture('down', start);
+  const pinGroup = () => terminal().getByRole('group', {name:'Pinned desktop actions'});
+  await terminal().locator('.pane-pin-ghost:popover-open').waitFor({state:'attached'});
+  const target = await center(pinGroup());
+  await pinGesture('move', target);
+  await pinGesture('up');
+  await cdp?.detach();
+  const pinnedKeyboard = () => pinGroup().getByRole('button', {name:'Desktop keyboard', exact:true});
+  await pinnedKeyboard().waitFor();
+  assert.equal(await terminal().locator('.desktop-typing').evaluate(field => field === document.activeElement), false);
+  await pinnedKeyboard().tap();
+  await page.waitForFunction(() => document.activeElement?.matches('.desktop-typing'));
+  assert.equal(await bar.locator('.pane-action-popover:popover-open').count(), 0);
+  console.log('PASS press and drag pins Desktop keyboard without sending a click or opening a menu');
+
+  const pinFromMenu = async name => {
+    await controls.tap();
+    await menu('Desktop controls').getByRole('button', {name}).press('Shift+F10');
+    await bar.getByRole('button', {name:'Pin to pane bar', exact:true}).click();
+    await page.keyboard.press('Escape');
+  };
+  await pinFromMenu('Viewport mode: Fit');
+  await pinGroup().getByRole('button', {name:'Viewport mode: Fit', exact:true}).tap();
+  await pinGroup().getByRole('button', {name:'Viewport mode: Cover', pressed:true}).waitFor();
+  await pinFromMenu(/Change desktop source/);
+  await pinGroup().getByRole('button', {name:/Change desktop source/}).tap();
+  await menu('Desktop controls').getByRole('button', {name:'Full desktop', exact:true}).tap();
+  await page.keyboard.press('Escape');
+
+  await page.locator('#add-session').tap();
+  await connect('another');
+  await showDesktop();
+  await pinnedKeyboard().waitFor();
+  await page.reload();
+  await terminal().locator('.desktop-screen').waitFor();
+  await pinnedKeyboard().waitFor();
+  await pinnedKeyboard().press('Shift+F10');
+  await terminal().getByRole('button', {name:'Unpin from pane bar', exact:true}).click();
+  await pinnedKeyboard().waitFor({state:'hidden'});
+  await page.reload();
+  await terminal().locator('.desktop-screen').waitFor();
+  await pinGroup().getByRole('button', {name:/Viewport mode:/}).waitFor();
+  assert.equal(await pinnedKeyboard().count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS pinned action state, source selection, reuse in another session, reload and unpin');
+
 } finally {
   await browser.close();
 }

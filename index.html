@@ -118,7 +118,7 @@ button:not(:disabled):active { transform: scale(.96); }
   background: var(--workspace);
   padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
 }
-#controls, .pane-bar, .pane-actions, .desktop-actions {
+#controls, .pane-bar, .pane-actions, .pane-action-pins, .desktop-actions {
   display: flex;
   align-items: center;
   gap: var(--toolbar-gap);
@@ -133,7 +133,7 @@ button:not(:disabled):active { transform: scale(.96); }
   justify-content: flex-end;
   margin-block-start: env(safe-area-inset-top);
 }
-.icon-button, :is(.pane-actions, .pane-action-popover, .desktop-actions) > button {
+.icon-button, :is(.pane-actions, .pane-action-popover, .pane-action-pins, .desktop-actions) > button {
   position: relative;
   display: grid;
   place-items: center;
@@ -147,17 +147,17 @@ button:not(:disabled):active { transform: scale(.96); }
   border: 1px solid transparent;
   border-radius: var(--radius);
 }
-#controls > .icon-button, :is(.pane-actions, .pane-action-popover, .desktop-actions) > button {
+#controls > .icon-button, :is(.pane-actions, .pane-action-popover, .pane-action-pins, .desktop-actions) > button {
   inline-size: var(--toolbar-button-size);
   block-size: var(--toolbar-button-size);
   border: 0;
   border-radius: 5px;
 }
 .icon-button:is(:hover, [aria-pressed="true"]),
-:where(#controls, .pane-actions, .pane-action-popover, .desktop-actions) > button:is(:hover, [aria-pressed="true"], [aria-expanded="true"]) {
+:where(#controls, .pane-actions, .pane-action-popover, .pane-action-pins, .desktop-actions) > button:is(:hover, [aria-pressed="true"], [aria-expanded="true"]) {
   background: var(--hover);
 }
-:where(#controls, .pane-actions, .pane-action-popover, .desktop-actions) > button:focus-visible { outline-offset: -2px; }
+:where(#controls, .pane-actions, .pane-action-popover, .pane-action-pins, .desktop-actions) > button:focus-visible { outline-offset: -2px; }
 #toggle-sessions { margin-inline-end: auto; }
 :is(#add-session, #add-sidebar-session) { touch-action: none; user-select: none; -webkit-touch-callout: none; }
 #toggle-sessions svg { transition: transform var(--fade); }
@@ -1829,18 +1829,41 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   scrollbar-width: none;
   touch-action: pan-x;
 }
-.pane-actions > .pane-action-trigger {
+.pane-action-pins { flex: none; }
+.pane-action-pins:empty { display: none; }
+.pane-actions[data-pinning] .pane-action-pins {
   display: flex;
-  justify-content: center;
-  gap: 2px;
+  min-inline-size: var(--toolbar-button-size);
+  min-block-size: var(--toolbar-button-size);
+  outline: 1px dashed var(--edge-strong);
+  outline-offset: -1px;
+  border-radius: 5px;
 }
-.pane-action-trigger::after {
-  content: '';
-  inline-size: 4px;
-  block-size: 4px;
-  border: solid currentColor;
-  border-width: 0 1px 1px 0;
-  transform: translateY(-1px) rotate(45deg);
+.pane-actions[data-pin-over] .pane-action-pins { background: var(--selected); }
+.pane-action-popover [data-pane-action] { touch-action: none; }
+.pane-actions [data-pane-action] {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.pane-pin-ghost {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  inline-size: var(--toolbar-button-size);
+  block-size: var(--toolbar-button-size);
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--edge-strong);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text);
+  pointer-events: none;
+}
+.pane-pin-ghost:popover-open { display: grid; place-items: center; }
+.pane-pin-menu > button {
+  inline-size: auto;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
 .pane-action-popover {
   position: fixed;
@@ -1867,8 +1890,8 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   min-inline-size: 0;
 }
 .terminal-panel:fullscreen { background: var(--bg, #000); }
-.desktop-actions button[aria-pressed="true"] .desktop-icon-off,
-.desktop-actions button[aria-pressed="false"] .desktop-icon-on { display: none; }
+:is(.desktop-actions, .pane-action-pins) button[aria-pressed="true"] .desktop-icon-off,
+:is(.desktop-actions, .pane-action-pins) button[aria-pressed="false"] .desktop-icon-on { display: none; }
 .desktop-actions > .desktop-source {
   display: flex;
   align-items: center;
@@ -1879,10 +1902,10 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   white-space: nowrap;
 }
 .desktop-source-label { overflow: hidden; text-overflow: ellipsis; }
-.desktop-source .control-icon { flex: none; inline-size: 10px; block-size: 10px; }
-.desktop-actions .desktop-touch { display: none; }
+.desktop-actions .desktop-source .control-icon { flex: none; inline-size: 10px; block-size: 10px; }
+:is(.desktop-actions, .pane-action-pins) .desktop-touch { display: none; }
 @media (any-pointer: coarse) {
-  .desktop-actions .desktop-touch { display: grid; }
+  :is(.desktop-actions, .pane-action-pins) .desktop-touch { display: grid; }
 }
 .desktop-surface, .desktop-viewport { position: absolute; inset: 0; overflow: hidden; }
 .desktop-source-menu {
@@ -2256,34 +2279,34 @@ SOFTWARE.
 </dialog>
 <template id="desktop-template">
   <div class="desktop-actions">
-    <button class="desktop-keyboard" type="button" aria-label="Desktop keyboard" title="Desktop keyboard and shortcut keys">
+    <button class="desktop-keyboard" data-pane-action="keyboard" type="button" aria-label="Desktop keyboard" title="Desktop keyboard and shortcut keys">
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="1"/><path d="M4 6.5h1m2 0h1m2 0h2M4 9.5h8"/></svg>
     </button>
-    <button class="desktop-mode" type="button" aria-label="Viewport mode: Fit" title="Viewport mode: Fit" aria-pressed="false">
+    <button class="desktop-mode" data-pane-action="fit" type="button" aria-label="Viewport mode: Fit" title="Viewport mode: Fit" aria-pressed="false">
       <svg class="control-icon desktop-icon-off" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="4" width="10" height="8" rx="1"/><path d="M1 6V2h4m6 0h4v4M1 10v4h4m6 0h4v-4"/></svg>
       <svg class="control-icon desktop-icon-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 6 2 2m0 4V2h4m4 4 4-4m-4 0h4v4M6 10l-4 4m0-4v4h4m4-4 4 4m0-4v4h-4"/></svg>
     </button>
-    <button class="desktop-control" type="button" aria-label="Desktop input: Control" title="Desktop input: Control" aria-pressed="true">
+    <button class="desktop-control" data-pane-action="control" type="button" aria-label="Desktop input: Control" title="Desktop input: Control" aria-pressed="true">
       <svg class="control-icon desktop-icon-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v11l3-3 2 4 2-1-2-4 4-1z"/></svg>
       <svg class="control-icon desktop-icon-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/></svg>
     </button>
-    <button class="desktop-capture" type="button" aria-label="Capture browser shortcuts (fullscreen)" title="Capture browser shortcuts such as Ctrl+W and Ctrl+Shift+N (fullscreen; hold Esc to exit)" aria-pressed="false" hidden>
+    <button class="desktop-capture" data-pane-action="capture" type="button" aria-label="Capture browser shortcuts (fullscreen)" title="Capture browser shortcuts such as Ctrl+W and Ctrl+Shift+N (fullscreen; hold Esc to exit)" aria-pressed="false" hidden>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5V1h4m6 0h4v4M1 11v4h4m6 0h4v-4"/><rect x="4" y="6" width="8" height="4.5" rx=".8"/><path d="M6 8.3h4"/></svg>
     </button>
-    <button class="desktop-audio" type="button" aria-label="Remote audio" title="Remote audio" aria-pressed="false" hidden>
+    <button class="desktop-audio" data-pane-action="audio" type="button" aria-label="Remote audio" title="Remote audio" aria-pressed="false" hidden>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10L5 10H2zM11 5a4.5 4.5 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/></svg>
     </button>
-    <button class="desktop-microphone" type="button" aria-label="Share microphone" title="Share microphone" aria-pressed="false" hidden>
+    <button class="desktop-microphone" data-pane-action="microphone" type="button" aria-label="Share microphone" title="Share microphone" aria-pressed="false" hidden>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M4 7v1a4 4 0 0 0 8 0V7M8 12v2m-2 0h4"/></svg>
     </button>
-    <button class="desktop-touch desktop-touch-mode" type="button" aria-label="Touch mode: Direct" title="Touch mode: Direct" aria-pressed="false">
+    <button class="desktop-touch desktop-touch-mode" data-pane-action="touch-mode" type="button" aria-label="Touch mode: Direct" title="Touch mode: Direct" aria-pressed="false">
       <svg class="control-icon desktop-icon-off" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M6 5v5l-1.5-1A1 1 0 0 0 3 10.5L6 14h5l2-4-4-2V5a1.5 1.5 0 0 0-3 0z"/></svg>
       <svg class="control-icon desktop-icon-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v14M1 8h14M6 3l2-2 2 2M6 13l2 2 2-2M3 6 1 8l2 2m10-4 2 2-2 2"/></svg>
     </button>
-    <button class="desktop-touch desktop-right" type="button" aria-label="Right click on next tap" title="Right click on next tap" aria-pressed="false">
+    <button class="desktop-touch desktop-right" data-pane-action="right-click" type="button" aria-label="Right click on next tap" title="Right click on next tap" aria-pressed="false">
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="2" width="8" height="12" rx="4"/><path d="M8 2v5m0 0h4"/></svg>
     </button>
-    <button class="desktop-source" type="button" aria-expanded="false" hidden>
+    <button class="desktop-source" data-pane-action="source" type="button" aria-expanded="false" hidden>
       <span class="desktop-source-label">Desktop</span>
       <svg class="control-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
@@ -27285,7 +27308,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     qr.addEventListener('click', () => openSharing(session, qr));
     forget.className = 'icon-button';
     forget.type = 'button';
-    forget.title = 'Forget the saved SSH login';
+    forget.title = 'Remove saved workspace connection';
     forget.setAttribute('aria-label', 'Forget quick reconnect for session ' + session.id);
     forget.append(controlIcon('trash'));
     forget.addEventListener('click', () => forgetQuickLogin(session));
@@ -28436,6 +28459,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function parseLink(value) {
+    if (typeof value !== 'string') return null;
     const raw = value.trim();
     if (!raw) return null;
     try {
@@ -29442,21 +29466,236 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     });
   }
 
+  const desktopPinsKey = 'tty-desktop-action-pins';
+  function readDesktopPins() {
+    try {
+      const keys = JSON.parse(localStorage.getItem(desktopPinsKey));
+      if (Array.isArray(keys)) return [...new Set(keys.filter(key => typeof key === 'string'))];
+    } catch (_) {}
+    return [];
+  }
+  let desktopPins = readDesktopPins();
+  function updateDesktopPins(keys, persist = false) {
+    desktopPins = keys;
+    if (persist) {
+      try { localStorage.setItem(desktopPinsKey, JSON.stringify(keys)); } catch (_) {}
+    }
+    for (const session of sessions) session.refreshDesktopPins?.();
+  }
+  addEventListener('storage', event => {
+    if (event.key === desktopPinsKey || event.key === null) updateDesktopPins(readDesktopPins());
+  });
+
+  function positionPanePopover(menu, trigger) {
+    const anchor = trigger.getBoundingClientRect();
+    const top = (visualViewport?.offsetTop || 0) + 6;
+    const bottom = top + (visualViewport?.height || innerHeight) - 12;
+    const below = bottom - anchor.bottom - 4;
+    const above = anchor.top - top - 4;
+    menu.style.maxBlockSize = Math.max(0, below, above) + 'px';
+    menu.style.left = Math.max(6, Math.min(anchor.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 6)) + 'px';
+    menu.style.top = (menu.offsetHeight <= below || below >= above
+      ? anchor.bottom + 4 : anchor.top - menu.offsetHeight - 4) + 'px';
+  }
+
+  function desktopActionPins(bar, openSource, signal) {
+    const buttons = new Map([...bar.querySelectorAll('[data-pane-action]')].map(button => [button.dataset.paneAction, button]));
+    const pins = document.createElement('div');
+    pins.className = 'pane-action-pins';
+    pins.setAttribute('role', 'group');
+    pins.setAttribute('aria-label', 'Pinned desktop actions');
+    const ghost = document.createElement('div');
+    ghost.className = 'pane-pin-ghost';
+    ghost.setAttribute('popover', 'manual');
+    ghost.setAttribute('aria-hidden', 'true');
+    const context = document.createElement('div');
+    context.className = 'pane-action-popover pane-pin-menu';
+    context.setAttribute('popover', 'auto');
+    const option = document.createElement('button');
+    option.type = 'button';
+    context.append(option);
+    bar.append(pins, ghost, context);
+
+    const pinButtons = new Map();
+    const attributes = ['aria-label', 'aria-pressed', 'aria-expanded', 'aria-controls', 'aria-haspopup', 'title', 'hidden', 'disabled'];
+    let gesture, suppressClick, invokingPin, contextAnchor;
+    function sync(button) {
+      const pin = pinButtons.get(button.dataset.paneAction);
+      if (!pin) return;
+      for (const name of attributes) {
+        if (button.hasAttribute(name)) pin.setAttribute(name, button.getAttribute(name));
+        else pin.removeAttribute(name);
+      }
+    }
+    const observer = new MutationObserver(records => {
+      for (const button of new Set(records.map(record => record.target))) sync(button);
+    });
+    for (const button of buttons.values()) {
+      button.setAttribute('aria-keyshortcuts', 'Shift+F10');
+      observer.observe(button, {attributes:true, attributeFilter:attributes});
+    }
+
+    function refresh() {
+      for (const [key, pin] of pinButtons) if (!desktopPins.includes(key)) {
+        pin.remove();
+        pinButtons.delete(key);
+      }
+      let next = pins.firstChild;
+      for (const key of desktopPins) {
+        const button = buttons.get(key);
+        if (!button) continue;
+        let pin = pinButtons.get(key);
+        if (!pin) {
+          pin = document.createElement('button');
+          pin.type = 'button';
+          pin.className = button.className;
+          pin.dataset.paneAction = key;
+          pin.setAttribute('aria-keyshortcuts', 'Shift+F10');
+          if (key === 'source') pin.append(controlIcon('monitor'));
+          else pin.append(...[...button.children].map(icon => icon.cloneNode(true)));
+          pin.addEventListener('click', () => {
+            if (key === 'source') openSource(button, pin);
+            invokingPin = pin;
+            try { button.click(); } finally { invokingPin = null; }
+          });
+          pinButtons.set(key, pin);
+          sync(button);
+        }
+        if (pin !== next) pins.insertBefore(pin, next);
+        next = pin.nextSibling;
+      }
+    }
+
+    const actionAt = event => event.target.closest?.('button[data-pane-action]');
+    const overBar = event => {
+      const rect = bar.parentElement.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && event.clientX >= rect.left - 4 && event.clientX <= rect.right + 4
+        && event.clientY >= rect.top - 4 && event.clientY <= rect.bottom + 4;
+    };
+    function pinAction(key, x = Infinity) {
+      const keys = desktopPins.filter(entry => entry !== key);
+      const next = [...pins.children].find(button => {
+        const rect = button.getBoundingClientRect();
+        return button.dataset.paneAction !== key && rect.width > 0 && x < rect.left + rect.width / 2;
+      });
+      keys.splice(next ? keys.indexOf(next.dataset.paneAction) : keys.length, 0, key);
+      updateDesktopPins(keys, true);
+    }
+    function showContext(button) {
+      if (context.matches(':popover-open')) context.hidePopover();
+      contextAnchor = button;
+      option.textContent = desktopPins.includes(button.dataset.paneAction) ? 'Unpin from pane bar' : 'Pin to pane bar';
+      (button.closest('.pane-action-popover') || bar).append(context);
+      context.showPopover({source:button});
+      positionPanePopover(context, button);
+      option.focus({preventScroll:true});
+    }
+    option.addEventListener('click', () => {
+      const button = contextAnchor;
+      const key = button.dataset.paneAction;
+      const trigger = buttons.get(key).closest('.pane-action-popover').previousElementSibling;
+      context.hidePopover();
+      if (desktopPins.includes(key)) updateDesktopPins(desktopPins.filter(entry => entry !== key), true);
+      else pinAction(key);
+      (button.isConnected ? button : trigger).focus({preventScroll:true});
+    });
+    function resetGesture() {
+      if (!gesture) return;
+      const {button, pointer, timer} = gesture;
+      gesture = null;
+      clearTimeout(timer);
+      if (button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer);
+      if (ghost.matches(':popover-open')) ghost.hidePopover();
+      delete bar.dataset.pinning;
+      delete bar.dataset.pinOver;
+    }
+    bar.addEventListener('pointerdown', event => {
+      suppressClick = false;
+      const button = actionAt(event);
+      if (!button || button.disabled || event.button !== 0 || !event.isPrimary || gesture) return;
+      const state = gesture = {button, pointer:event.pointerId, x:event.clientX, y:event.clientY, held:false};
+      state.timer = setTimeout(() => {
+        if (!button.isConnected || !button.getClientRects().length) { resetGesture(); return; }
+        state.held = true;
+        if (pins.contains(button)) return;
+        button.setPointerCapture(state.pointer);
+        const icon = [...button.querySelectorAll('svg')].find(svg => getComputedStyle(svg).display !== 'none');
+        ghost.replaceChildren(button.dataset.paneAction === 'source' || !icon ? controlIcon('monitor') : icon.cloneNode(true));
+        ghost.style.left = state.x + 'px';
+        ghost.style.top = state.y + 'px';
+        ghost.showPopover();
+        bar.dataset.pinning = '';
+      }, 450);
+    }, {signal});
+    addEventListener('pointermove', event => {
+      if (gesture?.pointer !== event.pointerId) return;
+      if (!gesture.held || pins.contains(gesture.button)) {
+        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 8) resetGesture();
+        return;
+      }
+      ghost.style.left = event.clientX + 'px';
+      ghost.style.top = event.clientY + 'px';
+      bar.toggleAttribute('data-pin-over', overBar(event));
+    }, {capture:true, signal});
+    addEventListener('pointerup', event => {
+      if (gesture?.pointer !== event.pointerId) return;
+      const {button, held} = gesture;
+      const pinned = pins.contains(button);
+      const drop = held && !pinned && overBar(event);
+      const {paneAction:key} = button.dataset;
+      resetGesture();
+      if (!held) return;
+      suppressClick = true;
+      if (drop) {
+        button.closest('.pane-action-popover')?.hidePopover();
+        pinAction(key, event.clientX);
+        pinButtons.get(key)?.focus({preventScroll:true});
+      } else if (pinned) showContext(button);
+    }, {capture:true, signal});
+    for (const type of ['pointercancel', 'lostpointercapture']) addEventListener(type, event => {
+      if (gesture?.pointer === event.pointerId) resetGesture();
+    }, {capture:true, signal});
+    addEventListener('blur', resetGesture, {signal});
+    bar.addEventListener('click', event => {
+      if (suppressClick && event.detail > 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, {capture:true, signal});
+    bar.addEventListener('contextmenu', event => {
+      const button = actionAt(event);
+      if (!button) return;
+      event.preventDefault();
+      if (!gesture && !suppressClick) showContext(button);
+    }, {signal});
+    bar.addEventListener('keydown', event => {
+      const button = actionAt(event);
+      if (!button || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+      event.preventDefault();
+      showContext(button);
+    }, {signal});
+    refresh();
+    return {refresh, invoker:() => invokingPin, dismiss(restoreFocus = false) {
+      const pending = Boolean(gesture);
+      resetGesture();
+      if (!context.matches(':popover-open')) return pending;
+      context.hidePopover();
+      if (restoreFocus) contextAnchor?.focus({preventScroll:true});
+      return true;
+    }, remove() {
+      observer.disconnect();
+      for (const button of buttons.values()) button.removeAttribute('aria-keyshortcuts');
+      pins.remove();
+      ghost.remove();
+      context.remove();
+    }};
+  }
+
   function desktopActionMenus(session, groups, originalButtons) {
     let open;
     const listeners = new AbortController();
     const position = () => {
-      if (!open?.menu.matches(':popover-open')) return;
-      const {trigger, menu} = open;
-      const anchor = trigger.getBoundingClientRect();
-      const top = (visualViewport?.offsetTop || 0) + 6;
-      const bottom = top + (visualViewport?.height || innerHeight) - 12;
-      const below = bottom - anchor.bottom - 4;
-      const above = anchor.top - top - 4;
-      menu.style.maxBlockSize = Math.max(0, below, above) + 'px';
-      menu.style.left = Math.max(6, Math.min(anchor.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 6)) + 'px';
-      menu.style.top = (menu.offsetHeight <= below || below >= above
-        ? anchor.bottom + 4 : anchor.top - menu.offsetHeight - 4) + 'px';
+      if (open?.menu.matches(':popover-open')) positionPanePopover(open.menu, open.anchor ?? open.trigger);
     };
     const observer = new ResizeObserver(position);
     const menus = groups.map(([label, icon, ...buttons], index) => {
@@ -29486,21 +29725,34 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       observer.observe(menu);
       return [trigger, menu];
     });
+    const pins = desktopActionPins(session.paneActions, (button, pin) => {
+      const menu = button.closest('.pane-action-popover');
+      if (!menu.matches(':popover-open')) menu.showPopover({source:pin});
+      if (open?.menu === menu) {
+        open.anchor = pin;
+        position();
+      }
+    }, listeners.signal);
     const close = () => {
+      pins.dismiss();
       if (open?.menu.matches(':popover-open')) open.menu.hidePopover();
     };
     document.addEventListener('keydown', event => {
-      if (!open || event.defaultPrevented || event.key !== 'Escape') return;
+      if (event.defaultPrevented || event.key !== 'Escape') return;
+      const dismissed = pins.dismiss(true);
+      if (!dismissed && !open) return;
       event.preventDefault();
       event.stopPropagation();
+      if (dismissed) return;
       const {trigger} = open;
       close();
       trigger.focus({preventScroll:true});
     }, {capture:true, signal:listeners.signal});
-    return {position, close, remove() {
+    return {position, close, pins, remove() {
       close();
       listeners.abort();
       observer.disconnect();
+      pins.remove();
       for (const pair of menus) for (const element of pair) element.remove();
       session.paneActions.append(...originalButtons);
     }};
@@ -29612,6 +29864,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     desktopButton.setAttribute('aria-pressed', 'false');
     desktopButton.append(controlIcon('monitor'));
     desktopButton.hidden = true;
+    for (const [key, button] of Object.entries({
+      close:paneClose, minimize, fullscreen:maximize, share:shareButton, desktop:desktopButton,
+      serial:serialButton, files:fileButton, fork:forkButton
+    })) button.dataset.paneAction = key;
     const paneButtons = [shareButton, fileButton, serialButton, desktopButton, forkButton, maximize, minimize, paneClose];
     paneActions.append(...paneButtons);
     paneBar.append(paneLabel, paneActions, pullTab);
@@ -29651,6 +29907,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     };
     let desktopMenus;
     session.positionDesktopActions = () => desktopMenus?.position();
+    session.refreshDesktopPins = () => desktopMenus?.pins.refresh();
     session.setTabMode = mode => {
       if (mode === 'desktop' && !desktopMenus) {
         const actions = paneActions.querySelector('.desktop-actions');
@@ -29773,7 +30030,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       void desktop.exitShortcuts(session);
       minimizePane(session);
     });
-    const dialogTrigger = button => button.closest('.pane-action-popover')?.previousElementSibling || button;
+    const dialogTrigger = button => desktopMenus?.pins.invoker()
+      || button.closest('.pane-action-popover')?.previousElementSibling || button;
     shareButton.addEventListener('click', () => openSharing(session, dialogTrigger(shareButton)));
     fileButton.addEventListener('click', () => openFiles(session, dialogTrigger(fileButton)));
     serialButton.addEventListener('click', () => openSerial(session));
@@ -29956,11 +30214,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     return true;
   }
 
-  // Panes showing qtty sessions are kept so a later visit can reopen them.
   function saveWorkspace() {
-    const panes = sessions.filter(session => !session.guest && !session.quickPane && (session.qtty || session.agentPane) && session.host)
-      .map(({user, host, qtty, desktopView, term, agentPane, agentSlot}) => ({user, host, qtty,
-        desktop:desktopView === true, fontSize:term.options.fontSize, ...(agentPane ? {agent:agentPane, agentSlot} : {})}));
+    const panes = sessions.filter(session => !session.guest && !session.quickPane && session.host &&
+      (session.qtty || session.agentPane || session.workspaceLink))
+      .map(({user, host, qtty, desktopView, term, agentPane, agentSlot, workspaceLink}) => ({user, host, qtty,
+        desktop:desktopView === true, fontSize:term.options.fontSize, ...(agentPane ? {agent:agentPane, agentSlot} : {}),
+        ...(workspaceLink ? {link:workspaceLink} : {})}));
     try {
       if (panes.length) localStorage.setItem(workspaceKey, JSON.stringify(panes));
       else localStorage.removeItem(workspaceKey);
@@ -30165,7 +30424,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       // Reload can interrupt vault encryption. Keep pending display preferences in this tab.
       try { sessionStorage.setItem(panePreferenceCheckpoint(pane, field), String(value)); } catch (_) {}
       saveQuickWorkspace();
-    } else if (session.qtty) saveWorkspace();
+    } else if (session.qtty || session.workspaceLink) saveWorkspace();
   }
 
   function savedPanePreference(pane, field) {
@@ -30307,10 +30566,12 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     live('Workspace locked.');
   }
 
-  function rememberQuickLogin(session, link, user, hostKey, password) {
+  function bindWorkspaceLogin(session, link, hostKey, password = null) {
     const state = quickWorkspace;
+    const {user} = session;
     const host = parseLink(link).host;
-    let profile = state.data.profiles.find(entry => entry.user === user && parseLink(entry.link)?.host === host);
+    let profile = state.data.profiles.find(entry => entry.user === user && parseLink(entry.link)?.host === host &&
+      Boolean(entry.password) === Boolean(password));
     if (profile) Object.assign(profile, {link, hostKey, password});
     else {
       profile = {id:crypto.randomUUID(), link, user, hostKey, password};
@@ -30319,16 +30580,26 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     session.quickPane = {
       id:session.quickPane?.id ?? crypto.randomUUID(), profile:profile.id, desktop:session.desktopView === true
     };
+    delete session.workspaceLink;
     forgetAgentResume(session);
     captureQuickResume(session);
-    storeRecents(readRecents().filter(entry => parseLink(entry.link)?.host !== host));
+    if (password) storeRecents(readRecents().filter(entry => parseLink(entry.link)?.host !== host));
+    return profile;
+  }
+
+  function rememberQuickLogin(session, link, hostKey, password) {
+    bindWorkspaceLogin(session, link, hostKey, password);
+    for (const other of sessions) {
+      if (other.workspaceLink && !other.quickPane) bindWorkspaceLogin(other, other.workspaceLink, other.resume?.hostKey ?? null);
+    }
     saveWorkspace();
     saveQuickWorkspace();
   }
 
   function forgetQuickLogin(session) {
     const profile = session.quickPane?.profile;
-    if (!quickWorkspace || !profile || !confirm('Forget the saved SSH login for ' + session.user + '?')) return;
+    const saved = quickWorkspace?.data.profiles.find(item => item.id === profile);
+    if (!saved || !confirm('Remove the saved workspace connection for ' + session.user + '?')) return;
     quickWorkspace.data.panes = quickWorkspace.data.panes.filter(pane => pane.profile !== profile);
     for (const pane of sessions) {
       if (pane.quickPane?.profile !== profile) continue;
@@ -30338,7 +30609,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     saveWorkspace();
     saveQuickWorkspace();
     renderStats();
-    live('Saved SSH login removed.');
+    live('Saved workspace connection removed.');
   }
 
   function resetQuickWorkspace() {
@@ -30354,10 +30625,14 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function captureQuickResume(session) {
-    if (session.quickPane && session.resume && (session.resume.hostKey || session.agentVerifiedFork) &&
+    const profile = quickWorkspace?.data.profiles.find(item => item.id === session.quickPane?.profile);
+    if (session.quickPane && session.resume && (session.resume.hostKey || session.agentVerifiedFork || profile && !profile.password) &&
         (!session.agentPane || session.agentAttached?.resume === session.resume.id)) {
-      const {id, secret} = session.resume;
-      session.quickPane.resume = {id, secret, ...(session.agentVerifiedFork ? {agentFork:true} : {})};
+      const {id, secret, hostKey} = session.resume;
+      if (quickSessionId.test(id) && quickResumeSecret.test(secret)) {
+        session.quickPane.resume = {id, secret, ...(hostKey ? {hostKey} : {}),
+          ...(session.agentVerifiedFork ? {agentFork:true} : {})};
+      }
     }
   }
 
@@ -30380,6 +30655,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function connectQuickPane(session, profile, savedResume) {
     const destination = parseLink(profile.link);
+    const passwordLogin = Boolean(profile.password);
+    const verifiedHost = passwordLogin ? profile.hostKey : savedResume?.hostKey;
     return new Promise(resolve => {
       let finished = false, socket, timer;
       const cancel = session.cancelQuick = () => finish('Workspace locked.', false);
@@ -30425,7 +30702,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           ? {type:'resume', v:1, session:savedResume.id, resume:savedResume.secret, offset:0, cols, rows,
               agent_control_v1:true, agent_workspace_v1:true}
           : {type:'hello', v:1, user:profile.user, cols, rows, resume:true, agent_control_v1:true,
-              agent_workspace_v1:true, auth:'password', hostKey:profile.hostKey,
+              agent_workspace_v1:true, ...(passwordLogin ? {auth:'password', hostKey:profile.hostKey} : {}),
             ...(session.qtty ? {attach:session.qtty} : {})};
         socket.send(JSON.stringify(request));
       };
@@ -30439,7 +30716,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         let message;
         try { message = JSON.parse(data); } catch (_) { return; }
         if (finished) { handleControl(session, socket, message); return; }
-        if (message.type === 'ssh-password' && !savedResume && !sentPassword &&
+        if (message.type === 'ssh-password' && passwordLogin && !savedResume && !sentPassword &&
             message.hostKey === profile.hostKey && quickChallenge.test(message.challenge)) {
           sentPassword = true;
           socket.send(JSON.stringify({type:'ssh-password', challenge:message.challenge, password:profile.password}));
@@ -30451,8 +30728,8 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           // though it used the authenticated parent's SSH master.
           const verifiedFork = savedResume?.agentFork === true && session.agentPane &&
             message.auth === undefined && message.hostKey === undefined;
-          if (message.v !== 1 || (!verifiedFork && (message.auth !== 'password' || message.hostKey !== profile.hostKey)) ||
-              (!savedResume && (!sentPassword || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume)))) {
+          if (message.v !== 1 || (verifiedHost && !verifiedFork && (message.auth !== 'password' || message.hostKey !== verifiedHost)) ||
+              (passwordLogin && !savedResume && (!sentPassword || !quickSessionId.test(message.session) || !quickResumeSecret.test(message.resume)))) {
             finish('Couldn’t verify the saved SSH login. Sign in manually.'); return;
           }
           const header = savedResume ? {...message, session:savedResume.id, resume:savedResume.secret} : message;
@@ -30505,12 +30782,15 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       passphrase = undefined;
       if (state !== quickWorkspace) return;
       const profiles = new Map(state.data.profiles.filter(profile => profile && typeof profile.id === 'string' &&
-        parseLink(profile.link) && sshUser.test(profile.user) && quickHostKey.test(profile.hostKey) &&
-        typeof profile.password === 'string' && profile.password.length > 0 && profile.password.length <= 1024)
+        parseLink(profile.link) && sshUser.test(profile.user) && (profile.password == null ||
+          (quickHostKey.test(profile.hostKey) && typeof profile.password === 'string' &&
+            profile.password.length > 0 && profile.password.length <= 1024)))
         .map(profile => [profile.id, profile]));
       const restored = new Map(), reconnect = new Map();
       const saved = state.data.panes;
       const layout = state.data.layout, selected = state.data.active;
+      const manual = sessions.filter(session => session.workspaceLink && !session.quickPane);
+      const visibleManual = manual.filter(session => visiblePanes.has(session));
       for (const pane of saved) {
         const profile = pane && profiles.get(pane.profile);
         if (!profile || typeof pane.id !== 'string' || restored.has(pane.id)) continue;
@@ -30536,10 +30816,18 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (!reconnect.has(profile)) reconnect.set(profile, []);
         reconnect.get(profile).push(session);
       }
+      for (const session of manual) {
+        const profile = bindWorkspaceLogin(session, session.workspaceLink, session.resume?.hostKey ?? null);
+        if (session.state === 'offline') {
+          if (!reconnect.has(profile)) reconnect.set(profile, []);
+          reconnect.get(profile).push(session);
+        }
+      }
       if (restored.size) {
         const restoredLayout = decodeQuickLayout(layout, restored) ?? restored.values().next().value;
         if (!paneLayout || firstPane(paneLayout)?.quickPane || ![...visiblePanes.keys()].some(pane => !pane.quickPane)) {
-          paneLayout = restoredLayout;
+          paneLayout = paneGroup(mobile.matches ? 'column' : 'row',
+            [restoredLayout, ...visibleManual].map(node => ({node, weight:1})));
           renderPanes();
         }
         const chosen = restored.get(selected);
@@ -30548,6 +30836,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         toggleSidebar(true);
       }
       state.loaded = true;
+      if (manual.length) saveWorkspace();
       if (connectDialog.open) await dismissConnect(true);
       await Promise.all([...reconnect].map(async ([profile, panes]) => {
         for (const session of panes) {
@@ -30567,7 +30856,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
             }
             result = await connectQuickPane(session, profile, null);
           }
-          if (!result.success) return;
+          if (!result.success && profile.password) return;
         }
       }));
       restoreOpenFontMenu();
@@ -30591,11 +30880,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     let panes = [];
     try { panes = JSON.parse(localStorage.getItem(workspaceKey) || '[]'); } catch (_) {}
     if (!Array.isArray(panes)) return [];
-    const restored = panes.filter(pane => pane && sshUser.test(pane.user) && (qttyName.test(pane.qtty || '') || savedAgentPane(pane.agent))
+    const restored = panes.filter(pane => pane && sshUser.test(pane.user) &&
+      (qttyName.test(pane.qtty || '') || savedAgentPane(pane.agent) || parseLink(pane.link)?.host === pane.host)
       && typeof pane.host === 'string' && (tunnelHost.test(pane.host) || relayHost.test(pane.host))).slice(0, 12).map(pane => {
       const session = addSession(pane.user, pane.host, null);
       nextSession++;
       session.qtty = qttyName.test(pane.qtty || '') ? pane.qtty : null;
+      if (!pane.agent && parseLink(pane.link)?.host === pane.host) session.workspaceLink = pane.link;
       session.desktopView = pane.desktop === true;
       setPaneFontSize(session, pane.fontSize);
       changeSessionLabel(session, pane.user, pane.host);
@@ -30604,7 +30895,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         if (typeof pane.agentSlot === 'string' && /^[a-f0-9-]{36}$/.test(pane.agentSlot)) session.agentSlot = pane.agentSlot;
         prepareAgentPane(session, agent);
       } else {
-        session.term.writeln('qtty session ' + pane.qtty + ' is waiting to reconnect.');
+        if (session.qtty) session.term.writeln('qtty session ' + session.qtty + ' is waiting to reconnect.');
         reconnectHint(session);
       }
       return session;
@@ -30713,6 +31004,9 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
           session.quickPane = {id:crypto.randomUUID(), profile:session.restartProfile, desktop:session.desktopView === true};
           captureQuickResume(session);
           saveWorkspace();
+        } else if (!session.quickPane && !agent && parent.workspaceLink) {
+          session.workspaceLink = parent.workspaceLink;
+          saveWorkspace();
         }
         session.stats.started = performance.now();
         session.stats.handshake = session.stats.started - started;
@@ -30740,9 +31034,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
   }
 
   function prefillRecent(session) {
-    const saved = readRecents().find(entry => entry.user === session.user && parseLink(entry.link)?.host === session.host);
-    if (saved && intake && !endpoint.value) {
-      fillRecentEndpoint(saved.link);
+    const link = session.workspaceLink ??
+      readRecents().find(entry => entry.user === session.user && parseLink(entry.link)?.host === session.host)?.link;
+    if (link && intake && !endpoint.value) {
+      fillRecentEndpoint(link);
       renderForm();
     }
   }
@@ -31054,7 +31349,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function restartCredentials(session) {
     const profile = session.quickPane?.profile || session.restartProfile;
-    return session.liveLogin || quickWorkspace?.data.profiles.find(item => item.id === profile);
+    return session.liveLogin || quickWorkspace?.data.profiles.find(item => item.id === profile && item.password);
   }
 
   function completeRejoin(session, matched) {
@@ -31767,7 +32062,7 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         session.state !== 'online' || session.guest || session.shares.size ||
         session.panel.dataset.desktop || session.socket?.readyState !== WebSocket.OPEN ||
         line.trimEnd() !== '[sudo] password for ' + session.user + ':') return null;
-    return state.data.profiles.find(profile => profile.id === session.quickPane?.profile &&
+    return state.data.profiles.find(profile => profile.password && profile.id === session.quickPane?.profile &&
       profile.user === session.user && profile.hostKey === resume.hostKey &&
       parseLink(profile.link)?.host === resume.host);
   }
@@ -35773,14 +36068,23 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
         lastUser = user;
         try { localStorage.setItem('tty-last-user', user); } catch (_) {}
         if (view.password) {
-          rememberQuickLogin(session, recentLink, user, message.hostKey, view.password);
+          rememberQuickLogin(session, recentLink, message.hostKey, view.password);
           view.password = null;
         } else {
           if (view.reconnectPassword) {
             session.liveLogin = {user, hostKey:view.hostKey, password:view.reconnectPassword};
             view.reconnectPassword = null;
           }
-          if (!view.saveQuick) rememberRecent(recentLink, user);
+          if (!view.saveQuick) {
+            if (quickWorkspace && !anonymousChat) rememberQuickLogin(session, recentLink, session.resume?.hostKey ?? null);
+            else {
+              rememberRecent(recentLink, user);
+              if (!anonymousChat) {
+                session.workspaceLink = recentLink;
+                saveWorkspace();
+              }
+            }
+          }
         }
         if (session.agentPane && session.qtty) {
           session.agentVerifiedFork = false;
@@ -36366,7 +36670,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       ? restoredPanes.filter(resumeSavedAgent) : [];
     let activeSlot;
     try { activeSlot = sessionStorage.getItem(activeAgentCheckpoint); } catch (_) {}
+    const manual = storedQuickWorkspace()?.value.count ? [] : restoredPanes.filter(pane => pane.workspaceLink);
+    for (const session of manual) void connectQuickPane(session, {link:session.workspaceLink, user:session.user}, null);
     if (agents.length) setActive(agents.find(pane => pane.agentSlot === activeSlot) || agents.at(-1));
+    else if (manual.length) setActive(manual.at(-1), true);
     else openConnect(restoredPanes[0]?.agentPane && !restoredPanes[0].qtty ? null : restoredPanes[0] || null, false);
   }
   addEventListener('pageshow', event => {
