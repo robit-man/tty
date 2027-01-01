@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const {chromium, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT));
+const {chromium, firefox, webkit, devices} = await import(pathToFileURL(process.env.TTY_PLAYWRIGHT));
 const site = process.env.TTY_SITE_URL || 'https://tty.pointblankllc.com/';
 const mobile = process.env.TTY_TEST_MOBILE === '1';
-const browser = await chromium.launch({executablePath:process.env.TTY_CHROMIUM,
-  args:['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+const engine = process.env.TTY_WEBKIT ? webkit : process.env.TTY_FIREFOX ? firefox : chromium;
+const browser = await engine.launch({executablePath:process.env.TTY_WEBKIT || process.env.TTY_FIREFOX || process.env.TTY_CHROMIUM,
+  ...(engine === chromium ? {args:['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']} : {})});
 try {
-  const page = await browser.newPage(mobile ? devices['iPhone 15'] : {viewport:{width:1280, height:780}});
+  const page = await browser.newPage(mobile ? {...devices['iPhone 15'], isMobile:engine !== firefox} : {viewport:{width:1280, height:780}});
   page.setDefaultTimeout(10000);
   const errors = [];
   const external = [];
@@ -20,10 +21,11 @@ try {
   await page.addInitScript(() => {
     const encode = text => new TextEncoder().encode(text).buffer;
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 12;
+    canvas.width = 1800;
+    canvas.height = 1200;
     const painter = canvas.getContext('2d');
     painter.fillStyle = '#72adcc';
-    painter.fillRect(0, 0, 12, 12);
+    painter.fillRect(0, 0, canvas.width, canvas.height);
     const png = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), character => character.charCodeAt(0)).buffer;
     const wave = new ArrayBuffer(44 + 8000);
     const header = new DataView(wave);
@@ -97,7 +99,7 @@ try {
     tiffPage(8, 122, 236, 32);
     tiffPage(122, 0, 240, 224);
     const samples = new Map([
-      ['hello.py', encode('def hello():\n    return "<img src=x onerror=alert(1)>"\n')],
+      ['hello.py', encode('def hello():\n    return "<img src=x onerror=alert(1)>"\n' + '# ' + 'wide code '.repeat(80))],
       ['photo.png', png], ['tone.wav', wave], ['model.stl', encode(model)],
       ['model.obj', encode('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n')],
       ['model.ply', encode('ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n')],
@@ -105,7 +107,7 @@ try {
       ['external.gltf', encode(JSON.stringify(malicious))],
       ['report.pdf', encode(pdf)], ['scan.tif', tiff],
       ['readme.md', encode('# Project notes\n\n**Ready** to share.\n\n| Item | Count |\n| --- | --- |\n| Files | 2 |\n\n```js\nconst value = 1;\n```\n\n![External](https://preview-external.invalid/photo.png)\n\n<img src="https://preview-external.invalid/raw.png">')],
-      ['data.tsv', encode('Name\tStatus\n"Build\tplanner"\tReady')]
+      ['data.tsv', encode('Name\tStatus\tOwner\tTeam\tUpdated\tReview\tNotes\n"Build\tplanner"\tReady\tPat\tPlatform\tToday\tDone\tNone')]
     ]);
     window.previewRequests = [];
     Object.defineProperty(window, 'showSaveFilePicker', {value:undefined});
@@ -167,11 +169,20 @@ try {
   const body = pane.locator('#files-preview-body');
   const close = pane.getByRole('button', {name:'Close preview'});
   const row = name => dialog.locator('#files-list').getByRole('button', {name, exact:true});
+  const assertInside = async (inner, outer) => {
+    const [child, parent] = await Promise.all([inner.boundingBox(), outer.boundingBox()]);
+    assert(child && parent && child.width > 0 && child.height > 0, 'Expected a visible preview');
+    assert(child.x >= parent.x - 1 && child.x + child.width <= parent.x + parent.width + 1 &&
+      child.y >= parent.y - 1 && child.y + child.height <= parent.y + parent.height + 1,
+    JSON.stringify({preview:child, bounds:parent}));
+  };
   const open = async name => {
     if (mobile) await row(name).tap();
     else if (await pane.isVisible()) await row(name).click();
     else await row(name).dblclick();
     await pane.getByRole('heading', {name, exact:true}).waitFor();
+    await assertInside(pane, window);
+    await assertInside(body, pane);
   };
   if (!mobile) {
     for (const edge of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
@@ -205,6 +216,7 @@ try {
   }
   await open('hello.py');
   await body.locator('.hljs-keyword').first().waitFor();
+  assert(await body.evaluate(element => element.scrollWidth > element.clientWidth));
   assert.match(await body.locator('code').textContent(), /<img src=x onerror=alert\(1\)>/);
   assert.equal(await body.locator('img').count(), 0);
   if (mobile) {
@@ -216,17 +228,40 @@ try {
   }
 
   await open('photo.png');
-  await page.waitForFunction(() => document.querySelector('.file-preview-image')?.naturalWidth === 12);
-  if (mobile) await close.click();
+  await page.waitForFunction(() => document.querySelector('.file-preview-image')?.naturalWidth === 1800);
+  await assertInside(body.locator('.file-preview-image'), body);
+  if (mobile) {
+    const portrait = page.viewportSize();
+    await page.setViewportSize({width:portrait.height, height:portrait.width});
+    await assertInside(window, dialog);
+    await assertInside(pane, window);
+    await assertInside(body.locator('.file-preview-image'), body);
+    await page.setViewportSize({width:320, height:175});
+    await page.waitForFunction(() => document.querySelector('#files-dialog').clientHeight <= 175);
+    await assertInside(window, dialog);
+    await assertInside(pane, window);
+    await assertInside(body.locator('.file-preview-image'), body);
+    await page.setViewportSize(portrait);
+    await close.click();
+  }
   await open('tone.wav');
   await page.waitForFunction(() => document.querySelector('.file-preview-audio')?.duration === 1);
   if (mobile) await close.click();
+  const webGL = await page.evaluate(() => {
+    const context = document.createElement('canvas').getContext('webgl2', {antialias:true, alpha:true});
+    context?.getExtension('WEBGL_lose_context')?.loseContext();
+    return Boolean(context);
+  });
   for (const extension of ['stl', 'obj', 'ply', 'gltf', 'glb']) {
     await open('model.' + extension);
-    await pane.getByRole('button', {name:'Reset view'}).click();
-    const canvas = body.locator('canvas');
-    await canvas.waitFor();
-    assert(await canvas.evaluate(element => element.width > 0 && element.height > 0));
+    if (webGL) {
+      await pane.getByRole('button', {name:'Reset view'}).click();
+      const canvas = body.locator('canvas');
+      await canvas.waitFor();
+      assert(await canvas.evaluate(element => element.width > 0 && element.height > 0));
+    } else {
+      await pane.getByText('This browser needs WebGL 2 enabled to preview 3D models.').waitFor();
+    }
     if (mobile) await close.click();
   }
   await open('external.gltf');
@@ -262,6 +297,10 @@ try {
   if (mobile) await close.click();
   await open('data.tsv');
   await body.getByRole('cell', {name:'Build planner', exact:true}).waitFor();
+  if (mobile) {
+    assert(await body.evaluate(element => element.scrollWidth > element.clientWidth));
+    await assertInside(body, window);
+  }
   await close.click();
 
   await row('hello.py').click({button:'right'});
@@ -278,7 +317,8 @@ try {
   assert(calls.some(([action, name]) => action === 'preview' && name === 'hello.py'));
   assert(calls.some(([action, name]) => action === 'download' && name === 'tone.wav'));
   assert.deepEqual(errors, []);
-  console.log('PASS code, media, 3D, PDF and TIFF pages, Markdown and table previews, Info and download');
+  console.log('PASS code, media, PDF and TIFF pages, Markdown and table previews, Info and download');
+  console.log(webGL ? 'PASS 3D model previews' : 'PASS 3D preview availability message in browser without WebGL 2');
 } finally {
   await browser.close();
 }
