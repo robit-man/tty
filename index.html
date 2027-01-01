@@ -30877,12 +30877,6 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
 
   function receiveOutput(session, data) {
     const bytes = new Uint8Array(data);
-    if (bytes.length && session.startingAgent) {
-      const {chunks} = session.startingAgent;
-      session.startingAgent = null;
-      for (const input of chunks) writeBytes(session, input);
-      live('Agent terminal opened.');
-    }
     recordTraffic(session, 'rx', bytes.length);
     const resume = session.resume;
     if (resume?.multipath) {
@@ -30922,6 +30916,13 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       schedulePasswordCheck(session);
       if (attachment && session.agentAttached === attachment && session.agentWaiting && !session.rejoinName) {
         session.agentWaiting = false;
+        // Input can only leave the startup queue once the attachment accepts writes.
+        if (session.startingAgent) {
+          const {chunks} = session.startingAgent;
+          session.startingAgent = null;
+          for (const input of chunks) writeBytes(session, input);
+          live('Agent terminal opened.');
+        }
         session.agentView?.refresh();
       }
     });
