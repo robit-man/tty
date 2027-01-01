@@ -1860,6 +1860,7 @@ html[data-locking] body > :not(#lock-countdown), html[data-locking] dialog[open]
   pointer-events: none;
 }
 .pane-pin-ghost:popover-open { display: grid; place-items: center; }
+.pane-pin-ghost[data-discard] { border-color: var(--error); color: var(--error); }
 .pane-pin-menu > button {
   inline-size: auto;
   padding-inline: 8px;
@@ -29581,6 +29582,10 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       keys.splice(next ? keys.indexOf(next.dataset.paneAction) : keys.length, 0, key);
       updateDesktopPins(keys, true);
     }
+    function unpinAction(key) {
+      updateDesktopPins(desktopPins.filter(entry => entry !== key), true);
+      return buttons.get(key).closest('.pane-action-popover').previousElementSibling;
+    }
     function showContext(button) {
       if (context.matches(':popover-open')) context.hidePopover();
       contextAnchor = button;
@@ -29593,19 +29598,23 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
     option.addEventListener('click', () => {
       const button = contextAnchor;
       const key = button.dataset.paneAction;
-      const trigger = buttons.get(key).closest('.pane-action-popover').previousElementSibling;
       context.hidePopover();
-      if (desktopPins.includes(key)) updateDesktopPins(desktopPins.filter(entry => entry !== key), true);
-      else pinAction(key);
-      (button.isConnected ? button : trigger).focus({preventScroll:true});
+      let trigger = button;
+      if (desktopPins.includes(key)) {
+        const menuTrigger = unpinAction(key);
+        if (!button.isConnected) trigger = menuTrigger;
+      } else pinAction(key);
+      trigger.focus({preventScroll:true});
     });
     function resetGesture() {
       if (!gesture) return;
-      const {button, pointer, timer} = gesture;
+      const {button, pointer, timer, held, moved} = gesture;
       gesture = null;
       clearTimeout(timer);
+      if (held || moved) suppressClick = true;
       if (button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer);
       if (ghost.matches(':popover-open')) ghost.hidePopover();
+      delete ghost.dataset.discard;
       delete bar.dataset.pinning;
       delete bar.dataset.pinOver;
     }
@@ -29613,44 +29622,52 @@ window.TTYDesktop = createTTYDesktop(window.TTYTerminalSocket);
       suppressClick = false;
       const button = actionAt(event);
       if (!button || button.disabled || event.button !== 0 || !event.isPrimary || gesture) return;
-      const state = gesture = {button, pointer:event.pointerId, x:event.clientX, y:event.clientY, held:false};
+      const state = gesture = {button, pointer:event.pointerId, x:event.clientX, y:event.clientY,
+        pinned:pins.contains(button), held:false, moved:false};
       state.timer = setTimeout(() => {
         if (!button.isConnected || !button.getClientRects().length) { resetGesture(); return; }
         state.held = true;
-        if (pins.contains(button)) return;
         button.setPointerCapture(state.pointer);
         const icon = [...button.querySelectorAll('svg')].find(svg => getComputedStyle(svg).display !== 'none');
         ghost.replaceChildren(button.dataset.paneAction === 'source' || !icon ? controlIcon('monitor') : icon.cloneNode(true));
         ghost.style.left = state.x + 'px';
         ghost.style.top = state.y + 'px';
         ghost.showPopover();
-        bar.dataset.pinning = '';
+        if (!state.pinned) bar.dataset.pinning = '';
       }, 450);
     }, {signal});
+    // Allow swiping the toolbar until the long press starts a drag.
+    pins.addEventListener('touchmove', event => {
+      if (gesture?.held && event.cancelable) event.preventDefault();
+    }, {passive:false, signal});
     addEventListener('pointermove', event => {
       if (gesture?.pointer !== event.pointerId) return;
-      if (!gesture.held || pins.contains(gesture.button)) {
-        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 8) resetGesture();
-        return;
-      }
+      if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 8) gesture.moved = true;
+      if (!gesture.moved) return;
+      if (!gesture.held) { resetGesture(); return; }
       ghost.style.left = event.clientX + 'px';
       ghost.style.top = event.clientY + 'px';
-      bar.toggleAttribute('data-pin-over', overBar(event));
+      const inside = overBar(event);
+      ghost.toggleAttribute('data-discard', gesture.pinned && !inside);
+      bar.toggleAttribute('data-pin-over', !gesture.pinned && inside);
     }, {capture:true, signal});
     addEventListener('pointerup', event => {
       if (gesture?.pointer !== event.pointerId) return;
-      const {button, held} = gesture;
-      const pinned = pins.contains(button);
-      const drop = held && !pinned && overBar(event);
+      const {button, held, pinned, moved} = gesture;
+      const inside = overBar(event);
       const {paneAction:key} = button.dataset;
       resetGesture();
       if (!held) return;
-      suppressClick = true;
-      if (drop) {
+      if (pinned) {
+        if (moved && !inside) unpinAction(key).focus({preventScroll:true});
+        else if (!moved) requestAnimationFrame(() => {
+          if (!signal.aborted && button.isConnected) showContext(button);
+        });
+      } else if (inside) {
         button.closest('.pane-action-popover')?.hidePopover();
         pinAction(key, event.clientX);
         pinButtons.get(key)?.focus({preventScroll:true});
-      } else if (pinned) showContext(button);
+      }
     }, {capture:true, signal});
     for (const type of ['pointercancel', 'lostpointercapture']) addEventListener(type, event => {
       if (gesture?.pointer === event.pointerId) resetGesture();

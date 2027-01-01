@@ -244,7 +244,6 @@ try {
   const target = await center(pinGroup());
   await pinGesture('move', target);
   await pinGesture('up');
-  await cdp?.detach();
   const pinnedKeyboard = () => pinGroup().getByRole('button', {name:'Desktop keyboard', exact:true});
   await pinnedKeyboard().waitFor();
   assert.equal(await terminal().locator('.desktop-typing').evaluate(field => field === document.activeElement), false);
@@ -274,15 +273,50 @@ try {
   await page.reload();
   await terminal().locator('.desktop-screen').waitFor();
   await pinnedKeyboard().waitFor();
-  await pinnedKeyboard().press('Shift+F10');
-  await terminal().getByRole('button', {name:'Unpin from pane bar', exact:true}).click();
+  const holdPin = async () => {
+    await pinnedKeyboard().click({trial:true});
+    const point = await center(pinnedKeyboard());
+    await pinGesture('down', point);
+    await terminal().locator('.pane-pin-ghost:popover-open').waitFor({state:'attached'});
+    return point;
+  };
+  const outside = await center(terminal().locator('.desktop-screen'));
+  const discard = terminal().locator('.pane-pin-ghost[data-discard]:popover-open');
+  await holdPin();
+  await pinGesture('up');
+  await terminal().getByRole('button', {name:'Unpin from pane bar', exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  const origin = await holdPin();
+  await pinGesture('move', {x:origin.x - 24, y:origin.y});
+  await pinGesture('move', outside);
+  await discard.waitFor({state:'attached'});
+  await pinGesture('move', origin);
+  await pinGesture('up');
+  await pinnedKeyboard().waitFor();
+  assert.equal(await terminal().locator('.pane-action-popover:popover-open').count(), 0);
+
+  const desktopInputs = await page.evaluate(() => window.input.desktop.length);
+  await holdPin();
+  await page.waitForTimeout(250);
+  await pinGesture('move', outside);
+  await discard.waitFor({state:'attached'});
+  await pinGesture('up');
+  await cdp?.detach();
   await pinnedKeyboard().waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(() => window.input.desktop.length), desktopInputs);
+  await controls.tap();
+  await keyboard.waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#tabs').getByRole('tab', {name:/, fixture/}).click();
+  await terminal().locator('.desktop-screen').waitFor();
+  await pinGroup().getByRole('button', {name:/Viewport mode:/}).waitFor();
+  assert.equal(await pinnedKeyboard().count(), 0);
   await page.reload();
   await terminal().locator('.desktop-screen').waitFor();
   await pinGroup().getByRole('button', {name:/Viewport mode:/}).waitFor();
   assert.equal(await pinnedKeyboard().count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS pinned action state, source selection, reuse in another session, reload and unpin');
+  console.log('PASS pinned action state, source selection, reload, and drag out to unpin');
 
 } finally {
   await browser.close();
