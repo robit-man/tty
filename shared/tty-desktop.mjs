@@ -169,15 +169,37 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
     next = 0;
   }
 
+  function showMicrophone(peer) {
+    microphone.hidden = !Audio || !navigator.mediaDevices?.getUserMedia || !(intent || peer?.microphone);
+  }
+
+  function detachMicrophone() {
+    if (!input?.peer) return;
+    const {peer, stream} = input;
+    input.peer = input.stream = null;
+    input.ready = false;
+    for (const track of input.tracks) track.enabled = false;
+    if (peer.socket.readyState === WebSocket.OPEN) stream?.sendEnd();
+    request(peer, 'microphone', false);
+  }
+
+  function attachMicrophone(peer) {
+    if (!input || input.peer === peer) return;
+    detachMicrophone();
+    if (!peer?.microphone) return;
+    input.peer = peer;
+    request(peer, 'microphone', true);
+  }
+
   function stopMicrophone() {
-    if (intent) request(intent.peer, 'microphone', false);
     intent = null;
+    detachMicrophone();
     input?.tracks.forEach(track => track.stop());
     input?.source.disconnect();
     input?.node.disconnect();
-    input?.stream?.sendEnd();
     input = null;
     toggle(microphone, false);
+    showMicrophone(activePeer());
   }
 
   playback.addEventListener('click', async () => {
@@ -203,9 +225,8 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
 
   microphone.addEventListener('click', async () => {
     if (intent) { stopMicrophone(); return; }
-    const peer = activePeer();
-    if (!peer?.microphone) return;
-    const attempt = intent = {peer, ready:false};
+    if (!activePeer()?.microphone) return;
+    const attempt = intent = {};
     toggle(microphone, true);
     let media;
     try {
@@ -224,18 +245,22 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
       if (intent !== attempt) return;
       const tracks = media.getTracks(), source = context.createMediaStreamSource(media);
       const node = new AudioWorkletNode(context, 'tty-microphone', {numberOfOutputs:0});
-      input = {tracks, source, node};
-      for (const track of tracks) track.addEventListener('ended', () => {
-        if (intent === attempt) stopMicrophone();
-      }, {once:true});
+      input = {tracks, source, node, peer:null, ready:false, stream:null};
+      for (const track of tracks) {
+        track.enabled = false;
+        track.addEventListener('ended', () => {
+          if (intent === attempt) stopMicrophone();
+        }, {once:true});
+      }
+      if (tracks.some(track => track.readyState === 'ended')) { stopMicrophone(); return; }
       node.port.onmessage = ({data}) => {
-        if (intent !== attempt || !attempt.ready || peer !== activePeer()) return;
+        if (intent !== attempt || !input?.ready || input.peer !== activePeer()) return;
         const pcm = btoa(String.fromCharCode(...data));
         if (input.stream) input.stream.sendBlob(pcm);
-        else send(peer, {type:'desktop-mic', data:pcm});
+        else send(input.peer, {type:'desktop-mic', data:pcm});
       };
       source.connect(node);
-      request(peer, 'microphone', true);
+      attachMicrophone(activePeer());
     } catch (_) {
       if (intent === attempt) {
         stopMicrophone();
@@ -249,8 +274,8 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
   return {
     attach(peer) {
       playback.hidden = !Audio || !peer?.audio;
-      microphone.hidden = !Audio || !peer?.microphone || !navigator.mediaDevices?.getUserMedia;
-      if (intent && intent.peer !== peer) stopMicrophone();
+      showMicrophone(peer);
+      attachMicrophone(peer);
       stopPlayback();
       if (hear && peer?.audio) request(peer, 'playback', true);
     },
@@ -272,24 +297,26 @@ function desktopAudio(playback, microphone, notice, activePeer, send) {
           toggle(playback, false);
           stopPlayback();
           feedback(reply.message);
-        } else if (reply.direction === 'microphone' && intent?.peer === peer && input) {
+        } else if (reply.direction === 'microphone' && input?.peer === peer) {
           if (!reply.enabled) {
-            stopMicrophone();
-            feedback(reply.message);
-          } else if (!peer.guacamole) {
-            intent.ready = true;
-            feedback('Select TTY Microphone on the remote desktop.');
-          } else if (!input.stream) {
-            const attempt = intent;
-            const stream = input.stream = peer.guacamole.createAudioStream(desktopMicFormat);
-            attempt.ready = true;
-            stream.onack = status => {
-              if (intent !== attempt) return;
-              if (status.isError()) {
-                stopMicrophone();
-                feedback('The remote desktop declined microphone input.');
-              }
-            };
+            // A bare disabled status acknowledges our mute request, which may precede a reattach.
+            if (reply.message) {
+              stopMicrophone();
+              feedback(reply.message);
+            }
+          } else if (!input.ready) {
+            if (!peer.guacamole) feedback('Select TTY Microphone on the remote desktop.');
+            else {
+              const stream = input.stream = peer.guacamole.createAudioStream(desktopMicFormat);
+              stream.onack = status => {
+                if (input?.stream === stream && status.isError()) {
+                  stopMicrophone();
+                  feedback('The remote desktop declined microphone input.');
+                }
+              };
+            }
+            input.ready = true;
+            for (const track of input.tracks) track.enabled = true;
           }
         }
         return;
