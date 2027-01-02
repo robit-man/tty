@@ -114,25 +114,37 @@ try {
     await pane.locator('.desktop-screen').waitFor();
   }
   assert.equal(await first.locator('.desktop-surface').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
-  const ratioMatches = async (pane, expected) => {
+  const screenFits = async (pane, expected) => {
     await page.waitForFunction(([id, ratio]) => {
-      const bounds = document.querySelector('#' + id + ' .pane-body').getBoundingClientRect();
-      return Math.abs(bounds.width - ratio * bounds.height) < 2;
+      const panel = document.getElementById(id);
+      const viewport = panel.querySelector('.desktop-viewport').getBoundingClientRect();
+      const screen = panel.querySelector('.desktop-screen').getBoundingClientRect();
+      return Math.abs(viewport.width - ratio * viewport.height) < 2 &&
+        ['left', 'top', 'right', 'bottom'].every(edge => Math.abs(screen[edge] - viewport[edge]) < 1);
     }, [await pane.getAttribute('id'), expected]);
   };
   await autoTile.click();
-  await ratioMatches(first, 2);
-  await ratioMatches(second, .5);
+  await screenFits(first, 2);
+  await screenFits(second, .5);
   const firstWidth = (await first.boundingBox()).width, secondWidth = (await second.boundingBox()).width;
   assert(Math.abs(firstWidth - 4 * secondWidth) < 2, 'wide and tall panes should align at the same screen height');
+  // The fixture sends no new frames on resize. Static desktops must still fit.
+  await page.setViewportSize({width:880, height:900});
+  await screenFits(first, 2);
+  await screenFits(second, .5);
+  assert((await first.boundingBox()).width < firstWidth);
+  assert.equal(await autoTile.getAttribute('aria-pressed'), 'true');
+  await page.setViewportSize({width:1600, height:460});
+  await screenFits(first, 2);
+  await screenFits(second, .5);
   await page.setViewportSize({width:1320, height:780});
-  await ratioMatches(first, 2);
-  await ratioMatches(second, .5);
+  await screenFits(first, 2);
+  await screenFits(second, .5);
   await openDesktopMenu(second, 'Desktop controls');
   await second.locator('.desktop-source').click();
   await second.getByRole('button', {name:'Square display', exact:true}).click();
-  await ratioMatches(second, 1);
-  await ratioMatches(first, 2);
+  await screenFits(second, 1);
+  await screenFits(first, 2);
 
   let seam = await vertical.boundingBox();
   await page.mouse.move(seam.x - 1, seam.y + seam.height / 2);
@@ -163,8 +175,8 @@ try {
   assert(Math.abs((await horizontal.boundingBox()).y - seam.y - 38) < 2);
 
   await autoTile.click();
-  await ratioMatches(first, 2);
-  await ratioMatches(second, 1);
+  await screenFits(first, 2);
+  await screenFits(second, 1);
   assert.equal(await page.locator('#terminal-3').getAttribute('data-screen-fit'), null);
 
   const drop = await second.boundingBox();

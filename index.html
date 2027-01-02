@@ -24586,7 +24586,7 @@ function mountDesktop(TerminalSocket, template, session, selection, unmount, hoo
   let shareRevision = 0, latestFrame = null;
   const audio = desktopAudio($('audio'), $('microphone'), $('audio-status'), () => view.peer, send);
   const listeners = new AbortController();
-  const observer = new ResizeObserver(layout);
+  const observer = new ResizeObserver(() => layout());
   const fingers = new Map();
   const sourceItems = new Map();
   let selectedSource = '';
